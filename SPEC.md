@@ -1,10 +1,10 @@
 # ztml specification
 
-Status: draft (§2). Written so far: §3 (errors), §4 (values), the conditional,
-loop and whitespace parts of §5.2 (directives), the `@props` part of §5.3
-(statement comments), §5.4 (expressions), §5.5 (core filters, except `json`
-which belongs to §7), §6 (HTML) and §8 (escaping). Section numbers follow the
-project plan where it has a matching section.
+Status: draft (§2). Written so far: §3 (errors), §4 (values), §5.2 (directives,
+except blocks and JSON scripts), the `@props` part of §5.3 (statement comments),
+§5.4 (expressions), §5.5 (core filters), §6 (HTML), §7.1 (JSON serialization)
+and §8 (escaping). Section numbers follow the project plan where it has a
+matching section.
 
 ## 1. Rules for this document
 
@@ -64,14 +64,14 @@ the data. Compile errors are reported before any rendering starts.
 | `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, quote, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For directives and HTML, the position given in §5.2 and §6. | A directive, statement comment, expression or HTML tag violates the syntax (§5.2, §5.3, §5.4, §6) |
 | `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where it isn't allowed or where its value can't be written safely (§5.2, §6, §8) |
 | `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§5.2, §6.2) |
-| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another directive on the same element, or isn't valid in its position (§5.2) |
+| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §8) |
 | `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output, or a file has more than one `@props` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | `@props` declares the same name more than once (§5.3) |
 | `undeclared-variable` | compile | First character of the variable name | An expression references a variable name that isn't declared (§5.2, §5.3) |
 | `unknown-filter` | compile | First character of the filter name | A filter call names a filter that isn't defined (§5.4, §5.5) |
 | `wrong-arity` | compile | First character of the filter name | A filter call passes fewer or more arguments than the filter accepts (§5.4, §5.5) |
 | `missing-value` | render | First character of the postfix expression whose lookup was missing | An unmarked value is missing in strict mode (§4.3) |
-| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in `data-zt-for` | An operator, range, filter or `data-zt-for` clause receives a value of an unsupported type (§5.2, §5.4, §5.5) |
+| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in a directive | An operator, range, filter or directive receives a value of an unsupported type (§5.2, §5.4, §5.5) |
 | `value-error` | render | First character of the filter name, or first character of the offending `limit` or `offset` expression in `data-zt-for` | A filter argument or result, or a `data-zt-for` `limit` or `offset`, is outside its valid domain, such as division by zero, numeric overflow, a negative loop bound, an invalid date or an unknown date format directive (§5.2, §5.5) |
 | `limit-exceeded` | render | The `..` of the range | A range exceeds the maximum length (§5.4) |
 | `not-printable` | render | First character of the top-level expression inside `{{ }}` | A list or map is printed in strict mode (§4.5) |
@@ -241,13 +241,13 @@ or map (§4.5).
 
 ### 5.2 Directives
 
-*(Conditions, loops and whitespace are specified below; `bind`, `class`, `html`,
+*(Conditions, loops, whitespace, `bind`, `class` and `html` are specified below;
 blocks and JSON script directives will be added in later slices.)*
 
 A **directive** is an attribute on a start tag with one of the names below
 (compared without regard to ASCII case, §6). A **directive element** is an
 element whose start tag carries at least one directive. Every directive is
-removed from the output.
+removed from the output, or replaced by the attribute it binds.
 
 | Directive | Value | Meaning |
 |---|---|---|
@@ -256,9 +256,14 @@ removed from the output.
 | `data-zt-else` | none | Fallback branch after `data-zt-if`, `data-zt-elsif` or `data-zt-for` |
 | `data-zt-unless` | `expr` | Renders the element when `expr` is falsy (§4.4) |
 | `data-zt-for` | `for_clause` | Repeats the element for each item of a sequence |
+| `data-zt-bind:<name>` | `expr` | Sets or omits attribute `<name>` |
+| `data-zt-class` | `expr` | Adds classes from a map of truthy entries |
+| `data-zt-html` | `expr` | Sets the element's content as raw, unescaped HTML |
 
-Any other attribute name that starts with `data-zt-` is an `unknown-directive`
-error. It doesn't make its element a directive element.
+An attribute name starting with `data-zt-bind:` (including `data-zt-bind:` with
+an empty `<name>`) is a `data-zt-bind` directive; `data-zt-bind` without `:` is
+not. Any other attribute name that starts with `data-zt-` is an
+`unknown-directive` error, and doesn't make its element a directive element.
 
 #### Attribute syntax and combinations
 
@@ -267,18 +272,38 @@ error. It doesn't make its element a directive element.
 - Every other directive above must have a `"`- or `'`-quoted value (§6.2).
   Omitting `=` and the value is a `syntax-error` at the first character of the
   attribute name; an unquoted value (without `{{`, §6.3) is a `syntax-error` at
-  the first character of the value.
+  the first character of the value. Target-name, element and combination rules
+  below that don't depend on the directive's expression are checked before the
+  directive's `=` and value.
 - Character references inside directive values are decoded once before parsing
   (§6.4). Because a directive value is already an expression, `{{` outside a
   string literal in a directive value is an `invalid-interpolation` error at the
   first `{` (or its `&` if decoded from a character reference).
-- On a single start tag, at most one `data-zt-for` may combine with at most one
-  of `data-zt-if` or `data-zt-unless`, in either attribute order. `data-zt-for`
-  always wraps `data-zt-if` / `data-zt-unless`, so the condition is tested on
-  each iteration. Repeating the same directive, combining `data-zt-if` with
+- **Control-flow combinations:** on a single start tag, at most one
+  `data-zt-for` may combine with at most one of `data-zt-if` or
+  `data-zt-unless`, in either attribute order (`data-zt-for` always wraps
+  `data-zt-if` / `data-zt-unless`, so the condition is tested on each
+  iteration). Repeating a control-flow directive, combining `data-zt-if` with
   `data-zt-unless`, or combining `data-zt-elsif` or `data-zt-else` with any
-  other directive in this section is an `invalid-directive` error at the later
-  attribute in left-to-right order.
+  other control-flow directive (`for`, `if`, `unless`, `elsif`, `else`) is an
+  `invalid-directive` error at the later control-flow directive in left-to-right
+  order.
+- **Attribute and content combinations:** `data-zt-bind:<name>`, `data-zt-class`
+  and `data-zt-html` may appear in any attribute order, alone or alongside any
+  valid control-flow directives above (including `data-zt-elsif` and
+  `data-zt-else`), subject to these `invalid-directive` errors:
+  - `data-zt-bind:<name>` when `<name>` is empty, starts with `data-zt-`
+    (without regard to ASCII case), or isn't allowed for `data-zt-bind` in §8.2.
+  - `data-zt-bind:<name>` or `data-zt-class` on `<template>`.
+  - `data-zt-html` on an element that has no end tag (void elements and
+    self-closing tags in `<svg>` or `<math>`) or on a special element (§6.2).
+  - Repeating `data-zt-class`, `data-zt-html`, or `data-zt-bind:<name>` for the
+    same `<name>` (without regard to ASCII case), or combining `data-zt-class`
+    with `data-zt-bind:class` (reported at the later directive in left-to-right
+    order).
+  - `data-zt-bind:<name>` on a start tag that also has a static `<name>`
+    attribute (without regard to ASCII case), or `data-zt-class` on a start tag
+    that has more than one static `class` attribute (reported at the directive).
 - A directive element's start tag directly after a `<` in text is a
   `syntax-error` at the `<` of that start tag, because removing or unwrapping it
   could turn the earlier `<` into a tag.
@@ -315,18 +340,22 @@ error. It doesn't make its element a directive element.
     are unknown.
 - **Ordinary elements vs `<template>`:**
   - On an ordinary element, keeping or repeating it outputs the element itself.
-    Consecutive directives in its start tag are removed together, with the
-    whitespace and `/` between them. The whitespace and `/` between them and the
-    attribute or tag name before them are removed too, but only if whitespace or
-    `>` follows directly. Otherwise they stay, because they keep two parts of the
-    tag apart: `<img src=a.png data-zt-if="ok"/>` becomes `<img src=a.png />`.
-  - On `<template>` with a directive, any other attribute is a `syntax-error` at
-    the first character of its name (or `unknown-directive`). Keeping or
-    repeating the `<template>` outputs only its unwrapped contents (see
-    *Whitespace* below). A `<` in text directly before its end tag is a
-    `syntax-error` at the `<` of that end tag, because what comes next could turn
-    it into a tag. A `<template>` without directives is an ordinary element and
-    is output unchanged.
+    A directive that emits an attribute where it stands (`data-zt-bind:<name>`
+    when not omitted, and `data-zt-class` when there is no static `class`
+    attribute and at least one class is produced) replaces its own attribute
+    text. Every other directive in the start tag is removed: consecutive removed
+    directives are removed together, with the whitespace and `/` between them.
+    The whitespace and `/` between them and the kept attribute or tag name
+    before them are removed too, but only if whitespace or `>` follows the
+    removed run directly. Otherwise they stay, because they keep two parts of
+    the tag apart: `<img src=a.png data-zt-if="ok"/>` becomes `<img src=a.png />`.
+  - On `<template>` with a directive, any non-directive attribute is a
+    `syntax-error` at the first character of its name (an unknown `data-zt-*`
+    name is still `unknown-directive`). Keeping or repeating the `<template>`
+    outputs only its unwrapped contents (see *Whitespace* below). A `<` in text
+    directly before its end tag is a `syntax-error` at the `<` of that end tag,
+    because what comes next could turn it into a tag. A `<template>` without
+    directives is an ordinary element and is output unchanged.
 
 #### Whitespace ("unit" rule)
 
@@ -435,6 +464,85 @@ for_param  = "limit" ":" no_pipe_expr
     evaluated on each iteration before any other attribute on the start tag or
     the element's content; iterations where the condition fails produce no
     output (and don't change `L` or `forloop` on other iterations).
+
+#### Attribute binding (`bind`)
+
+`data-zt-bind:<name>="expr"` binds attribute `<name>` on an ordinary element,
+where `<name>` is the slice of the directive's attribute name after the first
+`:`, keeping the exact ASCII case written in the template.
+
+When the element is rendered, `expr` (§5.4) is evaluated:
+- `nil` or `false`: the attribute is omitted (removed as above).
+- `true`: outputs the boolean attribute `<name>` (with no `=` or value). If
+  the next character output in the start tag isn't whitespace (§6), `/` or
+  `>`, a single space (`U+0020`) is written after `<name>` so it doesn't join
+  the following attribute.
+- `string` or `number`: formats the value as in §4.5 (`string` unchanged,
+  `number` via `Number::toString`), applies any URL check required by §8.2 and
+  §8.3, escapes the text with §8.1, and outputs `<name>="<escaped>"`. (`""`
+  and `0` are truthy, so they output `<name>=""` and `<name>="0"`.)
+- `list` or `map`: raises `type-error` at the first character of `expr`, in
+  both `strict` and `lax` modes.
+
+#### Classes (`class`)
+
+`data-zt-class="expr"` adds CSS class tokens to an ordinary element:
+
+- When the element is rendered, `expr` (§5.4) must evaluate to a `map` or `nil`;
+  any other type raises `type-error` at the first character of `expr`.
+- Class tokens are collected in order without duplicates:
+  1. If the start tag has a static `class` attribute (matched without regard to
+     ASCII case), its rendered value (empty when it has no `=`; otherwise its
+     literal text and §8.1-escaped `{{ }}` parts) is split on runs of whitespace
+     (§6) to form the initial token list, keeping only the first occurrence of
+     each token. A `"` in its literal text is written as `&#34;`, because the
+     output is always in double quotes: `class='["*"]'`. Tokens are compared as
+     they are written in the output.
+  2. If `expr` evaluated to a `map`, for each entry in map insertion order
+     (§4.1) whose value is truthy (§4.4), the entry's key is split on runs of
+     whitespace (§6), each piece is escaped with §8.1, and any piece not already
+     in the token list is appended.
+- Output:
+  - If the start tag has a static `class` attribute, that attribute is replaced
+    in place by `<class-name>="<tokens>"` (using the static attribute's written
+    name and joining tokens with a single space `U+0020`, so zero tokens give
+    `class=""`), and `data-zt-class` is removed.
+  - Otherwise, if at least one token was collected, `data-zt-class` is replaced
+    in place by `class="<tokens>"`.
+  - Otherwise, `data-zt-class` is removed and no `class` attribute is output.
+
+#### Raw HTML (`html`)
+
+`data-zt-html="expr"` sets an element's content to trusted, unescaped HTML:
+
+- Between the start tag and end tag of an element carrying `data-zt-html`, only
+  whitespace (§6) may appear; any other character (including `<` or `{{`) is a
+  `syntax-error` at that character.
+- When the element is rendered, `expr` (§5.4) must evaluate to a `string` or
+  `nil`; `bool`, `number`, `list` or `map` raises `type-error` at the first
+  character of `expr`, in both `strict` and `lax` modes.
+- On an ordinary element, the start tag (without removed directives), the raw
+  `string` (or nothing for `nil`), and the end tag are output, replacing any
+  whitespace that stood between the start tag and end tag.
+- On a `<template>` element, the unwrapped element unit is output as under
+  *Whitespace*, with the raw `string` (or nothing for `nil`) replacing the slice
+  between the opening `<template ...>` tag's unit and the closing `</template>`
+  tag's unit.
+
+#### Evaluation order on one element
+
+At render time, directives and attributes on one element are evaluated in this
+order:
+
+1. `data-zt-for` (collection, then `limit` and `offset` as written).
+2. `data-zt-if`, `data-zt-unless` or `data-zt-elsif`. When the branch isn't
+   taken (or an iteration's condition fails), nothing after step 2 is evaluated.
+3. Kept attributes on the start tag in left-to-right output order: each kept
+   static attribute evaluates its `{{ }}` interpolations left to right (a static
+   `class` attribute on an element with `data-zt-class` evaluates `data-zt-class`
+   immediately afterwards), and each `data-zt-bind:<name>` (and `data-zt-class`
+   when there is no static `class` attribute) is evaluated at its own position.
+4. `data-zt-html`, or the element's child content from left to right.
 
 ### 5.3 Statement comments
 
@@ -611,8 +719,6 @@ Filters chain from left to right: `x | f | g` is `(x | f) | g`.
 
 ### 5.5 Core filters
 
-*(Complete except `json`, which is specified with the JSON serializer in §7.)*
-
 #### Common rules
 
 - **No type coercion:** every filter checks the types of its input and arguments
@@ -620,9 +726,9 @@ Filters chain from left to right: `x | f | g` is `(x | f) | g`.
   safe integer—a `number` with zero fractional part within `±(2^53 - 1)`—is
   required and a fractional or unsafe number is given). All types, including
   those of list items, are checked before any `value-error` is raised.
-- **`nil` propagation:** for every filter except `default` (and `json`, §7),
-  when the input value is `nil`, the filter returns `nil` immediately after its
-  arguments have been evaluated, without checking argument types or values.
+- **`nil` propagation:** for every filter except `default` and `json`, when the
+  input value is `nil`, the filter returns `nil` immediately after its arguments
+  have been evaluated, without checking argument types or values.
 - **Finite numbers:** any arithmetic filter (`divided_by`, `minus`, `modulo`,
   `plus`, `round`, `sum`, `times`) whose result isn't a finite IEEE-754 double
   (such as division or modulo by `0`, or overflow to `±Infinity`) raises
@@ -658,6 +764,7 @@ Filters chain from left to right: `x | f | g` is `(x | f) | g`.
 | `first` | none (0) | Input: `list`. Returns the first item, or `nil` when the list is empty. |
 | `floor` | none (0) | Input: `number`. Returns the largest integer `<= input`. |
 | `join` | `[sep]` (0 or 1) | Input: `list`; `sep`: `string` (default `" "`). Formats each item as in §4.5 without HTML escaping (`string` as-is, `number` via `Number::toString`, `bool` as `"true"`/`"false"`, `nil` as `""`; a `list` or `map` item raises `type-error`) and joins them with `sep`. |
+| `json` | none (0) | Input: any (including `nil`). Serializes `input` to a JSON string (§7.1). |
 | `last` | none (0) | Input: `list`. Returns the last item, or `nil` when the list is empty. |
 | `lstrip` | none (0) | Input: `string`. Removes leading ASCII whitespace. |
 | `map` | `key` (1) | Input: `list` of `map`s; `key`: `string` (any non-`map` item raises `type-error`). Returns a list of `item[key]` for each item (`nil` when `key` isn't in `item`; built-in properties aren't used). |
@@ -677,6 +784,7 @@ Filters chain from left to right: `x | f | g` is `(x | f) | g`.
 | `strip` | none (0) | Input: `string`. Removes leading and trailing ASCII whitespace. |
 | `sum` | `[key]` (0 or 1) | Input: `list`; `key`: `string`. Adds numbers from left to right starting at `0`: with 0 args, every item must be a `number`; with 1 arg, every item must be a `map` whose `item[key]` is a present `number` (missing, `nil` or non-number raises `type-error`). An empty list returns `0`. |
 | `times` | `n` (1) | Input, `n`: `number`. Returns `input * n`. |
+| `to_string` | none (0) | Input: `string`, `number` or `bool` (`list` or `map` raises `type-error`). Formats `input` as in §4.5 without HTML escaping (`string` unchanged, `number` via `Number::toString`, `bool` as `"true"` or `"false"`). |
 | `truncate` | `length [, ellipsis]` (1 or 2) | Input: `string`; `length`: safe integer; `ellipsis`: `string` (default `"..."`). If `input`'s code-point length `<= length`, returns `input`; else returns the first `max(0, length - ellipsis.size)` code points of `input` followed by `ellipsis`. |
 | `truncatewords` | `words [, ellipsis]` (1 or 2) | Input: `string`; `words`: safe integer; `ellipsis`: `string` (default `"..."`). Splits `input` into words separated by runs of ASCII whitespace (ignoring leading and trailing whitespace). If word count `<= max(0, words)`, returns `input` unchanged; else joins the first `max(0, words)` words with `" "` and appends `ellipsis`. |
 | `uniq` | none (0) | Input: `list`. Keeps the first occurrence of each distinct item under `==` (§5.4), in original order. |
@@ -735,6 +843,22 @@ names only:
 
 Any other `%` sequence (including a trailing `%` at the end of `format`) raises
 `value-error` at `date`.
+
+#### Conventional host filters
+
+An implementation may allow the host application to register custom filters
+outside this specification. Templates using custom filters aren't portable
+unless hosts agree on their names and arguments.
+
+Core ztml doesn't define `asset`, `route` or `t` (calling them without host
+registration must raise `unknown-filter`), and reserves these names and calling
+forms for hosts that provide asset URLs, named routes or translations:
+
+| Filter | Arguments | Conventional meaning |
+|---|---|---|
+| `asset` | none (0) | `path \| asset`: resolves an asset path `string` to its public URL `string` |
+| `route` | `[params]` (0 or 1) | `name \| route` or `name \| route: params_map`: builds the URL `string` for route `name` with optional parameter `map` |
+| `t` | `[params]` (0 or 1) | `key \| t` or `key \| t: params_map`: translates message `key` with optional interpolation/pluralization `map` |
 
 ## 6. HTML
 
@@ -853,11 +977,60 @@ References outside `{{ }}` and `data-zt-*` attribute values are output
 unchanged. References in statement comments aren't decoded, because HTML doesn't
 decode them there either.
 
+## 7. Server data for JavaScript
+
+*(JSON serialization is specified below; `<script>` directives `data-zt-json`
+and `data-zt-json-merge` will be added in §7.2.)*
+
+### 7.1 JSON serialization
+
+The `json` filter (§5.5) and JSON script directives serialize any ztml value
+(§4.1) to a compact UTF-8 JSON string with no extra whitespace:
+
+| Value | JSON output |
+|---|---|
+| `nil` | `null` |
+| `bool` | `true` or `false` |
+| `number` | The result of ECMAScript `Number::toString` with radix 10 (§4.5) |
+| `string` | `"` followed by each code point encoded as UTF-8, with the escapes below, followed by `"` |
+| `list` | `[` followed by each item serialized in order and separated by `,`, followed by `]` |
+| `map` | `{` followed by each entry in map insertion order (§4.1) as `<key>:<value>` and separated by `,`, followed by `}` |
+
+Inside a JSON string, these code points are escaped and every other code point
+is written unchanged as UTF-8:
+
+| Code point | Escape |
+|---|---|
+| `"` (`U+0022`) | `\"` |
+| `\` (`U+005C`) | `\\` |
+| Backspace (`U+0008`) | `\b` |
+| Tab (`U+0009`) | `\t` |
+| Line feed (`U+000A`) | `\n` |
+| Form feed (`U+000C`) | `\f` |
+| Carriage return (`U+000D`) | `\r` |
+| Any other control character (`U+0000`..`U+001F`) | `\u00xx` with lowercase hexadecimal digits |
+| `&` (`U+0026`) | `\u0026` |
+| `<` (`U+003C`) | `\u003c` |
+| `>` (`U+003E`) | `\u003e` |
+| Line separator (`U+2028`) | `\u2028` |
+| Paragraph separator (`U+2029`) | `\u2029` |
+
+Escaping `<`, `>`, `&`, `U+2028` and `U+2029` makes every serialized value a
+valid JavaScript literal and prevents `</script>` or `<!--` from appearing in
+the output. One key is special in JavaScript: in code, `{"__proto__": …}` sets the
+prototype of that object instead of a property. `JSON.parse` doesn't do this.
+
+When `| json` is printed by `{{ }}` or bound by `data-zt-bind:<name>`,
+the resulting JSON string is then HTML-escaped as usual (§8.1), turning its `"`
+and `'` characters into `&#34;` and `&#39;`.
+
 ## 8. Escaping
 
 ### 8.1 HTML escaping
 
-Every value printed by `{{ }}` is escaped, in text and attribute values alike:
+Every value printed by `{{ }}`, every `string` or `number` attribute value bound
+by `data-zt-bind:<name>` (§5.2), and every class token added by `data-zt-class`
+(§5.2) is escaped, in text and attribute values alike:
 
 | Character | Output |
 |---|---|
@@ -868,27 +1041,35 @@ Every value printed by `{{ }}` is escaped, in text and attribute values alike:
 | `'` | `&#39;` |
 
 Every other character is output unchanged. Values are always escaped, even if
-they already contain character references: `&amp;` becomes `&amp;amp;`.
+they already contain character references: `&amp;` becomes `&amp;amp;`. Only
+`data-zt-html` (§5.2) writes unescaped HTML, and untrusted data must never be
+passed to it.
 
 ### 8.2 Attributes that need more
 
 HTML escaping isn't enough where the browser reads an attribute as code, a
-document or a URL. The first row that matches applies:
+document, a URL or styles. Names are matched without regard to ASCII case, and
+the first row that matches applies:
 
-| Attribute | On | `{{ }}` in its value |
-|---|---|---|
-| Any name starting with `on` | every element | `invalid-interpolation` |
-| `srcdoc` | every element | `invalid-interpolation` |
-| `by`, `from`, `to`, `values` | `animate`, `set` | `invalid-interpolation` |
-| `action`, `formaction`, `href`, `src`, `xlink:href` | every element | Checked as a URL (§8.3) |
-| `data` | `object` | Checked as a URL (§8.3) |
-| `style` | every element | Checked as CSS (§8.4) |
-| Any other | every element | HTML escaping only |
+| Attribute | On | `{{ }}` in its value | `data-zt-bind:<name>` |
+|---|---|---|---|
+| Any name starting with `on` | every element | Checked as JavaScript (§8.5) | `invalid-directive` |
+| `srcdoc` | every element | `invalid-interpolation` | `invalid-directive` |
+| `by`, `from`, `to`, `values` | `animate`, `set` | `invalid-interpolation` | `invalid-directive` |
+| `action`, `formaction`, `href`, `src`, `xlink:href` | every element | Checked as a URL (§8.3) | Checked as a URL (§8.3) |
+| `data` | `object` | Checked as a URL (§8.3) | Checked as a URL (§8.3) |
+| `style` | every element | Checked as CSS (§8.4) | `invalid-directive` |
+| Any other | every element | HTML escaping only | HTML escaping only |
 
-A value without `{{ }}` is never checked or changed.
+A static attribute value without `{{ }}` is never checked or changed.
 
-ztml can't know which other attributes a JavaScript library runs as code, such as
-`hx-on:click` in htmx or `x-data` in Alpine. Don't print untrusted data in them.
+ztml doesn't hardcode attributes from third-party JavaScript libraries. To pass
+server data to JavaScript through `data-*` attributes, serialize it with
+`| json` (§7.1), such as `data-zt-bind:data-user="user | json"` (read with
+`JSON.parse(el.dataset.user)`), or use a JSON `<script>` (§7). Don't write
+unserialized data into attributes that client code evaluates as JavaScript; an
+implementation may allow the host to register additional JavaScript attributes
+checked under §8.5 outside the conformance suite.
 
 ### 8.3 URLs
 
@@ -904,7 +1085,8 @@ and every TAB, LF and CR anywhere. Then read letters, ASCII digits, `+`, `-` and
   character reference could stand for a `:`.
 - Otherwise there is no scheme.
 
-First, at compile time, this is applied to the text before the first `{{`:
+First, at compile time, for an attribute with `{{ }}`, this is applied to the
+text before the first `{{`:
 
 - If the scheme is `javascript` or unclear, it is an `invalid-interpolation`
   error at that `{{`.
@@ -913,9 +1095,11 @@ First, at compile time, this is applied to the text before the first `{{`:
   `href="sms:{{ phone }}"` and `src="data:image/png;base64,{{ image }}"` work.
 - If the text ends before that is decided, the value is checked when rendering.
 
-When rendering, it is applied to the whole value before HTML escaping, with every
-`{{ }}` replaced by what it prints. If the scheme is unclear, or isn't `http`,
-`https`, `mailto` or `tel`, the whole attribute value is output as
+When rendering, for an attribute with `{{ }}` (with every `{{ }}` replaced by
+what it prints) or a `string` or `number` bound by `data-zt-bind:<name>`
+(treated entirely as printed data, so `&` is an ordinary character), it is
+applied to the whole value before HTML escaping. If the scheme is unclear, or
+isn't `http`, `https`, `mailto` or `tel`, the whole attribute value is output as
 `about:invalid#ztml`. This isn't an error, because one bad link in the data
 shouldn't take down the page.
 
@@ -929,3 +1113,41 @@ no check.
 So `style="width: {{ percent }}%"` and `style="color: {{ color }}"` work, but data
 can't add declarations, functions or URLs. Write those in the template:
 `rgb({{ r }}, {{ g }}, {{ b }})`.
+
+### 8.5 JavaScript
+
+In an HTML event handler attribute (`on*`, such as `onclick` or `onsubmit`),
+every `{{ expr }}` must stand for a complete JavaScript value serialized as JSON:
+
+- **Position:** a `{{` is an `invalid-interpolation` error unless the template
+  text before it leaves the browser in plain code. This is checked at each `{{`,
+  before its `expr` is parsed, by reading the text from the start of the
+  attribute value with character references decoded (§6.4). Each earlier
+  `{{ }}` counts as a complete value. The text consists of:
+  - **Strings:** from `'` or `"` to the next one of the same character. `\` skips
+    the character after it.
+  - **Line comments:** from `//` to a line break.
+  - **Block comments:** from `/*` to `*/`.
+  - **Code:** everything else.
+
+  Line breaks are LF, CR, U+2028 and U+2029. The `{{` is an error if any of
+  these comes before it:
+  - a string or comment that hasn't ended
+  - a line break in a string, even after a `\`
+  - in code: a `` ` ``, a `/` that doesn't start a comment, `<!--` or `-->`
+  - in code: a `-` directly before the `{{`, because a negative number would turn
+    it into `--`. Write a space between them.
+  - anywhere: an unsupported character reference (§6.4), `&#` that doesn't start
+    a supported one, or `&quot`, `&lt`, `&gt` or `&amp` (all lower or all upper
+    case) that isn't followed by `;`, a letter, a digit or `=`. Browsers decode
+    some of these without the `;`.
+- **`| json`:** the last filter of `expr` must be `json`, and it can't be inside
+  parentheses: `{{ (x | json) }}` is an error. A `syntax-error` in `expr` is
+  reported at its own position. Otherwise, a missing `| json` is an
+  `invalid-interpolation` error at the `{{`.
+
+Telling a division from a regular expression, or finding the end of a template
+literal, takes a full JavaScript parser. A mistake there would let data run as
+code, so those are errors instead. They are allowed after the last `{{ }}`, and in
+attributes without `{{ }}`. For anything longer, call a function that is defined
+in a script: `onclick="save({{ id | json }})"`.

@@ -41,6 +41,14 @@ func (r *renderer) nodes(nodes []node) error {
 			if err := r.branches(n.branches); err != nil {
 				return err
 			}
+		case n.tag != nil:
+			if err := r.startTag(n.tag); err != nil {
+				return err
+			}
+		case n.raw:
+			if err := r.rawHTML(n); err != nil {
+				return err
+			}
 		case n.parts != nil:
 			text, err := r.attribute(n)
 			if err != nil {

@@ -281,7 +281,7 @@ func (p *parser) filter(input expr) (expr, error) {
 	} else if len(args) < f.minArgs || len(args) > f.maxArgs {
 		p.report(offset, WrongArity, name+" got the wrong number of arguments")
 	}
-	return &filterExpr{offset: p.at(offset), input: input, filter: f, args: args}, nil
+	return &filterExpr{name: name, offset: p.at(offset), input: input, filter: f, args: args}, nil
 }
 
 func (p *parser) or() (expr, error) {

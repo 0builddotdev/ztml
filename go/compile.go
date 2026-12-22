@@ -23,6 +23,9 @@ type node struct {
 	parts []node
 	kind  attributeKind
 
+	tag *startTag // the start tag of a directive element
+	raw bool      // data-zt-html: the value of expr is output unescaped
+
 	// The first branch that applies is rendered: if/elsif/else or for/else.
 	branches []branch
 }
@@ -74,7 +77,7 @@ func (c *compiler) block(from, to int) error {
 			if t.tag.isDirective() {
 				i, err = c.chain(i)
 			} else {
-				err = c.attributes(t.tag, nil)
+				err = c.attributes(t.tag)
 			}
 		}
 		if err != nil {
@@ -108,7 +111,7 @@ func (c *compiler) text(from, to int) error {
 			return c.fail(start, InvalidInterpolation, "a value after < could turn into a tag, so write &lt; instead")
 		}
 		c.copyTo(start)
-		n, end, err := c.interpolation(start, to)
+		n, end, err := c.interpolation(start, to, false)
 		if err != nil {
 			return err
 		}
@@ -199,7 +202,7 @@ func wholeLines(src string, start, end int) (unitStart, unitEnd int, alone bool)
 }
 
 // interpolation parses the {{ }} at start, in text that ends at limit.
-func (c *compiler) interpolation(start, limit int) (node, int, error) {
+func (c *compiler) interpolation(start, limit int, needsJSON bool) (node, int, error) {
 	from := start + len("{{")
 	text := decode(c.src, from, limit)
 	end, closed := interpolationEnd(text.src, 0)
@@ -210,6 +213,9 @@ func (c *compiler) interpolation(start, limit int) (node, int, error) {
 	p.skipSpace()
 	offset := p.at(p.pos)
 	parsed, err := p.pipe()
+	if needsJSON && err == nil && p.peek() == 0 && p.pos == p.end && !endsWithJSON(parsed) {
+		return node{}, 0, c.fail(start, InvalidInterpolation, "end this value with | json to use it in JavaScript")
+	}
 	if err := p.finish(err); err != nil {
 		return node{}, 0, err
 	}

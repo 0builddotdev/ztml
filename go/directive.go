@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Conditions and loops (SPEC §5.2).
+// Directive elements, conditions and loops (SPEC §5.2).
 
 // branch is one element of an if/elsif/else or for/else chain. A lone element is
 // a chain of one.
@@ -44,7 +44,7 @@ func roleOf(t *tag) role {
 	has := map[string]bool{}
 	first := ""
 	for _, a := range t.attributes {
-		if a.isDirective() {
+		if a.isControlFlow() {
 			has[a.name] = true
 			if first == "" {
 				first = a.name
@@ -155,16 +155,25 @@ func (c *compiler) branch(e element, follows bool) (branch, error) {
 	if isTemplate {
 		tagStart, tagEnd, _ := wholeLines(c.src, e.start, e.end)
 		c.copyTo(max(tagStart, e.unitStart))
-		if err := c.attributes(e.tag, directives); err != nil {
+		if _, err := c.startTag(e, directives); err != nil {
 			return b, err
 		}
-		// Drop the tag itself. Only directives were in it, so nothing was output.
-		c.pos = tagEnd
-	} else if err := c.attributes(e.tag, directives); err != nil {
-		return b, err
+		c.pos = tagEnd // the tag itself isn't output
+	} else {
+		c.copyTo(e.start)
+		tag, err := c.startTag(e, directives)
+		if err != nil {
+			return b, err
+		}
+		c.nodes = append(c.nodes, node{tag: tag})
+		c.pos = e.end
 	}
 
-	if err := c.block(e.first+1, min(e.endTag, len(c.tokens))); err != nil {
+	if directives.html != nil {
+		if err := c.rawHTML(e, *directives.html); err != nil {
+			return b, err
+		}
+	} else if err := c.block(e.first+1, min(e.endTag, len(c.tokens))); err != nil {
 		return b, err
 	}
 	c.loops = c.loops[:depth]
@@ -185,89 +194,22 @@ func (c *compiler) branch(e element, follows bool) (branch, error) {
 type directives struct {
 	*branch
 	follows  bool
-	loopName string // "" if data-zt-for has no valid variable
-	seen     []string
-}
+	loopName string   // "" if data-zt-for has no valid variable
+	seen     []string // the conditions and loops so far
 
-// attributes compiles a start tag. d is nil if the tag has no directives.
-func (c *compiler) attributes(t *tag, d *directives) error {
-	for i := 0; i < len(t.attributes); i++ {
-		a := t.attributes[i]
-		if a.isDirective() {
-			if err := c.directive(a, d); err != nil {
-				return err
-			}
-			continue
-		}
-		if strings.HasPrefix(a.name, "data-zt-") {
-			return c.fail(a.start, UnknownDirective, "there is no directive "+a.name)
-		}
-		if d != nil && t.name == "template" {
-			return c.fail(a.start, SyntaxError, "a <template> with directives can't have other attributes")
-		}
-		if c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
-			continue
-		}
-		c.copyWithoutDirectives(t, a.valueStart)
-		if err := c.attributeValue(t.name, a); err != nil {
-			return err
-		}
-		c.pos = a.valueEnd
-	}
-	if t.name != "template" || d == nil {
-		c.copyWithoutDirectives(t, t.end)
-	}
-	return nil
-}
-
-// copyWithoutDirectives is copyTo for the inside of a start tag. Whitespace and
-// slashes before a directive go too, unless they have to keep what comes before
-// it apart from what comes directly after it.
-func (c *compiler) copyWithoutDirectives(t *tag, end int) {
-	gapStart := t.nameEnd // where the last attribute that stays ends
-	for i := 0; i < len(t.attributes) && t.attributes[i].start < end; i++ {
-		a := t.attributes[i]
-		if !a.isDirective() {
-			gapStart = a.end
-			continue
-		}
-		runStart := a.start
-		for i+1 < len(t.attributes) && t.attributes[i+1].isDirective() {
-			i++
-		}
-		runEnd := t.attributes[i].end
-		if runEnd <= c.pos {
-			continue // already done
-		}
-		// The file can end here, inside an unclosed tag. scan has reported that.
-		if runEnd == len(c.src) || strings.IndexByte(htmlSpace+">", c.src[runEnd]) >= 0 {
-			runStart = gapStart
-		}
-		c.copyTo(runStart)
-		c.pos = runEnd
-	}
-	c.copyTo(end)
+	bind  *operand // the data-zt-bind that was compiled last
+	class *operand
+	html  *operand
 }
 
 // directive checks one directive and compiles its value.
 func (c *compiler) directive(a attribute, d *directives) error {
-	name := strings.TrimPrefix(a.name, "data-zt-")
-	fits := false // together with the directives before it
-	switch name {
-	case "if", "unless":
-		fits = len(d.seen) == 0 || len(d.seen) == 1 && d.seen[0] == "for"
-	case "for":
-		fits = len(d.seen) == 0 || len(d.seen) == 1 && (d.seen[0] == "if" || d.seen[0] == "unless")
-	case "elsif", "else":
-		fits = len(d.seen) == 0 && d.follows
+	if a.isControlFlow() {
+		d.seen = append(d.seen, a.name)
 	}
-	if !fits {
-		return c.fail(a.start, InvalidDirective, a.name+" can't be used here")
-	}
-	d.seen = append(d.seen, name)
 
 	switch {
-	case name == "else":
+	case a.name == "data-zt-else":
 		if a.equals >= 0 {
 			return c.fail(a.equals, SyntaxError, "data-zt-else has no value")
 		}
@@ -281,20 +223,41 @@ func (c *compiler) directive(a attribute, d *directives) error {
 	}
 
 	p := c.directiveParser(a)
-	var err error
-	if name == "for" {
+	if a.name == "data-zt-for" {
 		// The clause itself is outside the loop.
 		inside := c.loops
 		if d.loopName != "" {
 			c.loops = c.loops[:len(c.loops)-1]
 		}
+		var err error
 		d.loop, err = p.loop()
 		c.loops = inside
-	} else {
-		d.cond, err = p.pipe()
-		d.negate = name == "unless"
+		return p.finish(err)
+	}
+
+	value, err := p.operand(p.pipe)
+	switch a.name {
+	case "data-zt-class":
+		d.class = &value
+	case "data-zt-html":
+		d.html = &value
+	case "data-zt-if", "data-zt-elsif", "data-zt-unless":
+		d.cond = value.expr
+		d.negate = a.name == "data-zt-unless"
+	default:
+		d.bind = &value
 	}
 	return p.finish(err)
+}
+
+// allows returns whether this condition or loop fits with the ones before it.
+func (d *directives) allows(name string) bool {
+	if len(d.seen) == 0 {
+		return name != "data-zt-elsif" && name != "data-zt-else" || d.follows
+	}
+	isCondition := func(name string) bool { return name == "data-zt-if" || name == "data-zt-unless" }
+	return len(d.seen) == 1 &&
+		(isCondition(name) && d.seen[0] == "data-zt-for" || name == "data-zt-for" && isCondition(d.seen[0]))
 }
 
 func (c *compiler) directiveParser(a attribute) *parser {

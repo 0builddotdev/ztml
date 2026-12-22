@@ -13,6 +13,6 @@ The first version. Planned for release when conditions, loops and escaping work.
 - Values, lookups, missing values and output (§4)
 - Error codes and positions (§3)
 - `@props` (§5.3)
-- HTML scanning (§6) and escaping, including URL and `style` attributes (§8)
-- Conditionals (`data-zt-if`, `data-zt-elsif`, `data-zt-else`, `data-zt-unless`), loops (`data-zt-for`) and the whitespace unit rule (§5.2)
-- Expressions (§5.4) and core filters (§5.5), with Unicode 17.0 case mapping
+- HTML scanning (§6) and escaping, including URL, `style` and `on*` JavaScript event handler attributes (§8)
+- Conditionals (`data-zt-if`, `data-zt-elsif`, `data-zt-else`, `data-zt-unless`), loops (`data-zt-for`), `data-zt-bind:<name>`, `data-zt-class`, `data-zt-html` and the whitespace unit rule (§5.2)
+- Expressions (§5.4), core filters including `json` and `to_string` (§5.5, with Unicode 17.0 case mapping), and JSON serialization (§7.1)

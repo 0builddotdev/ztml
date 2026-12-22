@@ -1,0 +1,5 @@
+<!-- @props rows -->
+<ul>
+  <li class="row" data-zt-for="r in rows" data-zt-class="{ first: forloop.first, last: forloop.last }">{{ r }}</li>
+  <li data-zt-class="{ empty: true }" data-zt-else>none</li>
+</ul>

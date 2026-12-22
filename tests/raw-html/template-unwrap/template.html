@@ -1,0 +1,13 @@
+<!-- @props icon, block_html, parts, ok -->
+<section>
+  <template data-zt-html="block_html">   </template>
+</section>
+<p>Icon: <template data-zt-html="icon"></template>!</p>
+<div>
+  <template data-zt-html="block_html">
+  </template>
+</div>
+  <template data-zt-for="p in parts" data-zt-html="p"></template>
+<p>[<template data-zt-for="p in parts" data-zt-html="p"></template>]</p>
+<p data-zt-if="ok">no</p>
+<p data-zt-else data-zt-html="icon"></p>

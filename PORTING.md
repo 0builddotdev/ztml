@@ -55,6 +55,8 @@ Run the suite from the first day, and work through one group at a time.
 10. **Conditions, loops and whitespace** (§5.2). Find the end tag of every
     directive element before you compile expressions: a missing one is reported at
     the start tag, which comes before any error inside the element.
+11. **`bind`, `class`, `html` and `json`** (§5.2, §7.1, §8.5). Put start tags
+    together when rendering, because the data decides which attributes are left.
 
 ## The conformance suite
 
@@ -122,6 +124,15 @@ These are places where a language's normal behavior differs from the spec.
   (§5.2, §5.3).
 - **Removing an attribute can join its neighbors.** Without the space,
   `<img src=a data-zt-if="ok"/>` becomes `<img src=a/>`, which loads `a/`.
+- **Quotes can change.** `data-zt-class` always writes double quotes, so a `"` in
+  `class='["*"]'` has to become `&#34;`.
+- **Browsers decode `&#39` and `&quot` without the `;`.** In an `on*` attribute,
+  that starts a JavaScript string you don't see (§8.5).
+- **Don't make the `on*` check smarter.** Accepting a division or a template
+  literal before a `{{` looks harmless, but a small mistake there runs data as
+  code.
+- **JSON encoders differ.** Many write `/` as `\/`, `\u000c` for `\f`, or leave
+  `<` alone. §7.1 lists the exact escapes.
 - **Built-in escapers write different bytes,** such as `&quot;` or `&#039;`, or
   leave `'` alone. §8.1 lists the exact ones.
 - **Check a URL after joining all its parts.** `{{ a }}{{ b }}` can form

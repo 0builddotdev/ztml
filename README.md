@@ -8,8 +8,8 @@ program. Any language can implement it, and the same template with the same data
 should produce the same HTML, byte for byte.
 
 > **Status: early draft.** Values, expressions, filters, `@props`, escaping,
-> conditions and loops work in the Go engine. Layouts and fragments are designed
-> but not built.
+> conditions, loops and attribute directives work in the Go engine. Layouts and
+> fragments are designed but not built.
 > The spec has no released version yet and can still change, so don't use this in
 > production.
 
@@ -45,6 +45,17 @@ It prints:
   <li>staff</li>
 </ul>
 ```
+
+Attributes, classes and data for JavaScript work too:
+
+```html
+<a data-zt-bind:href="user.website?" data-zt-class="{ active: user.active }">Site</a>
+<div data-zt-bind:data-user="user | json"></div>
+<button onclick="follow({{ user.id | json }})">Follow</button>
+```
+
+If `user.website` is missing, the link has no `href`. The JSON is safe in both
+places, and works with any JavaScript library or none.
 
 Fragments are planned, not built yet:
 
@@ -165,7 +176,7 @@ the [changelog](CHANGELOG.md).
 
 1. Values, lookups and errors *(done)*
 2. Expressions and filters *(done)*
-3. Conditions, loops and escaping *(done)*, then attribute directives *(next, then release 0.1.0)*
+3. Conditions, loops, escaping and attribute directives *(done, release 0.1.0 is next)*
 4. Fragments, partials, slots and layouts
 5. Safe server data for JavaScript, through JSON scripts
 6. A second engine, in PHP, to test the zero-drift promise

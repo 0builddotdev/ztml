@@ -1,0 +1,3 @@
+<!-- @props id, user, flag -->
+<button onclick="openItem({{ id | json }}, {{ user.name | json }})" ONCHANGE="toggle({{ flag | json }})">1</button>
+<div data-zt-bind:data-user="user | json" data-config="{{ { open: false, user: user } | json }}">2</div>

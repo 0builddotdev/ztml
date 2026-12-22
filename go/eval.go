@@ -247,6 +247,7 @@ func compare[T float64 | string](op string, a, b T) bool {
 }
 
 type filterExpr struct {
+	name   string
 	offset int // where the filter name is
 	input  expr
 	filter filter

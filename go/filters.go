@@ -27,6 +27,7 @@ func (e valueError) Error() string { return string(e) }
 var filters = map[string]filter{
 	"default": {minArgs: 1, maxArgs: 1, takesNil: true, apply: filterDefault},
 	"size":    {apply: filterSize},
+	"json":    {takesNil: true, apply: func(input any, _ []any) (any, error) { return toJSON(input), nil }},
 
 	// Numbers
 	"abs":        {apply: onNumber(math.Abs)},
@@ -52,6 +53,7 @@ var filters = map[string]filter{
 	"lstrip":     {apply: onString(func(s string) string { return strings.TrimLeft(s, asciiSpace) })},
 	"rstrip":     {apply: onString(func(s string) string { return strings.TrimRight(s, asciiSpace) })},
 	"url_encode": {apply: onString(urlEncode)},
+	"to_string":  {apply: filterToString},
 	"date":       {minArgs: 1, maxArgs: 1, apply: filterDate},
 
 	"truncate":      {minArgs: 1, maxArgs: 2, apply: onTruncate(truncate)},
@@ -216,6 +218,14 @@ func filterSize(input any, _ []any) (any, error) {
 		return nil, errors.New("size needs a string, list or map")
 	}
 	return n, nil
+}
+
+func filterToString(input any, _ []any) (any, error) {
+	text, ok := toText(input)
+	if !ok {
+		return nil, errors.New("to_string can't be used on a list or map, but json can")
+	}
+	return text, nil
 }
 
 // ---- Numbers

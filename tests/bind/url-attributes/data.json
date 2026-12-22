@@ -1,0 +1,1 @@
+{"https_u": "https://example.com/?a=1&b=2", "mail_u": "mailto:ada@example.com", "tel_u": "tel:+12345", "rel_u": "/items?x=1&colon=2", "js_u": "javascript:alert(1)", "ctrl_js": " \u0001java\t\nscript:alert(1)", "data_u": "data:text/html,<b>x</b>", "num_u": 42}

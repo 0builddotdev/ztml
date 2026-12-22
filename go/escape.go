@@ -22,12 +22,15 @@ const (
 	plainAttribute attributeKind = iota // HTML escaping is enough
 	urlAttribute
 	styleAttribute
-	unsafeAttribute // {{ }} isn't allowed
+	jsAttribute
+	unsafeAttribute // data isn't allowed
 )
 
 func kindOf(element, name string) attributeKind {
 	switch {
-	case strings.HasPrefix(name, "on"), name == "srcdoc":
+	case strings.HasPrefix(name, "on"):
+		return jsAttribute
+	case name == "srcdoc":
 		return unsafeAttribute
 	case element == "animate" || element == "set":
 		switch name {
@@ -46,21 +49,24 @@ func kindOf(element, name string) attributeKind {
 	return plainAttribute
 }
 
-// attributeValue compiles a quoted value that has at least one {{ }}.
-func (c *compiler) attributeValue(element string, a attribute) error {
+// attributeValue compiles the value of a static attribute.
+func (c *compiler) attributeValue(element string, a attribute) (node, error) {
 	first := c.nextInterpolation(a.valueStart, a.valueEnd)
 	kind := kindOf(element, a.name)
+	if first < 0 {
+		kind = plainAttribute // the author wrote all of it
+	}
 	if kind == unsafeAttribute {
-		return c.fail(first, InvalidInterpolation, "{{ }} isn't safe in "+a.name)
+		return node{}, c.fail(first, InvalidInterpolation, "{{ }} isn't safe in "+a.name)
 	}
 	if kind == urlAttribute {
 		var url schemeScanner
 		url.read(c.src[a.valueStart:first], true)
 		if url.state == schemeUnclear {
-			return c.fail(first, InvalidInterpolation, "the start of this URL can't contain &")
+			return node{}, c.fail(first, InvalidInterpolation, "the start of this URL can't contain &")
 		}
 		if url.state == schemeFound && url.scheme == "javascript" {
-			return c.fail(first, InvalidInterpolation, "{{ }} isn't safe in a javascript: URL")
+			return node{}, c.fail(first, InvalidInterpolation, "{{ }} isn't safe in a javascript: URL")
 		}
 		if url.state != schemeUndecided {
 			kind = plainAttribute // the author chose the kind of URL
@@ -68,8 +74,9 @@ func (c *compiler) attributeValue(element string, a attribute) error {
 	}
 
 	value := node{kind: kind}
+	var js jsScanner
 	for pos := a.valueStart; pos < a.valueEnd; {
-		start := c.nextInterpolation(pos, a.valueEnd)
+		textStart, start := pos, c.nextInterpolation(pos, a.valueEnd)
 		if start < 0 {
 			start = a.valueEnd
 		}
@@ -79,15 +86,19 @@ func (c *compiler) attributeValue(element string, a attribute) error {
 		if pos = start; pos == a.valueEnd {
 			break
 		}
-		part, end, err := c.interpolation(start, a.valueEnd)
+		if kind == jsAttribute {
+			if problem := js.read(c.src, textStart, start); problem != "" {
+				return node{}, c.fail(start, InvalidInterpolation, problem)
+			}
+		}
+		part, end, err := c.interpolation(start, a.valueEnd, kind == jsAttribute)
 		if err != nil {
-			return err
+			return node{}, err
 		}
 		value.parts = append(value.parts, part)
 		pos = end
 	}
-	c.nodes = append(c.nodes, value)
-	return nil
+	return value, nil
 }
 
 // schemeScanner finds the scheme of a URL, such as "https", the way browsers do
@@ -135,6 +146,15 @@ func (s *schemeScanner) isSafe() bool {
 }
 
 var safeCSS = regexp.MustCompile(`^[A-Za-z0-9 .#%_-]*$`)
+
+// safeURL replaces a URL that data has given a dangerous scheme.
+func safeURL(url string) string {
+	var scheme schemeScanner
+	if scheme.read(url, false); !scheme.isSafe() {
+		return refusedURL
+	}
+	return url
+}
 
 // attribute renders a value made by attributeValue.
 func (r *renderer) attribute(value node) (string, error) {

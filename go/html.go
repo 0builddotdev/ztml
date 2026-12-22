@@ -264,7 +264,7 @@ func (t *tag) isDirective() bool {
 
 type attribute struct {
 	name                 string // in lower case
-	start, end           int
+	start, nameEnd, end  int
 	equals               int // where the = is, or -1
 	quoted               bool
 	valueStart, valueEnd int  // without the quotes; equal if there is no value
@@ -273,6 +273,14 @@ type attribute struct {
 
 // isDirective is false for an unknown data-zt- name, which is always an error.
 func (a attribute) isDirective() bool {
+	switch a.name {
+	case "data-zt-class", "data-zt-html":
+		return true
+	}
+	return a.isControlFlow() || strings.HasPrefix(a.name, bindPrefix)
+}
+
+func (a attribute) isControlFlow() bool {
 	switch a.name {
 	case "data-zt-if", "data-zt-elsif", "data-zt-else", "data-zt-unless", "data-zt-for":
 		return true
@@ -331,7 +339,7 @@ func (c *compiler) scanAttribute(t *tag, start int) (int, error) {
 	if pos == start {
 		return 0, c.fail(pos, SyntaxError, "there is no attribute name before this =")
 	}
-	a := attribute{name: asciiLower(c.src[start:pos]), start: start, end: pos, equals: -1}
+	a := attribute{name: asciiLower(c.src[start:pos]), start: start, nameEnd: pos, end: pos, equals: -1}
 
 	equals := c.skip(pos, htmlSpace)
 	if equals == len(c.src) || c.src[equals] != '=' {
@@ -362,7 +370,7 @@ func (c *compiler) scanAttribute(t *tag, start int) (int, error) {
 		a.valueEnd = c.skipUntil(pos, htmlSpace+">")
 		if brace := c.nextInterpolation(a.valueStart, a.valueEnd); brace >= 0 {
 			a.broken = true
-			a.valueEnd = a.valueStart
+			a.valueStart, a.valueEnd = 0, 0 // treat it as an attribute without a value
 			t.attributes = append(t.attributes, a)
 			return 0, c.fail(brace, InvalidInterpolation, "put quotes around this attribute value")
 		}

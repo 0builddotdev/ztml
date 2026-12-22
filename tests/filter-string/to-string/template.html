@@ -1,0 +1,2 @@
+<!-- @props s, n, neg_zero, tiny, b1, b2, opt -->
+<p>{{ s | to_string }}|{{ n | to_string | append: " items" }}|{{ neg_zero | to_string }}|{{ tiny | to_string }}|{{ b1 | to_string }}|{{ b2 | to_string }}|{{ opt.missing? | to_string | append: "!" | default: "none" }}</p>

@@ -1,0 +1,7 @@
+<!-- @props items, mode -->
+<ul>
+  <li data-zt-bind:id="'item-' | append: (item | to_string)" data-zt-for="item in items" data-zt-if="item > 1">{{ item }}</li>
+</ul>
+<a data-zt-if="mode == 1" data-zt-bind:href="'/one'">One</a>
+<a data-zt-bind:href="'/two'" data-zt-elsif="mode == 2">Two</a>
+<a data-zt-bind:href="'/other'" data-zt-else>Other</a>
