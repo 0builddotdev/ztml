@@ -314,8 +314,12 @@ func bracesOutsideString(src string) int {
 			return i
 		case quote == 0 && (ch == '"' || ch == '\''):
 			quote = ch
+		case quote != 0 && (ch == '\n' || ch == '\r'):
+			return -1
 		case quote != 0 && ch == '\\':
-			i++
+			if i+1 < len(src) && src[i+1] != '\n' && src[i+1] != '\r' {
+				i++
+			}
 		case ch == quote:
 			quote = 0
 		}

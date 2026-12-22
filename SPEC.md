@@ -310,7 +310,8 @@ error. It doesn't make its element a directive element.
     `syntax-error` at the `<` of the earliest unclosed directive element's start
     tag. This isn't checked if the file has an end tag that doesn't match as
     above, or a tag, comment, declaration or special element that can't be read
-    to its end or breaks a rule for tags (§6.1, §6.2), because the tags after it
+    to its end or breaks a rule for tokens or tags (§5.2, §6.1, §6.2, or `{{` in
+    a tag outside a quoted attribute value in §6.3), because the tags after it
     are unknown.
 - **Ordinary elements vs `<template>`:**
   - On an ordinary element, keeping or repeating it outputs the element itself.
@@ -340,9 +341,9 @@ widens `[start, end)` to whole lines when nothing else shares those lines:
   CRLF (or at the end of the file).
 - Otherwise the unit is `[start, end)` itself, and surrounding spaces, tabs and
   line endings are untouched.
-- If this is the case for any element of a chain (see *Conditionals*), it is the
-  unit of every element in that chain. The text around a chain is then the same
-  whichever branch is rendered.
+- In a chain (see *Conditionals*), if any branch element's unit is `[start, end)`
+  itself, every branch element in that chain has `[start, end)` as its unit.
+  The text around a chain is then the same whichever branch is rendered.
 
 Units apply uniformly:
 

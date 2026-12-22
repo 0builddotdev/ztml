@@ -185,6 +185,9 @@ func (p *parser) stringLiteral() (string, error) {
 			p.pos++
 			return value.String(), nil
 		}
+		if ch == '\n' || ch == '\r' {
+			break
+		}
 		if p.unknownRef[p.pos] {
 			return "", p.fail(start, SyntaxError, "use &lt; &gt; &amp; &quot; &apos; or a number such as &#160;")
 		}
