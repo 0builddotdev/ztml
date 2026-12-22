@@ -1,0 +1,205 @@
+# Porting ztml
+
+This guide is for anyone, human or AI agent, implementing ztml in another
+language. It explains how to work. It defines no language rules: those are in
+[SPEC.md](SPEC.md), and if this guide seems to disagree with it, the spec is
+right.
+
+## The ground rules
+
+1. **Implement the spec, not another engine.** Read the Go code for ideas if you
+   like, but don't copy its behavior as if it were a rule.
+2. **Never guess.** If the spec is unclear, silent or contradicts itself, stop
+   and report it. A guess that passes today's tests is where drift begins.
+3. **Never change a test to make your engine pass.** If a test looks wrong,
+   report it with the section of the spec it contradicts.
+4. **Match exactly.** Output is compared byte for byte, including whitespace and
+   the final newline.
+5. **Passing the suite is necessary, not sufficient.** Your engine must follow
+   the whole spec, including rules without a test.
+
+## What you build
+
+```
+template ──► compile ──► render ──► HTML
+                │           ▲  │
+                ▼           │  ▼
+          compile error   data  render error
+                          mode
+```
+
+- **Compile** needs only the template. It finds every compile error before any
+  data is involved (§3).
+- **Render** takes the compiled template, the data and the mode, `strict` or
+  `lax` (§4.6). Strict is the default.
+- **Host binding** turns your language's own values into ztml values (§4.2). The
+  suite doesn't cover it, so document it and test it yourself.
+
+A compiled template should be safe to render many times, including concurrently.
+Keep the data in each render, never in the template or in global state.
+
+## Suggested order
+
+Run the suite from the first day, and work through one group at a time.
+
+1. **Test runner.** Get all cases to run and fail.
+2. **JSON decoder and values** (§4.1). Most hidden drift starts here.
+3. **Plain text, `{{ name }}` and `@props`** (§4.5, §5.3), with error positions
+   from the start. They are hard to add later.
+4. **Lookups, missing values and `?`** (§4.3)
+5. **Number output** (§4.5)
+6. **Expressions** (§5.4). The grammar maps well to one function per rule.
+7. **Filters** (§5.5)
+
+## The conformance suite
+
+Each case is a folder, `tests/<group>/<case>/`:
+
+| File | Contents |
+|---|---|
+| `template.html` | The template |
+| `data.json` | The data. Always a JSON object. |
+| `meta.json` | `{"mode": "strict"}` or `{"mode": "lax"}` |
+| `expected.html` | The exact output, if the case succeeds |
+| `expected-error.txt` | The error as `code line:column`, if it fails |
+
+A case has exactly one of the two `expected` files. A runner does this:
+
+```
+for each case:
+    data   = decode data.json with your ztml decoder
+    result = compile template.html, then render it with data and mode
+    if result is an error:
+        compare "code line:column" + newline with expected-error.txt
+    else:
+        compare the output with expected.html
+```
+
+Make sure your runner:
+
+- reads files as raw bytes, because some cases contain CRLF line endings
+- fails if it finds no cases
+- fails if an error was expected and rendering succeeded, or the reverse
+- decodes `data.json` with the decoder your users get, not a separate one
+
+Error message text isn't compared. Make it helpful in your own way.
+
+## Traps
+
+These are places where a language's normal behavior differs from the spec.
+**Don't trust a built-in until you have checked it against the spec.**
+
+### In most languages
+
+| Area | What goes wrong |
+|---|---|
+| Map order | The usual map or JSON type loses the key order |
+| Numbers in JSON | Integers decode to an integer type. ztml has only doubles. |
+| Number output | The default formatting isn't ECMAScript's |
+| String length | The built-in length counts bytes or UTF-16 units, not code points |
+| Truthiness | `0`, `""` or `[]` count as false |
+| Equality | The language converts types before comparing, or compares by identity |
+| Surrogates | The JSON decoder accepts or replaces unpaired ones such as `"\ud800"` |
+| Error columns | Columns are counted in bytes instead of code points |
+| Upper and lower case | The result depends on the locale, or on the Unicode version your language ships. §5.5 pins one version. |
+| Rounding | Multiplying, rounding and dividing again rounds twice |
+| Trimming | The built-in trim removes a different set of characters |
+| Dates | The library accepts more formats than the spec, converts time zones or uses the locale |
+| Regular expressions | `$` also matches before a final newline, or `\d` matches non-ASCII digits |
+
+### Go
+
+- `map[string]any` loses the key order. Read tokens and build an ordered map.
+- `encoding/json` replaces unpaired surrogates with U+FFFD without an error.
+- `len(s)` counts bytes.
+- `strconv` writes `1e-07`. ECMAScript writes `1e-7`.
+- `strings.ToUpper("ß")` returns `ß`, because it maps one character to one
+  character. The spec needs `SS`.
+- `go test` can reuse an old result after you add conformance cases, because
+  they are outside the Go module. Use `go test -count=1 ./...`.
+
+### PHP
+
+- `echo` prints `0.1 + 0.2` as `0.3` and `1e-7` as `1.0E-7` by default.
+- `json_decode($json, true)` turns both `{}` and `[]` into the same empty array,
+  so a map becomes a list. Decode to objects, or write your own decoder.
+- Integers decode to `int`. Convert them to `float`.
+- `"0"` is falsy, and `==` converts types: `"1" == 1` is true.
+- `strlen()` counts bytes.
+- `round(1.005, 2)` returns `1.01` in PHP 8.4 and later. The spec needs `1`.
+- `trim()` also removes NUL and leaves form feeds. Pass the characters yourself.
+
+### JavaScript
+
+- Objects move number-like keys to the front: `{"b":1,"10":2,"2":3}` is read back
+  as `2, 10, b`. `JSON.parse` therefore can't be used for ztml data. Write a
+  decoder that builds a `Map`.
+- With plain objects, `user.constructor` finds an inherited property.
+- `"👍".length` is 2, and `<` compares strings by UTF-16 unit, which isn't code
+  point order.
+- `JSON.parse` accepts unpaired surrogates and turns `1e999` into `Infinity`.
+- `Math.round(-2.5)` is `-2`. The spec rounds ties away from zero, to `-3`.
+- `trim()` also removes non-ASCII spaces such as U+00A0.
+- `encodeURIComponent` leaves `! ' ( ) *` as they are. The spec encodes them.
+- `toUpperCase()` follows the Unicode version of the JavaScript engine, which may
+  not be the one in the spec.
+- Number output is the easy part: `String(n)` is already correct.
+
+### Python
+
+- `json` keeps integers exact at any size. Convert them to `float`.
+- `str()` writes `3.0`, `1e-07` and `1e+16`. None of these match ECMAScript.
+- `True == 1` is true.
+- `json` accepts `NaN` and unpaired surrogates, and turns `1e999` into `inf`.
+- `%` takes the sign of the divisor: `-7 % 3` is `2`. Use `math.fmod`.
+- `upper()` and `lower()` follow the Unicode version of your Python release.
+
+### Rust
+
+These come from documentation and haven't been tried in a ztml port yet:
+
+- `serde_json` sorts map keys unless you enable its `preserve_order` feature.
+- `serde_json` may round floats slightly wrong unless you enable
+  `float_roundtrip`.
+- `serde_json` stores integers separately from floats. Convert them to `f64`.
+- `{}` formatting for `f64` never uses an exponent, so `1e21` prints in full.
+- `str::len()` counts bytes, and slicing by byte can panic. Use `chars()`.
+
+If you find a trap that isn't listed, please add it.
+
+## When two engines disagree
+
+1. Find the rule in the spec.
+2. **If the rule is clear,** the engine that breaks it has a bug. Fix it, and add
+   a test if none caught it.
+3. **If the rule is unclear or missing,** it's a bug in the spec. Agree on the
+   rule, write it into SPEC.md, add a test, then update the engines.
+
+Don't settle it by what the most popular engine does.
+
+Once your engine passes the suite, generate random templates and compare its
+results with another engine. This finds differences nobody thought to test.
+
+## Saying what you support
+
+The spec has no version numbers yet, and it is still a draft. Until it has them,
+name the commit you tested:
+
+> Passes all ztml conformance cases at commit `abc1234`.
+
+If any case fails, list it. Don't describe an engine as conformant while it skips
+cases.
+
+Custom filters are allowed, but templates that use them aren't portable. Say so
+in your documentation.
+
+## Checklist
+
+- [ ] Every case runs, and none are skipped
+- [ ] Compile errors are found without any data
+- [ ] Error codes, lines and columns match
+- [ ] The JSON decoder keeps key order and rejects what §4.1 says it must
+- [ ] Host binding is documented and has its own tests
+- [ ] Concurrent renders with different data don't affect each other
+- [ ] Random input never crashes the compiler
+- [ ] Every gap you found in the spec has been reported
