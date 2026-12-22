@@ -14,11 +14,16 @@ import (
 
 func main() {
 	lax := flag.Bool("lax", false, "print nothing for missing values instead of failing")
+	version := flag.Bool("version", false, "print the ztml spec version and exit")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: ztml [-lax] template.html data.json")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if *version {
+		fmt.Println("ztml spec", ztml.SpecVersion)
+		return
+	}
 	if flag.NArg() != 2 {
 		flag.Usage()
 		os.Exit(2)

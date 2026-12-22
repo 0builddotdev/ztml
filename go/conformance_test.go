@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,6 +19,13 @@ func TestConformance(t *testing.T) {
 	for _, dir := range cases {
 		name, _ := filepath.Rel("../tests", dir)
 		t.Run(name, func(t *testing.T) { runCase(t, dir) })
+	}
+}
+
+// TestSpecVersion fails when the spec has moved on and this engine hasn't.
+func TestSpecVersion(t *testing.T) {
+	if want := strings.TrimSpace(string(read(t, "..", "VERSION"))); SpecVersion != want {
+		t.Errorf("SpecVersion is %q, but ../VERSION is %q", SpecVersion, want)
 	}
 }
 

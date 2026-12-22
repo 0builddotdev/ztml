@@ -173,7 +173,8 @@ If you find a trap that isn't listed, please add it.
 2. **If the rule is clear,** the engine that breaks it has a bug. Fix it, and add
    a test if none caught it.
 3. **If the rule is unclear or missing,** it's a bug in the spec. Agree on the
-   rule, write it into SPEC.md, add a test, then update the engines.
+   rule, write it into SPEC.md, add a test, then update the engines. If the
+   version is already released, this makes a new version (§2).
 
 Don't settle it by what the most popular engine does.
 
@@ -182,10 +183,20 @@ results with another engine. This finds differences nobody thought to test.
 
 ## Saying what you support
 
-The spec has no version numbers yet, and it is still a draft. Until it has them,
-name the commit you tested:
+Your engine has its own version number. Separately, it states the one spec
+version it implements (§2):
 
-> Passes all ztml conformance cases at commit `abc1234`.
+> Implements ztml spec 0.1.0. Passes all conformance cases.
+
+- **Name one exact version**, never "0.1 or later". A newer version may have rules
+  your engine doesn't know.
+- **Make it readable by programs**, as a constant or function in your API, and
+  test that it matches the `VERSION` file of the suite you run. In Go it is
+  `ztml.SpecVersion`.
+- **For a draft, add the commit**, because drafts change without a new number:
+  "ztml spec 0.1.0-draft at commit `abc1234`".
+- **When you move to a new spec version**, read the [changelog](CHANGELOG.md) and
+  tell your users if their templates can give a different result.
 
 If any case fails, list it. Don't describe an engine as conformant while it skips
 cases.
@@ -196,6 +207,7 @@ in your documentation.
 ## Checklist
 
 - [ ] Every case runs, and none are skipped
+- [ ] The engine reports its spec version, and a test compares it with `VERSION`
 - [ ] Compile errors are found without any data
 - [ ] Error codes, lines and columns match
 - [ ] The JSON decoder keeps key order and rejects what §4.1 says it must

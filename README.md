@@ -9,7 +9,8 @@ should produce the same HTML, byte for byte.
 
 > **Status: early draft.** Values, expressions, filters and `@props` work in the
 > Go engine. Conditions, loops, layouts and fragments are designed but not built.
-> The spec can still change, so don't use this in production.
+> The spec has no released version yet and can still change, so don't use this in
+> production.
 
 ## What it looks like
 
@@ -88,6 +89,9 @@ a `<script>` risks injection and bugs.
 
 Move from Go to Rust or PHP, and your templates come with you unchanged.
 
+**This is the goal, not yet a fact.** There is one engine so far and no released
+spec version, so nothing has put the promise to the test.
+
 No test suite can prove that two programs always agree, so we treat zero drift
 as a rule to enforce, not a claim to make. This is how we get there:
 
@@ -97,6 +101,8 @@ as a rule to enforce, not a claim to make. This is how we get there:
   language-specific types, so host languages have few ways to leak in.
 - **Errors are specified too.** Engines must agree on the error code, line and
   column, not only on successful output.
+- **Versions are frozen.** A released spec version never changes, not even to fix a
+  mistake. Fixes get a new version, so "same version" always means the same rules.
 - **Every difference improves the spec.** When two engines disagree, we clarify
   the rule and add a test, so that the same drift can't return.
 
@@ -117,12 +123,31 @@ each engine turns its own objects into JSON-shaped data.
 ztml doesn't run code from your backend language inside templates, doesn't render
 in the browser, and isn't a drop-in replacement for Liquid.
 
+## Versions
+
+The spec and its tests share one version number. Each engine has its own, and
+says which spec version it implements. To know if two engines should agree,
+compare their spec versions.
+
+| Stage | What you can rely on |
+|---|---|
+| **Draft** *(now)* | Nothing yet. Any commit can change the rules. |
+| **0.x** | Engines on the same version should agree. The next 0.x can break templates. |
+| **1.0 and later** | Templates keep their output until the next major version. The changelog lists the rare exceptions. |
+
+Version 1.0 has to be earned: two engines, written independently in different
+languages, must pass every test and agree on randomly generated templates.
+
+The exact rules are in [SPEC.md §2](SPEC.md#2-versions), and changes are listed in
+the [changelog](CHANGELOG.md).
+
 ## What's here
 
 | Path | What it is |
 |---|---|
 | [SPEC.md](SPEC.md) | The language definition. The final word on every question. |
 | [tests/](tests) | The conformance suite: a template, its data and the expected result |
+| [VERSION](VERSION), [CHANGELOG.md](CHANGELOG.md) | The current spec version, and what changed in each one |
 | [go/](go) | The first implementation, with a command-line tool |
 | [PORTING.md](PORTING.md) | How to implement ztml in another language |
 
@@ -130,7 +155,8 @@ in the browser, and isn't a drop-in replacement for Liquid.
 
 1. Values, lookups and errors *(done)*
 2. Expressions and filters *(done)*
-3. Conditions, loops and escaping *(next)*
+3. Conditions, loops and escaping *(next, then release 0.1.0)*
 4. Fragments, partials, slots and layouts
 5. Safe server data for JavaScript, through JSON scripts
 6. A second engine, in PHP, to test the zero-drift promise
+7. Version 1.0.0, once both engines agree

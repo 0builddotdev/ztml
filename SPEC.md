@@ -1,6 +1,6 @@
 # ztml specification
 
-Status: draft. Written so far: §3 (errors), §4 (values), the `@props` part of
+Status: draft (§2). Written so far: §3 (errors), §4 (values), the `@props` part of
 §5.3 (statement comments), §5.4 (expressions) and §5.5 (core filters, except
 `json` which belongs to §7). Section numbers follow the project plan where it
 has a matching section.
@@ -17,6 +17,41 @@ has a matching section.
 - A section isn't finished while it has an open question.
 - If you find a gap or a conflict, stop and report it. Don't guess, and don't
   copy what an existing implementation does.
+
+## 2. Versions
+
+This document and the conformance suite share one version number, in the file
+[VERSION](VERSION). Engines have their own version numbers, and state which spec
+version they implement.
+
+**For one released spec version, the same template, data and mode must give the
+same result in every engine:** the same output, or the same error code, line and
+column. Any difference is a bug in an engine or a gap in this document.
+
+- **A released version never changes.** Its rules and expected results are
+  frozen, and even a correction is a new version.
+- **A version ending in `-draft` isn't released.** It can change at any commit, so
+  the promise above doesn't apply to it. To refer to a draft, name the commit.
+- **Everything a result depends on is part of the version**, including the
+  Unicode version (§5.5).
+
+Version numbers have the form `MAJOR.MINOR.PATCH`:
+
+| Change | Before 1.0.0 | From 1.0.0 |
+|---|---|---|
+| Clearer wording, or more tests for a rule that was already clear | PATCH | PATCH |
+| A new feature that only affects templates that were errors before | MINOR | MINOR |
+| Settling a rule that could be read in two ways | MINOR | MINOR, listed in the changelog as "Settled" |
+| Any other change to a result | MINOR | MAJOR |
+
+So before 1.0.0, a new MINOR version can break templates. From 1.0.0, a template
+that renders keeps its output until the next MAJOR version, except where a
+"Settled" entry says otherwise.
+
+A version can be released when every rule in it has a test, an engine passes the
+whole suite, and someone other than the author has reviewed each rule. Version
+1.0.0 also needs two engines, written independently in different languages, that
+pass the suite and agree on randomly generated templates.
 
 ## 3. Errors
 
