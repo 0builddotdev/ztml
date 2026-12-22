@@ -674,8 +674,9 @@ of the file inside a `data-zt-render` with the same target and inputs (§5.6):
 
 - The string is a target as in §5.6, and each `argument` passes an input. The
   layout sees nothing else of the file.
-- A file may contain at most one `@layout`. Only whitespace, `@props` and `@assign`
-  may precede it. Breaking either rule is an `invalid-layout` error.
+- A file may contain at most one `@layout`. Only whitespace (spaces, tabs, CR and
+  LF), `@props` and `@assign` may precede it. Breaking either rule is an
+  `invalid-layout` error.
 - The arguments see the names declared before the `@layout`, so put it after
   `@props` and `@assign` to use them there.
 - Everything after the `@layout` is the content for the slots of the layout.
@@ -728,8 +729,8 @@ unparenthesized `|` in a comma list is a `syntax-error` at `|`.
   `identifier` is a `word` that isn't reserved (§5.3). Keyword operators and
   literals (`true`, `false`, `nil`, `empty`, `and`, `or`, `not`, `contains`,
   `in`) match only whole words.
-- **`$app`** (§4.7) has no space after the `$`. Any other `$` outside a string is
-  a `syntax-error`.
+- **`$app`** (§4.7) is `$` followed directly by the whole word `app`. Any other
+  `$` outside a string is a `syntax-error`.
 - **`number`:** an optional `-` followed by `0` or `[1-9][0-9]*`, an optional
   fraction `.` followed by `[0-9]+`, and an optional exponent (`e` or `E`,
   optional `+` or `-`, and `[0-9]+`). `.` is part of the number only when the
@@ -1086,7 +1087,8 @@ A slot is a place in a block for markup from its caller, and can hand data back:
 ```
 
 **In the block, `data-zt-slot`** has a name and the values that it passes, each an
-`argument` as in `data-zt-fragment`. Without a value it is the **unnamed slot**.
+`argument` as in `data-zt-fragment`. Without `=` and a value (§5.2) it is the
+**unnamed slot**.
 
 - A slot belongs to the innermost fragment or snippet around it (or on its element),
   or else to the file. Only the caller of that block can fill it. A block may have
@@ -1132,10 +1134,13 @@ loop, and for a layout the inputs of the file and each `@assign` before the
 `@layout`. A slot inside them belongs to the block they are written in, so a block
 can pass on its own slots.
 
-- A fill also sees its inputs, in its content and in all attributes of its start tag.
-  They hide other variables with the same name. Conditions and loops on the same tag
-  are an error (§5.2). They don't see these inputs, and a loop variable from there
-  isn't declared in the fill. This only matters for which error is the earliest (§3).
+- A fill also sees its inputs, in its content and in all attributes of its start tag
+  (including inputs before a `syntax-error` or repeated name; if the tag also has
+  `data-zt-fragment` or `data-zt-snippet`, the first of those directives decides the
+  tag's scope). They hide other variables with the same name. Conditions and loops on
+  the same tag are an error (§5.2). They don't see these inputs, and a loop variable
+  from there isn't declared in the fill. This only matters for which error is the
+  earliest (§3).
 - An `@assign` in the content is visible in the rest of the content (§5.3), but not
   in fills.
 
@@ -1153,7 +1158,8 @@ those named by the first of these files, and so on. Each file counts once.
    `unknown-block`, `missing-input`, `unknown-input`, `unknown-slot`, and the two
    errors for a file that runs into what follows it.
 
-In both steps, the earliest error in a file is the one that counts (§3).
+In both steps, the earliest error in a file is the one that counts (§3), and at
+the same position the earlier code in the list above.
 
 #### Rendering a block from the host
 
