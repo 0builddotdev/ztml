@@ -213,33 +213,49 @@ func (p *parser) statement() error {
 	p.skipSpace()
 	at := p.pos
 	p.pos++ // the @
-	if name := p.word(); name != "props" {
+	switch name := p.word(); name {
+	case "props":
+		return p.props(at)
+	case "assign":
+		return p.assign()
+	default:
 		return p.fail(at, SyntaxError, "unknown statement @"+name)
 	}
-	if p.c.hasProps {
+}
+
+func (p *parser) props(at int) error {
+	switch {
+	case p.c.hasProps:
 		return p.fail(at, InvalidProps, "a file can have only one @props")
-	}
-	if p.c.hasOutput {
+	case p.c.hasOutput:
 		return p.fail(at, InvalidProps, "@props must come before any output")
+	case p.c.hasAssign:
+		return p.fail(at, InvalidProps, "@props must come before @assign")
 	}
 	p.c.hasProps = true
+	inputs, err := p.declarations()
+	p.c.file.body.inputs = inputs
+	return p.finish(err)
+}
 
-	for {
-		name, offset, err := p.name()
-		if err != nil {
-			return err
-		}
-		if p.c.declared[name] {
-			return p.fail(offset, DuplicateDeclaration, name+" is already declared")
-		}
-		p.c.declared[name] = true
-		if !p.accept(",") {
-			break
-		}
+func (p *parser) assign() error {
+	name, offset, err := p.name()
+	if err == nil && name == "forloop" {
+		err = p.fail(offset, SyntaxError, "forloop can't be assigned")
 	}
-	if p.skipSpace(); p.pos < p.end {
-		return p.unexpected()
+	if err == nil && !p.accept("=") {
+		err = p.unexpected()
 	}
+	if err != nil {
+		return err
+	}
+	value, err := p.pipe()
+	if err := p.finish(err); err != nil {
+		return err
+	}
+	p.c.nodes = append(p.c.nodes, node{assign: name, expr: value})
+	p.c.declare(name)
+	p.c.hasAssign = true
 	return nil
 }
 
@@ -412,6 +428,8 @@ func (p *parser) primary() (expr, error) {
 		return p.mapLiteral()
 	case ch == '(':
 		return p.group()
+	case ch == '$':
+		return p.app()
 	case p.keyword("nil"):
 		return literal{nil}, nil
 	case p.keyword("true"):
@@ -423,10 +441,38 @@ func (p *parser) primary() (expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	return p.variable(name, offset), nil
+}
+
+func (p *parser) variable(name string, offset int) variable {
 	if !p.c.isDeclared(name) {
-		p.report(offset, UndeclaredVariable, name+" is not declared in @props")
+		p.report(offset, UndeclaredVariable, name+" is not declared here")
 	}
-	return variable{name}, nil
+	return variable{name}
+}
+
+// app reads $app.key. The key has to be written out, so that a host can find out
+// which ones a template uses.
+func (p *parser) app() (expr, error) {
+	start := p.pos
+	p.pos++ // the $
+	if p.word() != "app" {
+		p.pos = start
+		return nil, p.unexpected()
+	}
+	if p.peek() != '.' || strings.HasPrefix(p.rest(), "..") {
+		return nil, p.unexpected()
+	}
+	p.pos++
+	p.skipSpace()
+	key := p.word()
+	if key == "" {
+		return nil, p.unexpected()
+	}
+	if !p.c.appKeys[key] {
+		p.report(start, UndeclaredVariable, "the host has not registered $app."+key)
+	}
+	return appValue{key}, nil
 }
 
 func (p *parser) list() (expr, error) {

@@ -1,9 +1,10 @@
 # ztml specification
 
-The current version is in [VERSION](VERSION) (§2). Written so far: §3 (errors), §4 (values), §5.2 (directives,
-except blocks and JSON scripts), the `@props` part of §5.3 (statement comments),
-§5.4 (expressions), §5.5 (core filters), §6 (HTML), §7.1 (JSON serialization)
-and §8 (escaping). Section numbers follow the project plan where it has a
+The current version is in [VERSION](VERSION) (§2). Written so far: §3 (errors),
+§4 (values), §5.2 (directives, except slots and JSON scripts), §5.3 (statement
+comments, except `@layout`), §5.4 (expressions), §5.5 (core filters), §5.6
+(blocks, except slots and layouts), §6 (HTML), §7.1 (JSON serialization) and §8
+(escaping). Section numbers follow the project plan where it has a
 matching section.
 
 ## 1. Rules for this document
@@ -56,7 +57,8 @@ pass the suite and agree on randomly generated templates.
 
 ## 3. Errors
 
-A **compile error** depends only on the template. A **render error** depends on
+A **compile error** depends only on the template, the files it renders and the
+registered keys of `$app` (§4.7). A **render error** depends on
 the data. Compile errors are reported before any rendering starts.
 
 | Code | Kind | Position | Raised when |
@@ -65,26 +67,30 @@ the data. Compile errors are reported before any rendering starts.
 | `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where it isn't allowed or where its value can't be written safely (§5.2, §6, §8) |
 | `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§5.2, §6.2) |
 | `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §8) |
-| `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output, or a file has more than one `@props` (§5.3) |
-| `duplicate-declaration` | compile | First character of the repeated name | `@props` declares the same name more than once (§5.3) |
-| `undeclared-variable` | compile | First character of the variable name | An expression references a variable name that isn't declared (§5.2, §5.3) |
+| `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output or `@assign`, or a file has more than one `@props` (§5.3) |
+| `duplicate-declaration` | compile | First character of the repeated name | A list of inputs has the same name more than once (§5.3, §5.6), or a file has two blocks with the same name (§5.6) |
+| `undeclared-variable` | compile | First character of the variable name, or the `$` | An expression references a variable name that isn't declared (§5.2, §5.3, §5.6), or a key of `$app` that isn't registered (§4.7) |
 | `unknown-filter` | compile | First character of the filter name | A filter call names a filter that isn't defined (§5.4, §5.5) |
 | `wrong-arity` | compile | First character of the filter name | A filter call passes fewer or more arguments than the filter accepts (§5.4, §5.5) |
+| `unknown-block` | compile | First character of the target, or its opening quote | `data-zt-render` names a file or block that doesn't exist (§5.6) |
+| `missing-input` | compile | First character of the target, or its opening quote | `data-zt-render` doesn't pass an input that has no default (§5.6) |
+| `unknown-input` | compile | First character of the input's name | `data-zt-render` passes an input that the block doesn't declare (§5.6) |
 | `missing-value` | render | First character of the postfix expression whose lookup was missing | An unmarked value is missing in strict mode (§4.3) |
 | `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in a directive | An operator, range, filter or directive receives a value of an unsupported type (§5.2, §5.4, §5.5) |
 | `value-error` | render | First character of the filter name, or first character of the offending `limit` or `offset` expression in `data-zt-for` | A filter argument or result, or a `data-zt-for` `limit` or `offset`, is outside its valid domain, such as division by zero, numeric overflow, a negative loop bound, an invalid date or an unknown date format directive (§5.2, §5.5) |
-| `limit-exceeded` | render | The `..` of the range | A range exceeds the maximum length (§5.4) |
+| `limit-exceeded` | render | The `..` of the range, or the first character of the target of a `data-zt-render` (its opening quote for a string) | A range exceeds the maximum length (§5.4), or too many blocks are rendered inside each other (§5.6) |
 | `not-printable` | render | First character of the top-level expression inside `{{ }}` | A list or map is printed in strict mode (§4.5) |
 
-Every error has a code, a line and a column in the original template, measured
-before any comments or directives are removed. Lines and columns start at 1, a
-line ends at each LF, and columns count code points. Message text is up to the
-implementation.
+Every error has a code, the path of the file it is in (§5.6), and a line and a
+column in the original text of that file, measured before any comments or
+directives are removed. Lines and columns start at 1, a line ends at each LF, and
+columns count code points. Message text is up to the implementation.
 
-When a template has several compile errors, the one with the earliest position is
+When a file has several compile errors, the one with the earliest position is
 reported. For example, `{{ usr. }}` with `usr` undeclared is an
-`undeclared-variable` error, not a `syntax-error`. When rendering, the first
-error reached is reported.
+`undeclared-variable` error, not a `syntax-error`. With `data-zt-render`, some
+checks and files come before others (§5.6). When rendering, the first error
+reached is reported.
 
 In a conformance test, `expected-error.txt` holds the reported error as
 `code line:column`:
@@ -92,6 +98,9 @@ In a conformance test, `expected-error.txt` holds the reported error as
 ```
 missing-value 2:7
 ```
+
+If the error is in another file than `template.html`, a space and the path of that
+file follow: `missing-value 2:7 ui/table`.
 
 ## 4. Values
 
@@ -237,12 +246,31 @@ A render runs in `strict` or `lax` mode, and `strict` is the default. The modes
 differ in exactly two places: unmarked missing values (§4.3) and printing a list
 or map (§4.5).
 
+### 4.7 Global data (`$app`)
+
+`$app` holds values that every file and block can use without declaring them,
+such as the signed-in user: `{{ $app.user?.name }}`.
+
+- **It is the only global.** `$app` must be followed by `.` and a key, as in
+  `$app.user` (§5.4). It isn't a value by itself, so `{{ $app | json }}` and
+  `$app["user"]` are errors.
+- **The host registers the keys** before a template is compiled. Any other key is
+  an `undeclared-variable` error at the `$`, in both modes.
+- **The host supplies the values for each render.** A registered key without a
+  value is `nil`, and never missing. Lookups on it follow §4.3: if `$app.user` is
+  `nil`, `$app.user.name` is missing, and `$app.user?.name` is `nil`.
+- An engine must not keep these values after the render, because the next one can
+  be for another user.
+- `$app` is separate from the data. A key `"$app"` in the data has no effect on it.
+
+In a conformance test, `app.json` holds the values, and its keys are the
+registered ones. Without that file, no key is registered.
+
 ## 5. Syntax
 
 ### 5.2 Directives
 
-*(Conditions, loops, whitespace, `bind`, `class` and `html` are specified below;
-blocks and JSON script directives will be added in later slices.)*
+*(Slots and JSON script directives will be added in later slices.)*
 
 A **directive** is an attribute on a start tag with one of the names below
 (compared without regard to ASCII case, §6). A **directive element** is an
@@ -259,6 +287,9 @@ removed from the output, or replaced by the attribute it binds.
 | `data-zt-bind:<name>` | `expr` | Sets or omits attribute `<name>` |
 | `data-zt-class` | `expr` | Adds classes from a map of truthy entries |
 | `data-zt-html` | `expr` | Sets the element's content as raw, unescaped HTML |
+| `data-zt-fragment` | `fragment` (§5.6) | Makes the element a block, and renders it here too |
+| `data-zt-snippet` | `snippet` (§5.6) | Makes the element a block, and outputs nothing here |
+| `data-zt-render` | `render` (§5.6) | Sets the element's content by rendering a file or block |
 
 An attribute name starting with `data-zt-bind:` (including `data-zt-bind:` with
 an empty `<name>`) is a `data-zt-bind` directive; `data-zt-bind` without `:` is
@@ -288,16 +319,21 @@ not. Any other attribute name that starts with `data-zt-` is an
   other control-flow directive (`for`, `if`, `unless`, `elsif`, `else`) is an
   `invalid-directive` error at the later control-flow directive in left-to-right
   order.
-- **Attribute and content combinations:** `data-zt-bind:<name>`, `data-zt-class`
-  and `data-zt-html` may appear in any attribute order, alone or alongside any
-  valid control-flow directives above (including `data-zt-elsif` and
-  `data-zt-else`), subject to these `invalid-directive` errors:
+- **Attribute, content and block combinations:** all other directives may appear
+  in any attribute order, alone or alongside any valid control-flow directives
+  above (including `data-zt-elsif` and `data-zt-else`), subject to these
+  `invalid-directive` errors:
   - `data-zt-bind:<name>` when `<name>` is empty, starts with `data-zt-`
     (without regard to ASCII case), or isn't allowed for `data-zt-bind` in §8.2.
   - `data-zt-bind:<name>` or `data-zt-class` on `<template>`.
-  - `data-zt-html` on an element that has no end tag (void elements and
-    self-closing tags in `<svg>` or `<math>`) or on a special element (§6.2).
-  - Repeating `data-zt-class`, `data-zt-html`, or `data-zt-bind:<name>` for the
+  - `data-zt-html` or `data-zt-render` on an element that has no end tag (void
+    elements and self-closing tags in `<svg>` or `<math>`) or on a special element
+    (§6.2).
+  - `data-zt-html` together with `data-zt-render`, or `data-zt-snippet` together
+    with `data-zt-fragment` or any control-flow directive (reported at the later
+    directive in left-to-right order).
+  - Repeating `data-zt-class`, `data-zt-html`, `data-zt-fragment`,
+    `data-zt-snippet`, `data-zt-render`, or `data-zt-bind:<name>` for the
     same `<name>` (without regard to ASCII case), or combining `data-zt-class`
     with `data-zt-bind:class` (reported at the later directive in left-to-right
     order).
@@ -430,7 +466,9 @@ for_param  = "limit" ":" no_pipe_expr
   been parsed, `<identifier>` and `forloop` are declared for `data-zt-if` /
   `data-zt-unless`, every other attribute on that start tag (including
   attributes written before `data-zt-for`), and the element's content, shadowing
-  any outer variable of the same name until the element's end tag. A following
+  any outer variable of the same name until the element's end tag. If the element
+  is a fragment, only its conditions and its `data-zt-fragment` see them (§5.6).
+  A following
   `data-zt-else` sibling is outside the loop and doesn't see them.
 - **Evaluation:**
   1. Evaluate the collection `pipe_expr`:
@@ -515,9 +553,9 @@ When the element is rendered, `expr` (§5.4) is evaluated:
 
 `data-zt-html="expr"` sets an element's content to trusted, unescaped HTML:
 
-- Between the start tag and end tag of an element carrying `data-zt-html`, only
-  whitespace (§6) may appear; any other character (including `<` or `{{`) is a
-  `syntax-error` at that character.
+- Between the start tag and end tag of an element carrying `data-zt-html` or
+  `data-zt-render`, only whitespace (§6) may appear; any other character
+  (including `<` or `{{`) is a `syntax-error` at that character.
 - When the element is rendered, `expr` (§5.4) must evaluate to a `string` or
   `nil`; `bool`, `number`, `list` or `map` raises `type-error` at the first
   character of `expr`, in both `strict` and `lax` modes.
@@ -537,12 +575,15 @@ order:
 1. `data-zt-for` (collection, then `limit` and `offset` as written).
 2. `data-zt-if`, `data-zt-unless` or `data-zt-elsif`. When the branch isn't
    taken (or an iteration's condition fails), nothing after step 2 is evaluated.
-3. Kept attributes on the start tag in left-to-right output order: each kept
+   For a `data-zt-snippet`, nothing at all is evaluated here.
+3. The inputs of `data-zt-fragment`, from left to right (§5.6).
+4. Kept attributes on the start tag in left-to-right output order: each kept
    static attribute evaluates its `{{ }}` interpolations left to right (a static
    `class` attribute on an element with `data-zt-class` evaluates `data-zt-class`
    immediately afterwards), and each `data-zt-bind:<name>` (and `data-zt-class`
    when there is no static `class` attribute) is evaluated at its own position.
-4. `data-zt-html`, or the element's child content from left to right.
+5. `data-zt-html`, `data-zt-render`, or the element's child content from left to
+   right.
 
 ### 5.3 Statement comments
 
@@ -564,8 +605,13 @@ because removing it could turn that `<` into the start of a tag.
 <!-- @props user, posts -->
 ```
 
-`@props` declares the names a file receives, as one or more identifiers
-separated by commas:
+```ebnf
+props       = declaration { "," declaration } ;
+declaration = identifier [ ":" no_pipe_expr ] ;
+```
+
+`@props` declares the inputs of a file, as one or more names separated by commas.
+A name with a value, such as `compact: false`, has a default:
 
 - An identifier matches `[A-Za-z_][A-Za-z0-9_]*`, excluding the reserved words
   `true`, `false`, `nil`, `empty`, `and`, `or`, `not`, `contains` and `in`.
@@ -574,14 +620,36 @@ separated by commas:
   caller supplied it. Extra keys supplied by the caller that the file doesn't
   declare are ignored.
 - A file that uses no names needs no `@props`.
+- **Defaults:** when the caller doesn't supply an input that has a default, its
+  value is that of the default expression. A supplied `nil` stays `nil`. Defaults
+  are evaluated in order before the file is rendered, and only when they are
+  needed. They see `$app` and the names before them in the list, not their own
+  name or later ones.
 - A file may contain at most one `@props`, and only whitespace (spaces, tabs, CR
-  and LF) and other statement comments may precede it; breaking either rule is
-  an `invalid-props` error.
+  and LF) may precede it; breaking either rule is an `invalid-props` error.
 - Names are declared from the `@props` onward. A name used before it is an
   `undeclared-variable` error.
 - Declaring the same name more than once in `@props` is a
   `duplicate-declaration` error. An empty `@props`, trailing comma, reserved
   word or invalid token is a `syntax-error`.
+
+#### `@assign`
+
+```html
+<!-- @assign total = items | map: "price" | sum -->
+```
+
+`@assign name = expr` evaluates `expr` (§5.4) where it stands and stores the value
+in a variable:
+
+- `name` is an identifier (as for `@props`), but not `forloop` (`syntax-error` at
+  `forloop`).
+- The variable is declared after the statement, until the end tag of the innermost
+  directive element around it, or the end of the file. Elements without directives
+  don't matter. `expr` itself doesn't see it.
+- It hides any variable with the same name, such as an input or a loop variable,
+  and doesn't change it. So a value assigned inside a loop is gone in the next
+  iteration and after the loop.
 
 ### 5.4 Expressions
 
@@ -606,6 +674,7 @@ comp_expr    = postfix_expr [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "contain
 postfix_expr = primary [ "?" ] { ( "." word | "[" pipe_expr "]" ) [ "?" ] } ;
 
 primary      = identifier
+             | "$app" "." word
              | "nil" | "true" | "false"
              | number | string
              | list_lit | map_lit
@@ -627,6 +696,8 @@ unparenthesized `|` in a comma list is a `syntax-error` at `|`.
   `identifier` is a `word` that isn't reserved (§5.3). Keyword operators and
   literals (`true`, `false`, `nil`, `empty`, `and`, `or`, `not`, `contains`,
   `in`) match only whole words.
+- **`$app`** (§4.7) has no space after the `$`. Any other `$` outside a string is
+  a `syntax-error`.
 - **`number`:** an optional `-` followed by `0` or `[1-9][0-9]*`, an optional
   fraction `.` followed by `[0-9]+`, and an optional exponent (`e` or `E`,
   optional `+` or `-`, and `[0-9]+`). `.` is part of the number only when the
@@ -859,6 +930,131 @@ forms for hosts that provide asset URLs, named routes or translations:
 | `asset` | none (0) | `path \| asset`: resolves an asset path `string` to its public URL `string` |
 | `route` | `[params]` (0 or 1) | `name \| route` or `name \| route: params_map`: builds the URL `string` for route `name` with optional parameter `map` |
 | `t` | `[params]` (0 or 1) | `key \| t` or `key \| t: params_map`: translates message `key` with optional interpolation/pluralization `map` |
+
+### 5.6 Blocks
+
+*(Slots and layouts will be added in a later slice.)*
+
+A **block** is markup with declared inputs. It can be rendered by name, and there
+are three kinds:
+
+| Kind | Made with | Is output where it is written |
+|---|---|---|
+| File | The file itself, with `@props` | |
+| Fragment | `data-zt-fragment` | yes |
+| Snippet | `data-zt-snippet` | no |
+
+```html
+<!-- @props posts, current -->
+<ul>
+  <li data-zt-for="post in posts"
+      data-zt-fragment="post-row, post, active: post.id == current">
+    {{ post.title }} <b data-zt-if="active">(open)</b>
+  </li>
+</ul>
+```
+
+A server can render this page, or only `post-row` with one `post` and `active`.
+
+#### Isolation
+
+**A block sees its inputs, `$app` and what is declared inside it, and nothing
+else.** Variables around a fragment or snippet, in the file that renders a block,
+or from a loop (`forloop` too) aren't declared in it.
+
+On the element of a fragment or snippet, this applies to its content and to all
+of its attributes, also those before the directive. The exceptions are
+`data-zt-for`, `data-zt-if`, `data-zt-elsif`, `data-zt-unless` and
+`data-zt-fragment`: they are outside the block, and see what the element would see
+without the fragment.
+
+If the directive's value has a `syntax-error` or a repeated name, the inputs
+before it still count as declared. If the element has several of these directives,
+the first one decides. Both only matter for which error is the earliest (§3).
+
+#### `data-zt-fragment` and `data-zt-snippet`
+
+```ebnf
+block_name = ( "A".."Z" | "a".."z" | "_" ) { "A".."Z" | "a".."z" | "0".."9" | "_" | "-" } ;
+fragment   = block_name { "," argument } ;
+snippet    = block_name { "," declaration } ;
+argument   = identifier [ ":" no_pipe_expr ] ;
+```
+
+- **Fragment:** each `argument` declares an input, and gives the value it has when
+  the fragment is output where it is written. The value is used only there, and
+  isn't a default. A name alone stands for the variable with that name: `post` is
+  short for `post: post`.
+- **Snippet:** each `declaration` (§5.3) declares an input, with a default if it
+  has a value. Defaults work as in `@props`.
+- Block names are case-sensitive and belong to the whole file, wherever the block
+  is written. A block can be rendered before the place where it is written. Two
+  blocks in a file with the same name are a `duplicate-declaration` error.
+- **Output:** rendering the block outputs its element once, with the whitespace
+  that the element's unit has where it is written (§5.2). Conditions and loops on
+  the element itself aren't part of the block. A snippet's unit is removed from
+  the place where it is written.
+
+#### `data-zt-render`
+
+```ebnf
+render = ( block_name | string ) { "," argument } ;
+```
+
+`data-zt-render` puts the output of a block where `data-zt-html` would put its
+string (§5.2): between the tags of an ordinary element, or in place of a
+`<template>`. The output isn't escaped again.
+
+| Target | Renders |
+|---|---|
+| `post-row` | The fragment or snippet with that name in the same file |
+| `'ui/table'` | The file with that path |
+| `'ui/table#row'` | The fragment or snippet `row` in that file |
+
+- **A path** is one or more names separated by `/`. A name has one or more of
+  `[A-Za-z0-9_.-]`, and doesn't start with `.`. Any other string is a
+  `syntax-error` at its opening quote. The target is never an expression.
+- **The host decides which file a path stands for.** Paths always start at the
+  same place, and not at the file they are written in. In a conformance test, the
+  path `ui/table` is the file `ui/table.html` in the folder of the case, so the
+  template itself is `template`.
+- **Inputs:** every input without a default must be passed (`missing-input`), and
+  only declared ones can be (`unknown-input`). The values are evaluated from left
+  to right where `data-zt-render` is written, before any defaults of the block.
+- **Depth:** blocks may render themselves and each other. At most 100
+  `data-zt-render` can be running inside each other. One more is a
+  `limit-exceeded` error at its target, before its inputs are evaluated. A
+  fragment that is output where it is written doesn't count.
+- **A file must not run into what follows it.** If a file is rendered as a whole by
+  any `data-zt-render`, an ordinary comment in it that is never closed (§6.1) is a
+  `syntax-error` at its `<!--`, and a `<` in text as its last character is a
+  `syntax-error` at that `<`.
+
+#### The order of compile errors
+
+Compiling a template includes every file it renders, directly or through other
+files, also in branches that are never taken. The files are ordered: first the
+template, then the files named by its `data-zt-render`s from left to right, then
+those named by the first of these files, and so on. Each file counts once.
+
+1. Each file in this order is checked by itself. The first file with an error
+   decides the reported error. Files that don't exist are skipped here.
+2. If there was none, these checks follow for each file in the same order:
+   `unknown-block`, `missing-input`, `unknown-input`, and the two errors for a
+   file that runs into what follows it.
+
+In both steps, the earliest error in a file is the one that counts (§3).
+
+#### Rendering a block from the host
+
+A host can render a file, or one fragment or snippet of it, with a map of values.
+For the inputs of a fragment or snippet, the same rules hold as for the inputs of
+a file (§4.3, §5.3): one that isn't supplied and has no default is missing, and
+other keys are ignored. Nothing outside the block is evaluated, but errors anywhere
+in its file are still reported when it is compiled.
+
+In a conformance test, `"block": "post-row"` in `meta.json` renders that block of
+`template.html` with the values in `data.json`.
 
 ## 6. HTML
 

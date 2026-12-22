@@ -1,6 +1,6 @@
 // Command ztml renders a template with a JSON file and prints the result.
 //
-//	go run ./cmd/ztml [-lax] template.html data.json
+//	go run ./cmd/ztml [-lax] [-root folder] [-app app.json] [-block name] template.html data.json
 package main
 
 import (
@@ -8,15 +8,23 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"ztml"
 )
 
+var (
+	lax     = flag.Bool("lax", false, "print nothing for missing values instead of failing")
+	root    = flag.String("root", "", "the folder that paths such as 'ui/table' start in (default: the template's folder)")
+	appFile = flag.String("app", "", "a JSON file with the values of $app")
+	block   = flag.String("block", "", "render only the fragment or snippet with this name")
+	version = flag.Bool("version", false, "print the ztml spec version and exit")
+)
+
 func main() {
-	lax := flag.Bool("lax", false, "print nothing for missing values instead of failing")
-	version := flag.Bool("version", false, "print the ztml spec version and exit")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ztml [-lax] template.html data.json")
+		fmt.Fprintln(os.Stderr, "usage: ztml [options] template.html data.json")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -28,7 +36,7 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	output, err := render(flag.Arg(0), flag.Arg(1), *lax)
+	output, err := render(flag.Arg(0), flag.Arg(1))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -36,32 +44,53 @@ func main() {
 	fmt.Print(output)
 }
 
-func render(templateFile, dataFile string, lax bool) (string, error) {
-	src, err := os.ReadFile(templateFile)
+func render(templateFile, dataFile string) (string, error) {
+	data, err := readJSON(dataFile)
 	if err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(dataFile)
+	app := ztml.NewMap()
+	if *appFile != "" {
+		if app, err = readJSON(*appFile); err != nil {
+			return "", err
+		}
+	}
+	folder := *root
+	if folder == "" {
+		folder = filepath.Dir(templateFile)
+	}
+	path, err := filepath.Rel(folder, templateFile)
 	if err != nil {
 		return "", err
+	}
+	path, isHTML := strings.CutSuffix(filepath.ToSlash(path), ".html")
+	if !isHTML || strings.HasPrefix(path, "../") {
+		return "", errors.New(templateFile + " must be an .html file in " + folder)
+	}
+
+	options := ztml.Options{Files: os.DirFS(folder), AppKeys: app.Keys()}
+	tmpl, err := options.CompileFile(path)
+	if err != nil {
+		return "", err
+	}
+	mode := ztml.Strict
+	if *lax {
+		mode = ztml.Lax
+	}
+	if *block != "" {
+		return tmpl.RenderBlock(*block, data, app, mode)
+	}
+	return tmpl.Render(data, app, mode)
+}
+
+func readJSON(file string) (*ztml.Map, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
 	}
 	data, err := ztml.DecodeJSON(raw)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", dataFile, err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
-	mode := ztml.Strict
-	if lax {
-		mode = ztml.Lax
-	}
-	tmpl, err := ztml.Compile(string(src))
-	if err == nil {
-		var output string
-		if output, err = tmpl.Render(data, mode); err == nil {
-			return output, nil
-		}
-	}
-	if e := (*ztml.Error)(nil); errors.As(err, &e) {
-		return "", fmt.Errorf("%s:%w", templateFile, err)
-	}
-	return "", err
+	return data, nil
 }

@@ -1,0 +1,2 @@
+<!-- @props tree -->
+<ul data-zt-render="node, node: tree"></ul><template data-zt-snippet="node, node"><li>{{ node.name }}<ul data-zt-if="node.kids != empty"><template data-zt-for="kid in node.kids" data-zt-render="node, node: kid"></template></ul></li></template>

@@ -7,9 +7,10 @@ ztml is a server-side template language. It is defined by a
 program. Any language can implement it, and the same template with the same data
 should produce the same HTML, byte for byte.
 
-> **Status: early.** Spec version 0.1.0 is released. Values, expressions, filters, `@props`, escaping,
-> conditions, loops and attribute directives work in the Go engine. Layouts and
-> fragments are designed but not built.
+> **Status: early.** Spec version 0.1.0 is released, and 0.2.0 is being written.
+> Values, expressions, filters, escaping, conditions, loops, attribute directives,
+> fragments and partials work in the Go engine. Slots and layouts are designed but
+> not built.
 > The next 0.x version can still break templates, so don't use this in production.
 
 ## What it looks like
@@ -56,7 +57,7 @@ Attributes, classes and data for JavaScript work too:
 If `user.website` is missing, the link has no `href`. The JSON is safe in both
 places, and works with any JavaScript library or none.
 
-Fragments are planned, not built yet:
+The server can also render one part of a page. This loop outputs every post:
 
 ```html
 <li data-zt-for="post in posts" data-zt-fragment="post-row, post">
@@ -64,7 +65,13 @@ Fragments are planned, not built yet:
 </li>
 ```
 
-A server could then render `post-row` on its own, with only that post's data.
+And because `post-row` declares what it needs, the server can render it on its own,
+with only that post's data. Other files can use it too, or whole files with inputs:
+
+```html
+<ul data-zt-render="'posts/index#post-row', post: newest"></ul>
+<div data-zt-render="'ui/card', title: 'Hello'"></div>
+```
 
 ## Try it
 
@@ -78,7 +85,7 @@ go run ./cmd/ztml hello.html hello.json
 
 Now misspell `user.name` as `user.nmae`. You get an error with the exact line
 and column instead of a silent blank. Add `-lax` before the file names to print
-nothing for missing values instead.
+nothing for missing values instead, or `-block post-row` to render one fragment.
 
 ## The problem
 
@@ -175,8 +182,8 @@ the [changelog](CHANGELOG.md).
 
 1. Values, lookups and errors *(done)*
 2. Expressions and filters *(done)*
-3. Conditions, loops, escaping and attribute directives *(done, release 0.1.0 is next)*
-4. Fragments, partials, slots and layouts
+3. Conditions, loops, escaping and attribute directives *(done, released as 0.1.0)*
+4. Fragments and partials *(done)*, slots and layouts *(next)*
 5. Safe server data for JavaScript, through JSON scripts
 6. A second engine, in PHP, to test the zero-drift promise
 7. Version 1.0.0, once both engines agree

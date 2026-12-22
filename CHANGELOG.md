@@ -6,6 +6,21 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
+## 0.2.0-draft (not released)
+
+Templates that work in 0.1.0 give the same result. Everything new was an error
+before.
+
+- Blocks (§5.6): `data-zt-fragment`, `data-zt-snippet` and `data-zt-render`, which
+  also renders other files
+- Defaults in `@props` and the `@assign` statement (§5.3)
+- Global data in `$app` (§4.7)
+- New error codes `unknown-block`, `missing-input` and `unknown-input`. An error in
+  another file than the template also has the path of that file (§3).
+
+For engine authors: a test case can have an `app.json`, more `.html` files, and a
+`block` in `meta.json`.
+
 ## 0.1.0 (2026-12-23)
 
 The first version. Blocks, layouts and JSON `<script>` directives are not part of it.

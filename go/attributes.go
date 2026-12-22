@@ -130,16 +130,30 @@ func (e element) conflict(i int, d *directives) string {
 	before := e.attributes[:i]
 	switch target, isBind := strings.CutPrefix(a.name, bindPrefix); {
 	case a.isControlFlow():
+		if has(before, "data-zt-snippet") {
+			return "a snippet isn't output here, so put " + a.name + " where it is rendered"
+		}
 		if !d.allows(a.name) {
 			return a.name + " can't be used here"
 		}
 		return ""
 	case has(before, a.name):
 		return a.name + " is already on this element"
-	case a.name == "data-zt-html":
+	case a.name == "data-zt-fragment":
+		if has(before, "data-zt-snippet") {
+			return "an element can't be both a fragment and a snippet"
+		}
+	case a.name == "data-zt-snippet":
+		if has(before, "data-zt-fragment") || len(d.seen) > 0 {
+			return "a snippet isn't output here, so it can't have conditions, loops or a fragment"
+		}
+	case a.name == "data-zt-html" || a.name == "data-zt-render":
+		if has(before, "data-zt-html") || has(before, "data-zt-render") {
+			return "use either data-zt-html or data-zt-render"
+		}
 		isSpecial := rawElements[e.name] != nil || textElements[e.name] != nil
 		if voidElements[e.name] || e.endTag == e.first || isSpecial {
-			return "this element can't have HTML content"
+			return "this element can't have other HTML content"
 		}
 	case e.name == "template":
 		return "a <template> with directives isn't output, so it can't have attributes"
@@ -169,16 +183,17 @@ func (e element) conflict(i int, d *directives) string {
 	return ""
 }
 
-// rawHTML compiles the content of an element with data-zt-html.
-func (c *compiler) rawHTML(e element, value operand) error {
+// replaceContent compiles an element with data-zt-html or data-zt-render, which
+// output content in place of its own.
+func (c *compiler) replaceContent(e element, content node) error {
 	end := len(c.src) // if the end tag is missing, which scan has reported
 	if e.endTag < len(c.tokens) {
 		end = c.tokens[e.endTag].start
 	}
 	if pos := c.skip(e.end, htmlSpace); pos < end {
-		return c.fail(pos, SyntaxError, "an element with data-zt-html has to be empty")
+		return c.fail(pos, SyntaxError, "an element with data-zt-html or data-zt-render has to be empty")
 	}
-	c.nodes = append(c.nodes, node{expr: value.expr, offset: value.offset, raw: true})
+	c.nodes = append(c.nodes, content)
 	c.pos = end
 	return nil
 }

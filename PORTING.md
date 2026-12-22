@@ -28,7 +28,8 @@ template ──► compile ──► render ──► HTML
                           mode
 ```
 
-- **Compile** needs only the template. It finds every compile error before any
+- **Compile** needs only the template, the files it renders and the registered
+  keys of `$app`. It finds every compile error before any
   data is involved (§3).
 - **Render** takes the compiled template, the data and the mode, `strict` or
   `lax` (§4.6). Strict is the default.
@@ -36,7 +37,9 @@ template ──► compile ──► render ──► HTML
   suite doesn't cover it, so document it and test it yourself.
 
 A compiled template should be safe to render many times, including concurrently.
-Keep the data in each render, never in the template or in global state.
+Keep the data in each render, never in the template or in global state. With `$app`,
+a mistake here shows one user's data to another, so test it with many renders at
+the same time.
 
 ## Suggested order
 
@@ -57,6 +60,9 @@ Run the suite from the first day, and work through one group at a time.
     the start tag, which comes before any error inside the element.
 11. **`bind`, `class`, `html` and `json`** (§5.2, §7.1, §8.5). Put start tags
     together when rendering, because the data decides which attributes are left.
+12. **`@assign`, `$app` and blocks** (§4.7, §5.3, §5.6). Compile each file by itself
+    first, and look up the targets of `data-zt-render` when all files are read:
+    files can render each other.
 
 ## The conformance suite
 
@@ -66,18 +72,22 @@ Each case is a folder, `tests/<group>/<case>/`:
 |---|---|
 | `template.html` | The template |
 | `data.json` | The data. Always a JSON object. |
-| `meta.json` | `{"mode": "strict"}` or `{"mode": "lax"}` |
+| `app.json` | Optional. The values of `$app`. Its keys are the registered ones. |
+| Other `.html` files | Files that the template renders. `ui/table.html` has the path `ui/table`. |
+| `meta.json` | `mode` is `"strict"` or `"lax"`. If there is a `block`, render that fragment or snippet instead of the whole template. |
 | `expected.html` | The exact output, if the case succeeds |
-| `expected-error.txt` | The error as `code line:column`, if it fails |
+| `expected-error.txt` | The error as `code line:column`, if it fails. A path follows if the error is in another file: `code line:column ui/table`. |
 
 A case has exactly one of the two `expected` files. A runner does this:
 
 ```
 for each case:
     data   = decode data.json with your ztml decoder
-    result = compile template.html, then render it with data and mode
+    app    = decode app.json, or an empty map
+    result = compile template.html with the keys of app,
+             then render it (or its block) with data, app and mode
     if result is an error:
-        compare "code line:column" + newline with expected-error.txt
+        compare "code line:column" (+ " path") + newline with expected-error.txt
     else:
         compare the output with expected.html
 ```
@@ -138,6 +148,8 @@ These are places where a language's normal behavior differs from the spec.
 - **Check a URL after joining all its parts.** `{{ a }}{{ b }}` can form
   `javascript:` from two harmless values.
 - **Browsers ignore tabs and newlines in a URL scheme,** so `java\nscript:` runs.
+- **A rendered file can end in the middle of something.** An unclosed comment or a
+  final `<` in it would swallow the markup after `data-zt-render` (§5.6).
 - **Error columns point into the original template,** even after `&lt;` has been
   decoded inside an expression.
 - **NUL can occur in a template.** Don't use it to mean "end of input".
