@@ -1134,17 +1134,19 @@ every `{{ expr }}` must stand for a complete JavaScript value serialized as JSON
   these comes before it:
   - a string or comment that hasn't ended
   - a line break in a string, even after a `\`
-  - in code: a `` ` ``, a `/` that doesn't start a comment, `<!--` or `-->`
+  - in code: a `` ` ``, a `/` that doesn't start a comment, `#!`, `<!--` or `-->`
   - in code: a `-` directly before the `{{`, because a negative number would turn
     it into `--`. Write a space between them.
-  - anywhere: an unsupported character reference (§6.4), `&#` that doesn't start
-    a supported one, or `&quot`, `&lt`, `&gt` or `&amp` (all lower or all upper
-    case) that isn't followed by `;`, a letter, a digit or `=`. Browsers decode
-    some of these without the `;`.
+  - in the template text before decoding character references (§6.4): an
+    unsupported character reference (§6.4), `&#` that doesn't start a supported
+    one, or `&quot`, `&lt`, `&gt` or `&amp` (all lower or all upper case) that
+    isn't followed by `;`, a letter, a digit or `=`. Browsers decode some of
+    these without the `;`.
 - **`| json`:** the last filter of `expr` must be `json`, and it can't be inside
-  parentheses: `{{ (x | json) }}` is an error. A `syntax-error` in `expr` is
-  reported at its own position. Otherwise, a missing `| json` is an
-  `invalid-interpolation` error at the `{{`.
+  parentheses: `{{ (x | json) }}` is an error. This is checked only once `expr`
+  has been parsed without a `syntax-error` (otherwise the earliest error in
+  `expr` is reported, §3); a missing `| json` is an `invalid-interpolation`
+  error at the `{{`.
 
 Telling a division from a regular expression, or finding the end of a template
 literal, takes a full JavaScript parser. A mistake there would let data run as

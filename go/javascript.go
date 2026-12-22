@@ -94,8 +94,8 @@ func (s *jsScanner) step(text string) int {
 		case strings.HasPrefix(text, "/*"):
 			s.state = jsBlockComment
 			return 2
-		case text[0] == '/', text[0] == '`', strings.HasPrefix(text, "<!--"), strings.HasPrefix(text, "-->"):
-			s.refuse("{{ }} can't come after a division, regular expression, `template` or HTML comment here, so call a function from a script instead")
+		case text[0] == '/', text[0] == '`', strings.HasPrefix(text, "#!"), strings.HasPrefix(text, "<!--"), strings.HasPrefix(text, "-->"):
+			s.refuse("{{ }} can't come after a division, regular expression, `template`, #! or HTML comment here, so call a function from a script instead")
 		}
 	}
 	return 1
