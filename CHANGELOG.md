@@ -13,9 +13,12 @@ before.
 
 - Blocks (§5.6): `data-zt-fragment`, `data-zt-snippet` and `data-zt-render`, which
   also renders other files
+- Slots (§5.6): `data-zt-slot` and `data-zt-fill`
+- Layouts: the `@layout` statement (§5.3)
 - Defaults in `@props` and the `@assign` statement (§5.3)
 - Global data in `$app` (§4.7)
-- New error codes `unknown-block`, `missing-input` and `unknown-input`. An error in
+- New error codes `unknown-block`, `missing-input`, `unknown-input`, `unknown-slot`
+  and `invalid-layout`. An error in
   another file than the template also has the path of that file (§3).
 
 For engine authors: a test case can have an `app.json`, more `.html` files, and a

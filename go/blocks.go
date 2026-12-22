@@ -14,6 +14,7 @@ const maxDepth = 100
 type block struct {
 	file   *file
 	inputs []input
+	slots  []*slot // those written in it, but not in a block inside it
 	nodes  []node
 }
 
@@ -29,8 +30,9 @@ type input struct {
 type call struct {
 	target *block // for data-zt-render, set by link
 	args   []input
+	fills  []*fill
 
-	// These are for data-zt-render only. A fragment has them empty.
+	// These are for data-zt-render and @layout only. A fragment has them empty.
 	path, name string // path is "" for a block in the same file
 	offset     int    // where the target is written
 }
@@ -54,19 +56,15 @@ func (p *parser) blockName() (string, error) {
 	return name, nil
 }
 
-// blockHeader reads the value of a data-zt-fragment or data-zt-snippet. On an
-// error it returns the inputs before it.
-func (p *parser) blockHeader(isSnippet bool) (name string, offset int, inputs []input, err error) {
+// blockHeader reads a name and then a list of inputs. On an error it returns the
+// inputs before it.
+func (p *parser) blockHeader(list func() ([]input, error)) (name string, offset int, inputs []input, err error) {
 	p.skipSpace()
 	offset = p.pos
 	if name, err = p.blockName(); err != nil || !p.accept(",") {
 		return name, offset, nil, err
 	}
-	if isSnippet {
-		inputs, err = p.declarations()
-	} else {
-		inputs, err = p.arguments()
-	}
+	inputs, err = list()
 	return name, offset, inputs, err
 }
 
@@ -150,18 +148,31 @@ func (p *parser) inputs(value func(in *input, hasValue bool) error) ([]input, er
 
 // ---- Compiling
 
-// blockScope makes the inputs of a fragment or snippet the only variables. It
-// ignores errors, because directive reports them when it gets to the attribute.
+// blockScope declares the inputs of a fragment, snippet or fill. For the first
+// two, they are the only variables. It ignores errors, because directive reports
+// them when it gets to the attribute.
 func (c *compiler) blockScope(a attribute) {
-	isSnippet := a.name == "data-zt-snippet"
-	if isSnippet {
-		c.scope = nil
-	}
+	scope := c.scope
+	c.scope = nil
 	var inputs []input
 	if a.quoted {
-		_, _, inputs, _ = c.directiveParser(a).blockHeader(isSnippet)
+		p := c.directiveParser(a)
+		list := p.names
+		switch a.name {
+		case "data-zt-fragment":
+			list = p.arguments
+		case "data-zt-snippet":
+			list = p.declarations
+		}
+		_, _, inputs, _ = p.blockHeader(list)
 	}
 	c.scope = nil
+	if a.name == "data-zt-fill" {
+		c.scope = scope
+		if c.caller != nil {
+			c.scope = c.caller.scope
+		}
+	}
 	for _, in := range inputs {
 		c.declare(in.name)
 	}
@@ -169,7 +180,11 @@ func (c *compiler) blockScope(a attribute) {
 
 // define compiles the value of a data-zt-fragment or data-zt-snippet.
 func (c *compiler) define(p *parser, d *directives, isSnippet bool) error {
-	name, offset, inputs, err := p.blockHeader(isSnippet)
+	list := p.arguments
+	if isSnippet {
+		list = p.declarations
+	}
+	name, offset, inputs, err := p.blockHeader(list)
 	if err == nil && c.file.blocks[name] != nil {
 		err = p.fail(offset, DuplicateDeclaration, "this file already has a block named "+name)
 	}
@@ -199,7 +214,7 @@ func (f *file) link(files map[string]*file) error {
 			first = f.errorAt(offset, code, message)
 		}
 	}
-	if f.isRendered && f.openEnd >= 0 {
+	if f.runsOn && f.openEnd >= 0 {
 		report(f.openEnd, SyntaxError, "this would run into the markup after it where this file is rendered")
 	}
 	for _, c := range f.calls {
@@ -219,6 +234,7 @@ func (f *file) link(files map[string]*file) error {
 				report(c.offset, MissingInput, "the input "+in.name+" is missing")
 			}
 		}
+		c.checkFills(report)
 		for _, arg := range c.args {
 			if !has(c.target.inputs, arg.name) {
 				report(arg.offset, UnknownInput, "this block has no input "+arg.name)
@@ -250,23 +266,31 @@ func (r *renderer) call(c *call) error {
 		r.depth++
 		defer func() { r.depth-- }()
 	}
+	values, err := r.arguments(c.args)
+	if err != nil {
+		return err
+	}
+	return r.block(c.target, values, &filled{c, r.environment})
+}
+
+func (r *renderer) arguments(args []input) (*Map, error) {
 	values := NewMap()
-	for _, arg := range c.args {
+	for _, arg := range args {
 		value, err := arg.value.eval(r)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		values.Set(arg.name, value)
 	}
-	return r.block(c.target, values)
+	return values, nil
 }
 
 // block renders b with only its inputs as variables. Values without an input are
 // ignored.
-func (r *renderer) block(b *block, values *Map) error {
-	file, scope := r.file, r.scope
-	defer func() { r.file, r.scope = file, scope }()
-	r.file, r.scope = b.file, nil
+func (r *renderer) block(b *block, values *Map, from *filled) error {
+	outer := r.environment
+	defer func() { r.environment = outer }()
+	r.environment = environment{file: b.file, filled: from}
 	for _, in := range b.inputs {
 		value, found := values.Get(in.name)
 		if !found && in.value != nil {

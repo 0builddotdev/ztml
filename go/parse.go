@@ -216,6 +216,8 @@ func (p *parser) statement() error {
 	switch name := p.word(); name {
 	case "props":
 		return p.props(at)
+	case "layout":
+		return p.layout(at)
 	case "assign":
 		return p.assign()
 	default:
@@ -235,6 +237,9 @@ func (p *parser) props(at int) error {
 	p.c.hasProps = true
 	inputs, err := p.declarations()
 	p.c.file.body.inputs = inputs
+	if p.c.layout != nil {
+		p.c.layout.scope = p.c.scope
+	}
 	return p.finish(err)
 }
 

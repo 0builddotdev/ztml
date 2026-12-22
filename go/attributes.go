@@ -130,8 +130,8 @@ func (e element) conflict(i int, d *directives) string {
 	before := e.attributes[:i]
 	switch target, isBind := strings.CutPrefix(a.name, bindPrefix); {
 	case a.isControlFlow():
-		if has(before, "data-zt-snippet") {
-			return "a snippet isn't output here, so put " + a.name + " where it is rendered"
+		if has(before, "data-zt-snippet") || has(before, "data-zt-fill") {
+			return "this element isn't output here, so " + a.name + " can't be used on it"
 		}
 		if !d.allows(a.name) {
 			return a.name + " can't be used here"
@@ -140,16 +140,19 @@ func (e element) conflict(i int, d *directives) string {
 	case has(before, a.name):
 		return a.name + " is already on this element"
 	case a.name == "data-zt-fragment":
-		if has(before, "data-zt-snippet") {
-			return "an element can't be both a fragment and a snippet"
+		if has(before, "data-zt-snippet") || has(before, "data-zt-fill") {
+			return "an element can be only one of fragment, snippet and fill"
 		}
-	case a.name == "data-zt-snippet":
-		if has(before, "data-zt-fragment") || len(d.seen) > 0 {
-			return "a snippet isn't output here, so it can't have conditions, loops or a fragment"
+	case a.name == "data-zt-snippet" || a.name == "data-zt-fill":
+		if a.name == "data-zt-fill" && !d.canFill {
+			return "data-zt-fill has to be directly inside a data-zt-render or a file with @layout"
 		}
-	case a.name == "data-zt-html" || a.name == "data-zt-render":
-		if has(before, "data-zt-html") || has(before, "data-zt-render") {
-			return "use either data-zt-html or data-zt-render"
+		if has(before, "data-zt-fragment") || has(before, "data-zt-snippet") || has(before, "data-zt-fill") || len(d.seen) > 0 {
+			return "this element isn't output here, so it can't have conditions, loops or another block"
+		}
+	case a.name == "data-zt-html" || a.name == "data-zt-render" || a.name == "data-zt-slot":
+		if has(before, "data-zt-html") || has(before, "data-zt-render") || has(before, "data-zt-slot") {
+			return "use only one of data-zt-html, data-zt-render and data-zt-slot"
 		}
 		isSpecial := rawElements[e.name] != nil || textElements[e.name] != nil
 		if voidElements[e.name] || e.endTag == e.first || isSpecial {
@@ -183,17 +186,16 @@ func (e element) conflict(i int, d *directives) string {
 	return ""
 }
 
-// replaceContent compiles an element with data-zt-html or data-zt-render, which
-// output content in place of its own.
-func (c *compiler) replaceContent(e element, content node) error {
+// rawHTML compiles the content of an element with data-zt-html.
+func (c *compiler) rawHTML(e element, value operand) error {
 	end := len(c.src) // if the end tag is missing, which scan has reported
 	if e.endTag < len(c.tokens) {
 		end = c.tokens[e.endTag].start
 	}
 	if pos := c.skip(e.end, htmlSpace); pos < end {
-		return c.fail(pos, SyntaxError, "an element with data-zt-html or data-zt-render has to be empty")
+		return c.fail(pos, SyntaxError, "an element with data-zt-html has to be empty")
 	}
-	c.nodes = append(c.nodes, content)
+	c.nodes = append(c.nodes, node{expr: value.expr, offset: value.offset, raw: true})
 	c.pos = end
 	return nil
 }

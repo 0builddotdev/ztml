@@ -1,1 +1,1 @@
-syntax-error 1:23
+unknown-slot 1:20

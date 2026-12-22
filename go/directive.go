@@ -92,6 +92,11 @@ func (c *compiler) chain(i int) (int, error) {
 			}
 			b.nodes = []node{{call: &call{target: block, args: d.args}}}
 		}
+		if d.fill != nil {
+			d.fill.nodes = c.nodes
+			c.caller.call.fills = append(c.caller.call.fills, d.fill)
+			continue
+		}
 		branches = append(branches, b)
 	}
 	c.nodes = outer
@@ -148,7 +153,7 @@ func (c *compiler) branch(e element, follows bool) (branch, *directives, error) 
 		return branch{}, nil, c.fail(e.start, SyntaxError, "write &lt; for the < before this tag")
 	}
 	b := branch{}
-	directives := &directives{branch: &b, follows: follows, outside: c.scope}
+	directives := &directives{branch: &b, follows: follows, canFill: c.caller != nil, outside: c.scope}
 	defer func() { c.scope = directives.outside }()
 	// The loop variable and the inputs of a block are known in the whole tag, even
 	// before the directives that declare them.
@@ -163,7 +168,7 @@ func (c *compiler) branch(e element, follows bool) (branch, *directives, error) 
 	}
 	directives.inLoop = c.scope
 	for _, a := range e.attributes {
-		if a.name == "data-zt-fragment" || a.name == "data-zt-snippet" {
+		if a.name == "data-zt-fragment" || a.name == "data-zt-snippet" || a.name == "data-zt-fill" {
 			c.blockScope(a)
 			break
 		}
@@ -187,38 +192,80 @@ func (c *compiler) branch(e element, follows bool) (branch, *directives, error) 
 		c.pos = e.end
 	}
 
-	if directives.content != nil {
-		if err := c.replaceContent(e, *directives.content); err != nil {
-			return b, nil, err
-		}
-	} else if err := c.block(e.first+1, min(e.endTag, len(c.tokens))); err != nil {
+	if err := c.content(e, directives); err != nil {
 		return b, nil, err
 	}
 	if isTemplate && e.endTag < len(c.tokens) {
 		end := c.tokens[e.endTag]
-		if c.src[end.start-1] == '<' {
-			return b, nil, c.fail(end.start, SyntaxError, "write &lt; for the < before this tag")
-		}
-		tagStart, tagEnd, _ := wholeLines(c.src, end.start, end.end)
-		c.copyTo(tagStart)
-		c.pos = tagEnd
+		_, c.pos, _ = wholeLines(c.src, end.start, end.end)
 	}
 	c.copyTo(e.unitEnd)
 	return b, directives, nil
+}
+
+// content compiles what is between the tags of e.
+func (c *compiler) content(e element, d *directives) error {
+	owner, outside := c.owner, c.caller
+	defer func() { c.owner, c.caller = owner, outside }()
+	if d.block != nil {
+		c.owner = d.block
+	}
+	c.caller = nil
+	if d.html != nil {
+		return c.rawHTML(e, *d.html)
+	}
+	if d.render != nil {
+		c.caller = &caller{d.render, c.scope}
+	}
+
+	before := c.nodes
+	c.nodes = nil
+	if err := c.block(e.first+1, min(e.endTag, len(c.tokens))); err != nil {
+		return err
+	}
+	if e.endTag > e.first && e.endTag < len(c.tokens) {
+		end := c.tokens[e.endTag]
+		if e.name != "template" {
+			c.copyTo(end.start)
+		} else {
+			tagStart, _, _ := wholeLines(c.src, end.start, end.end)
+			c.copyTo(tagStart)
+		}
+		if (e.name == "template" || d.render != nil) && c.src[end.start-1] == '<' {
+			return c.fail(end.start, SyntaxError, "write &lt; for the < before this tag")
+		}
+	}
+	inside := c.nodes
+	switch {
+	case d.render != nil:
+		d.render.setContent(inside)
+		c.nodes = append(before, node{call: d.render})
+	case d.slot != nil:
+		d.slot.fallback = inside
+		c.owner.slots = append(c.owner.slots, d.slot)
+		c.nodes = append(before, node{slot: d.slot})
+	default:
+		c.nodes = append(before, inside...)
+	}
+	return nil
 }
 
 // directives collects what the directives of one start tag say.
 type directives struct {
 	*branch
 	follows bool
+	canFill bool     // data-zt-fill is allowed here
 	seen    []string // the conditions and loops so far
 
 	outside *names // the scope around the element
 	inLoop  *names // the same with the loop variable
 
-	bind    *operand // the data-zt-bind that was compiled last
-	class   *operand
-	content *node // data-zt-html or data-zt-render
+	bind   *operand // the data-zt-bind that was compiled last
+	class  *operand
+	html   *operand
+	render *call
+	slot   *slot
+	fill   *fill
 
 	block     *block // data-zt-fragment or data-zt-snippet
 	isSnippet bool
@@ -239,6 +286,9 @@ func (c *compiler) directive(a attribute, d *directives) error {
 		return nil
 	case a.broken:
 		return nil // scanTag has reported it
+	case a.name == "data-zt-slot" && a.equals < 0:
+		d.slot = &slot{}
+		return nil
 	case a.equals < 0:
 		return c.fail(a.start, SyntaxError, a.name+" needs a value")
 	case !a.quoted:
@@ -268,8 +318,18 @@ func (c *compiler) directive(a attribute, d *directives) error {
 			return err
 		}
 		c.file.calls = append(c.file.calls, render)
-		d.content = &node{call: render}
+		d.render = render
 		return nil
+	case "data-zt-slot":
+		var err error
+		d.slot, err = p.slot()
+		return p.finish(err)
+	case "data-zt-fill":
+		var err error
+		if d.fill, err = p.fill(); err == nil && c.caller.call.fill(d.fill.name) != nil {
+			err = errorAt(c.src, d.fill.offset, DuplicateDeclaration, d.fill.name+" is already filled")
+		}
+		return p.finish(err)
 	}
 
 	value, err := p.operand(p.pipe)
@@ -277,7 +337,7 @@ func (c *compiler) directive(a attribute, d *directives) error {
 	case "data-zt-class":
 		d.class = &value
 	case "data-zt-html":
-		d.content = &node{expr: value.expr, offset: value.offset, raw: true}
+		d.html = &value
 	case "data-zt-if", "data-zt-elsif", "data-zt-unless":
 		d.cond = value.expr
 		d.negate = a.name == "data-zt-unless"

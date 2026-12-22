@@ -63,6 +63,9 @@ Run the suite from the first day, and work through one group at a time.
 12. **`@assign`, `$app` and blocks** (§4.7, §5.3, §5.6). Compile each file by itself
     first, and look up the targets of `data-zt-render` when all files are read:
     files can render each other.
+13. **Slots and `@layout`** (§5.3, §5.6). Render a fill with the variables, the file
+    and the slots of the place where it is written. Keep those three together, and
+    restore all of them afterwards.
 
 ## The conformance suite
 

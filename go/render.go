@@ -44,7 +44,7 @@ func render(b *block, data, app *Map, mode Mode) (string, error) {
 		app = NewMap()
 	}
 	r := &renderer{app: app, mode: mode}
-	if err := r.block(b, data); err != nil {
+	if err := r.block(b, data, nil); err != nil {
 		return "", err
 	}
 	return r.out.String(), nil
@@ -53,10 +53,9 @@ func render(b *block, data, app *Map, mode Mode) (string, error) {
 type renderer struct {
 	app   *Map
 	mode  Mode
-	file  *file // where the current block is written, for errors
-	scope *binding
-	depth int // how many data-zt-render are running
+	depth int // how many data-zt-render and @layout are running
 	out   strings.Builder
+	environment
 }
 
 // binding is a variable with its value. Later ones hide earlier ones.
@@ -77,6 +76,10 @@ func (r *renderer) nodes(nodes []node) error {
 			}
 		case n.call != nil:
 			if err := r.call(n.call); err != nil {
+				return err
+			}
+		case n.slot != nil:
+			if err := r.slot(n.slot); err != nil {
 				return err
 			}
 		case n.assign != "":

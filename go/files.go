@@ -24,8 +24,8 @@ type file struct {
 	blocks map[string]*block // its fragments and snippets
 	calls  []*call           // every data-zt-render, in the order of the source
 
-	isRendered bool // a data-zt-render names this file itself, not a block in it
-	openEnd    int  // a comment or < that the end of the file cuts off, or -1
+	runsOn  bool // something follows it: a data-zt-render names this file, or it has a layout
+	openEnd int  // a comment or < that the end of the file cuts off, or -1
 }
 
 // block returns the block with that name, or the whole file for "".
@@ -102,7 +102,7 @@ func (o Options) compile(path, src string) (*Template, error) {
 				order = append(order, f)
 			}
 			if f := files[c.path]; c.path != "" && c.name == "" && f != nil {
-				f.isRendered = true
+				f.runsOn = true
 			}
 		}
 	}
@@ -120,7 +120,7 @@ func (o Options) compile(path, src string) (*Template, error) {
 func compileFile(path, src string, appKeys map[string]bool) (*file, error) {
 	f := &file{path: path, src: src, blocks: map[string]*block{}, openEnd: -1}
 	f.body = &block{file: f}
-	c := &compiler{src: src, file: f, appKeys: appKeys}
+	c := &compiler{src: src, file: f, owner: f.body, appKeys: appKeys}
 	scanErr := (&scanner{compiler: c}).scan()
 	err := c.block(0, len(c.tokens))
 	if err == nil || scanErr != nil && scanErr.(*Error).offset < err.(*Error).offset {
@@ -132,6 +132,11 @@ func compileFile(path, src string, appKeys map[string]bool) (*file, error) {
 	}
 	c.copyTo(len(src))
 	f.body.nodes = c.nodes
+	if c.layout != nil {
+		c.layout.call.setContent(c.nodes)
+		f.body.nodes = append(c.prelude, node{call: c.layout.call})
+		f.runsOn = true
+	}
 	f.openEnd = c.openEnd()
 	return f, nil
 }

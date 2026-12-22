@@ -9,8 +9,8 @@ should produce the same HTML, byte for byte.
 
 > **Status: early.** Spec version 0.1.0 is released, and 0.2.0 is being written.
 > Values, expressions, filters, escaping, conditions, loops, attribute directives,
-> fragments and partials work in the Go engine. Slots and layouts are designed but
-> not built.
+> fragments, partials, slots and layouts work in the Go engine. JSON scripts are
+> designed but not built.
 > The next 0.x version can still break templates, so don't use this in production.
 
 ## What it looks like
@@ -71,6 +71,23 @@ with only that post's data. Other files can use it too, or whole files with inpu
 ```html
 <ul data-zt-render="'posts/index#post-row', post: newest"></ul>
 <div data-zt-render="'ui/card', title: 'Hello'"></div>
+```
+
+A page can put itself into a layout, and fill several places in it:
+
+```html
+<!-- @layout "layouts/app", title: "Posts" -->
+<link data-zt-fill="head" rel="stylesheet" href="/posts.css">
+<h1>Posts</h1>
+```
+
+The layout, `layouts/app.html`:
+
+```html
+<!-- @props title -->
+<title>{{ title }}</title>
+<template data-zt-slot="head"></template>
+<main data-zt-slot></main>
 ```
 
 ## Try it
@@ -183,7 +200,7 @@ the [changelog](CHANGELOG.md).
 1. Values, lookups and errors *(done)*
 2. Expressions and filters *(done)*
 3. Conditions, loops, escaping and attribute directives *(done, released as 0.1.0)*
-4. Fragments and partials *(done)*, slots and layouts *(next)*
-5. Safe server data for JavaScript, through JSON scripts
+4. Fragments, partials, slots and layouts *(done)*
+5. Safe server data for JavaScript, through JSON scripts *(next)*
 6. A second engine, in PHP, to test the zero-drift promise
 7. Version 1.0.0, once both engines agree

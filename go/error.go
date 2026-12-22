@@ -10,6 +10,7 @@ import (
 const (
 	SyntaxError          = "syntax-error"
 	InvalidProps         = "invalid-props"
+	InvalidLayout        = "invalid-layout"
 	DuplicateDeclaration = "duplicate-declaration"
 	UnknownDirective     = "unknown-directive"
 	InvalidDirective     = "invalid-directive"
@@ -23,6 +24,7 @@ const (
 	LimitExceeded        = "limit-exceeded"
 	NotPrintable         = "not-printable"
 	UnknownBlock         = "unknown-block"
+	UnknownSlot          = "unknown-slot"
 	UnknownInput         = "unknown-input"
 	MissingInput         = "missing-input"
 )

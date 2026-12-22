@@ -23,7 +23,8 @@ type node struct {
 	raw bool      // data-zt-html: the value of expr is output unescaped
 
 	assign string // @assign: the variable that the value of expr is stored in
-	call   *call  // a fragment or data-zt-render
+	call   *call  // a fragment, data-zt-render or @layout
+	slot   *slot
 
 	// The first branch that applies is rendered: if/elsif/else or for/else.
 	branches []branch
@@ -39,7 +40,12 @@ type compiler struct {
 	scope     *names // what is declared at the current position
 	hasProps  bool
 	hasAssign bool
-	hasOutput bool // something other than whitespace and statements came before
+
+	owner     *block  // the block that a slot here belongs to
+	caller    *caller // what a data-zt-fill here belongs to, or nil
+	layout    *caller // the @layout of the file, or nil
+	prelude   []node  // the @assign before @layout
+	hasOutput bool    // something other than whitespace and statements came before
 }
 
 // names are the declared variables, from the last one back.
@@ -68,7 +74,7 @@ func (c *compiler) block(from, to int) error {
 		case textToken:
 			err = c.text(t.start, t.end)
 		case contentToken:
-			err = c.content(t)
+			err = c.special(t)
 		case commentToken:
 			err = c.statement(t)
 		case startTagToken:
@@ -119,8 +125,8 @@ func (c *compiler) text(from, to int) error {
 	}
 }
 
-// content compiles the inside of an element such as <script> or <title>.
-func (c *compiler) content(t token) error {
+// special compiles the inside of an element such as <script> or <title>.
+func (c *compiler) special(t token) error {
 	name := t.tag.name
 	if textElements[name] != nil {
 		markup := c.nextMarkup(t.start, t.end)

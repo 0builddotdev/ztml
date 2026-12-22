@@ -274,7 +274,8 @@ type attribute struct {
 // isDirective is false for an unknown data-zt- name, which is always an error.
 func (a attribute) isDirective() bool {
 	switch a.name {
-	case "data-zt-class", "data-zt-html", "data-zt-fragment", "data-zt-snippet", "data-zt-render":
+	case "data-zt-class", "data-zt-html", "data-zt-fragment", "data-zt-snippet", "data-zt-render",
+		"data-zt-slot", "data-zt-fill":
 		return true
 	}
 	return a.isControlFlow() || strings.HasPrefix(a.name, bindPrefix)
