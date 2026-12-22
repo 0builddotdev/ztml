@@ -211,6 +211,9 @@ func (c *compiler) content(e element, d *directives) error {
 		c.owner = d.block
 	}
 	c.caller = nil
+	if d.json != nil {
+		return c.jsonScript(e, d.json)
+	}
 	if d.html != nil {
 		return c.rawHTML(e, *d.html)
 	}
@@ -263,6 +266,7 @@ type directives struct {
 	bind   *operand // the data-zt-bind that was compiled last
 	class  *operand
 	html   *operand
+	json   *jsonScript
 	render *call
 	slot   *slot
 	fill   *fill
@@ -338,6 +342,8 @@ func (c *compiler) directive(a attribute, d *directives) error {
 		d.class = &value
 	case "data-zt-html":
 		d.html = &value
+	case "data-zt-json", "data-zt-json-merge":
+		d.json = &jsonScript{value: value, merge: a.name == "data-zt-json-merge"}
 	case "data-zt-if", "data-zt-elsif", "data-zt-unless":
 		d.cond = value.expr
 		d.negate = a.name == "data-zt-unless"

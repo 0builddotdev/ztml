@@ -275,7 +275,7 @@ type attribute struct {
 func (a attribute) isDirective() bool {
 	switch a.name {
 	case "data-zt-class", "data-zt-html", "data-zt-fragment", "data-zt-snippet", "data-zt-render",
-		"data-zt-slot", "data-zt-fill":
+		"data-zt-slot", "data-zt-fill", "data-zt-json", "data-zt-json-merge":
 		return true
 	}
 	return a.isControlFlow() || strings.HasPrefix(a.name, bindPrefix)
@@ -288,6 +288,8 @@ func (a attribute) isControlFlow() bool {
 	}
 	return false
 }
+
+func (a attribute) isJSON() bool { return a.name == "data-zt-json" || a.name == "data-zt-json-merge" }
 
 // scanTag reads a start tag into t. It stops at the first problem, and t then
 // holds the attributes before it.

@@ -92,6 +92,10 @@ func (r *renderer) nodes(nodes []node) error {
 			if err := r.startTag(n.tag); err != nil {
 				return err
 			}
+		case n.json != nil:
+			if err := r.jsonScript(n.json); err != nil {
+				return err
+			}
 		case n.raw:
 			if err := r.rawHTML(n); err != nil {
 				return err

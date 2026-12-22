@@ -9,8 +9,7 @@ should produce the same HTML, byte for byte.
 
 > **Status: early.** Spec version 0.1.0 is released, and 0.2.0 is being written.
 > Values, expressions, filters, escaping, conditions, loops, attribute directives,
-> fragments, partials, slots and layouts work in the Go engine. JSON scripts are
-> designed but not built.
+> fragments, partials, slots, layouts and JSON scripts work in the Go engine.
 > The next 0.x version can still break templates, so don't use this in production.
 
 ## What it looks like
@@ -56,6 +55,17 @@ Attributes, classes and data for JavaScript work too:
 
 If `user.website` is missing, the link has no `href`. The JSON is safe in both
 places, and works with any JavaScript library or none.
+
+Larger data fits better in a JSON script, which the browser never runs. You can also
+write the fixed part as plain JSON, and let the server add to it:
+
+```html
+<script type="application/json" data-zt-json="user"></script>
+
+<script type="application/json" data-zt-json-merge="{ series: sales }">
+  { "type": "area", "height": 300 }
+</script>
+```
 
 The server can also render one part of a page. This loop outputs every post:
 
@@ -201,6 +211,6 @@ the [changelog](CHANGELOG.md).
 2. Expressions and filters *(done)*
 3. Conditions, loops, escaping and attribute directives *(done, released as 0.1.0)*
 4. Fragments, partials, slots and layouts *(done)*
-5. Safe server data for JavaScript, through JSON scripts *(next)*
-6. A second engine, in PHP, to test the zero-drift promise
+5. Safe server data for JavaScript, through JSON scripts *(done)*
+6. A second engine, in PHP, to test the zero-drift promise *(next)*
 7. Version 1.0.0, once both engines agree

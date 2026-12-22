@@ -22,6 +22,8 @@ type node struct {
 	tag *startTag // the start tag of a directive element
 	raw bool      // data-zt-html: the value of expr is output unescaped
 
+	json *jsonScript
+
 	assign string // @assign: the variable that the value of expr is stored in
 	call   *call  // a fragment, data-zt-render or @layout
 	slot   *slot

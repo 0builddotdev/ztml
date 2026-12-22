@@ -1,15 +1,9 @@
 package ztml
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"math"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -43,108 +37,6 @@ func (m *Map) Len() int { return len(m.keys) }
 
 // Keys returns the keys in insertion order.
 func (m *Map) Keys() []string { return append([]string(nil), m.keys...) }
-
-// DecodeJSON reads a JSON object as template data. Unlike json.Unmarshal into a
-// map[string]any, it keeps the order of the keys.
-func DecodeJSON(data []byte) (*Map, error) {
-	if !utf8.Valid(data) {
-		return nil, errors.New("JSON is not valid UTF-8")
-	}
-	if hasUnpairedSurrogate(data) {
-		return nil, errors.New(`JSON has an unpaired surrogate escape, such as \ud800`)
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	value, err := decodeValue(dec)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("unexpected content after the JSON value")
-	}
-	m, ok := value.(*Map)
-	if !ok {
-		return nil, errors.New("template data must be a JSON object")
-	}
-	return m, nil
-}
-
-// hasUnpairedSurrogate looks for \u escapes that are half of a UTF-16 pair.
-// encoding/json would silently replace them.
-func hasUnpairedSurrogate(data []byte) bool {
-	for i := 0; i < len(data); i++ {
-		if data[i] != '\\' {
-			continue
-		}
-		unit, ok := unicodeEscape(data[i:])
-		if !ok {
-			i++ // another escape, such as \n or \\
-			continue
-		}
-		i += len(`\u0000`) - 1
-		if !utf16.IsSurrogate(unit) {
-			continue
-		}
-		next, _ := unicodeEscape(data[i+1:])
-		if utf16.DecodeRune(unit, next) == utf8.RuneError {
-			return true
-		}
-		i += len(`\u0000`)
-	}
-	return false
-}
-
-// unicodeEscape reads an escape such as \u00e9 at the start of data.
-func unicodeEscape(data []byte) (rune, bool) {
-	if len(data) < 6 || data[0] != '\\' || data[1] != 'u' {
-		return 0, false
-	}
-	unit, err := strconv.ParseUint(string(data[2:6]), 16, 16)
-	return rune(unit), err == nil
-}
-
-func decodeValue(dec *json.Decoder) (any, error) {
-	token, err := dec.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch token := token.(type) {
-	case json.Number:
-		f, err := strconv.ParseFloat(token.String(), 64)
-		if err != nil {
-			return nil, fmt.Errorf("number %s is too large", token)
-		}
-		return f, nil
-	case json.Delim:
-		if token == '[' {
-			list := []any{}
-			for dec.More() {
-				item, err := decodeValue(dec)
-				if err != nil {
-					return nil, err
-				}
-				list = append(list, item)
-			}
-			_, err := dec.Token() // the closing ]
-			return list, err
-		}
-		m := NewMap()
-		for dec.More() {
-			key, err := dec.Token()
-			if err != nil {
-				return nil, err
-			}
-			value, err := decodeValue(dec)
-			if err != nil {
-				return nil, err
-			}
-			m.Set(key.(string), value)
-		}
-		_, err := dec.Token() // the closing }
-		return m, err
-	}
-	return token, nil // nil, bool or string
-}
 
 // lookup finds key in value (SPEC §4.3). The second result is false when the
 // value is missing. dot is true for `a.key` and false for `a[key]`.

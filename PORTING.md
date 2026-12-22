@@ -66,6 +66,8 @@ Run the suite from the first day, and work through one group at a time.
 13. **Slots and `@layout`** (§5.3, §5.6). Render a fill with the variables, the file
     and the slots of the place where it is written. Keep those three together, and
     restore all of them afterwards.
+14. **JSON scripts** (§7.2). The JSON in the template needs a decoder that reports the
+    position of a mistake. If you write one for §4.1, use it for both.
 
 ## The conformance suite
 
@@ -146,6 +148,8 @@ These are places where a language's normal behavior differs from the spec.
   code.
 - **JSON encoders differ.** Many write `/` as `\/`, `\u000c` for `\f`, or leave
   `<` alone. §7.1 lists the exact escapes.
+- **Merging must not change its input.** In a loop, `data-zt-json-merge` starts from
+  the same JSON each time, and the data can be used again afterwards (§7.2).
 - **Built-in escapers write different bytes,** such as `&quot;` or `&#039;`, or
   leave `'` alone. §8.1 lists the exact ones.
 - **Check a URL after joining all its parts.** `{{ a }}{{ b }}` can form
@@ -177,6 +181,9 @@ names must be the same.
 - `echo` prints `0.1 + 0.2` as `0.3` and `1e-7` as `1.0E-7` by default.
 - `json_decode($json, true)` turns both `{}` and `[]` into the same empty array,
   so a map becomes a list. Decode to objects, or write your own decoder.
+- An array turns the key `"10"` into the integer `10`. Convert it back when you
+  output or compare keys. Merging with `array_merge` or `+` also loses the rules of
+  §7.2.
 - Integers decode to `int`. Convert them to `float`.
 - `"0"` is falsy, and `==` converts types: `"1" == 1` is true.
 - `strlen()` counts bytes.
@@ -189,6 +196,8 @@ names must be the same.
   as `2, 10, b`. `JSON.parse` therefore can't be used for ztml data. Write a
   decoder that builds a `Map`.
 - With plain objects, `user.constructor` finds an inherited property.
+- `result["__proto__"] = value` on a plain object sets its prototype, and the key is
+  lost. Use a `Map` for merging too.
 - `"👍".length` is 2, and `<` compares strings by UTF-16 unit, which isn't code
   point order.
 - `JSON.parse` accepts unpaired surrogates and turns `1e999` into `Infinity`.

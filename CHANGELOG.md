@@ -17,6 +17,7 @@ before.
 - Layouts: the `@layout` statement (§5.3)
 - Defaults in `@props` and the `@assign` statement (§5.3)
 - Global data in `$app` (§4.7)
+- JSON in a `<script>`: `data-zt-json` and `data-zt-json-merge` (§7.2)
 - New error codes `unknown-block`, `missing-input`, `unknown-input`, `unknown-slot`
   and `invalid-layout`. An error in
   another file than the template also has the path of that file (§3).

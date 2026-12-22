@@ -1,10 +1,7 @@
 # ztml specification
 
-The current version is in [VERSION](VERSION) (§2). Written so far: §3 (errors), §4
-(values), §5.2 (directives, except JSON scripts), §5.3 (statement comments), §5.4
-(expressions), §5.5 (core filters), §5.6 (blocks), §6 (HTML), §7.1 (JSON
-serialization) and §8 (escaping). Section numbers follow the project plan where it
-has a matching section.
+The current version is in [VERSION](VERSION) (§2). Section numbers follow the
+project plan where it has a matching section, so some numbers aren't used.
 
 ## 1. Rules for this document
 
@@ -62,10 +59,10 @@ the data. Compile errors are reported before any rendering starts.
 
 | Code | Kind | Position | Raised when |
 |---|---|---|---|
-| `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, quote, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For directives and HTML, the position given in §5.2 and §6. | A directive, statement comment, expression or HTML tag violates the syntax (§5.2, §5.3, §5.4, §6) |
+| `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, quote, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For directives, HTML and JSON scripts, the position given in §5.2, §6 and §7.2. | A directive, statement comment, expression, HTML tag or JSON script violates the syntax (§5.2, §5.3, §5.4, §6, §7.2) |
 | `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where it isn't allowed or where its value can't be written safely (§5.2, §6, §8) |
 | `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§5.2, §6.2) |
-| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §8) |
+| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §7.2, §8) |
 | `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output or `@assign`, or a file has more than one `@props` (§5.3) |
 | `invalid-layout` | compile | The `@` of the offending `@layout` | `@layout` appears after output, or a file has more than one `@layout` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | A list of inputs has the same name more than once (§5.3, §5.6), a file has two blocks with the same name, or a slot is filled twice (§5.6) |
@@ -77,7 +74,7 @@ the data. Compile errors are reported before any rendering starts.
 | `unknown-input` | compile | First character of the input's name | `data-zt-render` or `@layout` passes an input that the block doesn't declare, or `data-zt-fill` names an input that the slot doesn't pass (§5.6) |
 | `unknown-slot` | compile | First character of the slot's name in `data-zt-fill`. For content outside of any `data-zt-fill`, the target as for `unknown-block`. | Markup is supplied for a slot that the block doesn't have (§5.6) |
 | `missing-value` | render | First character of the postfix expression whose lookup was missing | An unmarked value is missing in strict mode (§4.3) |
-| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in a directive | An operator, range, filter or directive receives a value of an unsupported type (§5.2, §5.4, §5.5) |
+| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in a directive | An operator, range, filter or directive receives a value of an unsupported type (§5.2, §5.4, §5.5, §7.2) |
 | `value-error` | render | First character of the filter name, or first character of the offending `limit` or `offset` expression in `data-zt-for` | A filter argument or result, or a `data-zt-for` `limit` or `offset`, is outside its valid domain, such as division by zero, numeric overflow, a negative loop bound, an invalid date or an unknown date format directive (§5.2, §5.5) |
 | `limit-exceeded` | render | The `..` of the range, or the target of a `data-zt-render` or `@layout`, as for `unknown-block` | A range exceeds the maximum length (§5.4), or too many blocks are rendered inside each other (§5.6) |
 | `not-printable` | render | First character of the top-level expression inside `{{ }}` | A list or map is printed in strict mode (§4.5) |
@@ -271,8 +268,6 @@ registered ones. Without that file, no key is registered.
 
 ### 5.2 Directives
 
-*(JSON script directives will be added in a later slice.)*
-
 A **directive** is an attribute on a start tag with one of the names below
 (compared without regard to ASCII case, §6). A **directive element** is an
 element whose start tag carries at least one directive. Every directive is
@@ -288,6 +283,8 @@ removed from the output, or replaced by the attribute it binds.
 | `data-zt-bind:<name>` | `expr` | Sets or omits attribute `<name>` |
 | `data-zt-class` | `expr` | Adds classes from a map of truthy entries |
 | `data-zt-html` | `expr` | Sets the element's content as raw, unescaped HTML |
+| `data-zt-json` | `expr` | Sets the content of a JSON `<script>` (§7.2) |
+| `data-zt-json-merge` | `expr` | Changes the JSON written in a `<script>` (§7.2) |
 | `data-zt-fragment` | `fragment` (§5.6) | Makes the element a block, and renders it here too |
 | `data-zt-snippet` | `snippet` (§5.6) | Makes the element a block, and outputs nothing here |
 | `data-zt-render` | `render` (§5.6) | Sets the element's content by rendering a file or block |
@@ -339,8 +336,11 @@ not. Any other attribute name that starts with `data-zt-` is an
     `data-zt-snippet` or `data-zt-fill` together with a control-flow directive
     (reported at the later directive in left-to-right order).
   - `data-zt-fill` in a place where §5.6 doesn't allow it.
-  - Repeating `data-zt-class`, `data-zt-html`, `data-zt-fragment`,
-    `data-zt-snippet`, `data-zt-render`, `data-zt-slot`, `data-zt-fill`, or
+  - `data-zt-json` or `data-zt-json-merge` on an element where §7.2 doesn't allow it,
+    or both on one element (reported at the later directive).
+  - Repeating `data-zt-class`, `data-zt-html`, `data-zt-json`,
+    `data-zt-json-merge`, `data-zt-fragment`, `data-zt-snippet`,
+    `data-zt-render`, `data-zt-slot`, `data-zt-fill`, or
     `data-zt-bind:<name>` for the same `<name>` (without regard to ASCII case), or
     combining `data-zt-class` with `data-zt-bind:class` (reported at the later
     directive in left-to-right order).
@@ -589,8 +589,8 @@ order:
    `class` attribute on an element with `data-zt-class` evaluates `data-zt-class`
    immediately afterwards), and each `data-zt-bind:<name>` (and `data-zt-class`
    when there is no static `class` attribute) is evaluated at its own position.
-5. `data-zt-html`, `data-zt-render`, `data-zt-slot`, or the element's child content
-   from left to right.
+5. `data-zt-html`, `data-zt-json`, `data-zt-json-merge`, `data-zt-render`,
+   `data-zt-slot`, or the element's child content from left to right.
 
 ### 5.3 Statement comments
 
@@ -1238,7 +1238,7 @@ Outside directive elements (§5.2), start and end tags don't have to match.
 
 | Kind | Elements | Content |
 |---|---|---|
-| Raw text | `iframe`, `noembed`, `noframes`, `script`, `style`, `xmp` | Output unchanged. `<!--` inside it is a `syntax-error` at the `<`. |
+| Raw text | `iframe`, `noembed`, `noframes`, `script`, `style`, `xmp` | Output unchanged, except with the directives of §7.2. `<!--` inside it is a `syntax-error` at the `<`. |
 | Text only | `textarea`, `title` | Text, which may contain `{{ }}`. Markup inside it is a `syntax-error` at the `<`. Write `&lt;` instead. |
 
 A start tag of these elements with `/` directly before `>` (outside an attribute
@@ -1291,12 +1291,9 @@ decode them there either.
 
 ## 7. Server data for JavaScript
 
-*(JSON serialization is specified below; `<script>` directives `data-zt-json`
-and `data-zt-json-merge` will be added in §7.2.)*
-
 ### 7.1 JSON serialization
 
-The `json` filter (§5.5) and JSON script directives serialize any ztml value
+The `json` filter (§5.5) and JSON scripts (§7.2) serialize any ztml value
 (§4.1) to a compact UTF-8 JSON string with no extra whitespace:
 
 | Value | JSON output |
@@ -1335,6 +1332,88 @@ prototype of that object instead of a property. `JSON.parse` doesn't do this.
 When `| json` is printed by `{{ }}` or bound by `data-zt-bind:<name>`,
 the resulting JSON string is then HTML-escaped as usual (§8.1), turning its `"`
 and `'` characters into `&#34;` and `&#39;`.
+
+### 7.2 JSON scripts
+
+A `<script>` with one of the types below holds data that the browser doesn't run as
+JavaScript. Two directives put values in it:
+
+```html
+<script id="users" type="application/json" data-zt-json="users"></script>
+
+<script type="application/json" data-zt-json-merge="{ chart: { series: series } }">
+  {
+    "chart": { "type": "area", "height": 300 }
+  }
+</script>
+```
+
+- `data-zt-json` outputs the value as the content.
+- `data-zt-json-merge` outputs the JSON that is written in the script (the **body**),
+  with the changes in the value.
+
+Both write JSON as in §7.1. It isn't HTML-escaped, because it never contains `<` or
+`&`. It replaces everything between the start tag and the end tag, including
+whitespace.
+
+#### Where they are allowed
+
+The element must be a `<script>` with exactly one `type` attribute. Its value must be
+one of these, compared without regard to ASCII case and before decoding character
+references:
+
+- `application/json`
+- `application/ld+json`
+- `importmap`
+- `speculationrules`
+
+Otherwise it is an `invalid-directive` error at the directive. The `type` can stand
+before or after it. If the start tag has a syntax error (§6.2), only the attributes
+that were read before that error count.
+
+An import map chooses which scripts the browser loads, and speculation rules choose
+which pages it loads in advance. ztml doesn't check the URLs in either, so untrusted
+data must never be passed to them.
+
+#### `data-zt-json`
+
+- Any value is allowed, and `nil` is output as `null`.
+- The body must be empty or whitespace (§6). Any other character is a `syntax-error`
+  at that character, except `{{`, which is an `invalid-interpolation` error as in all
+  raw text (§6.3).
+
+#### `data-zt-json-merge`
+
+**The value** must be a map or `nil`. Any other type is a `type-error` at the first
+character of the expression. The changes in it are applied to the body as in a JSON
+Merge Patch (RFC 7396). To apply a map of changes to a map:
+
+- A key whose change is `nil` is removed, if it is there.
+- If the change is a map, it is applied to the value of that key in the same way. If
+  that value isn't a map or the key is new, it is applied to an empty map. So a new
+  map never has a key with the value `nil`, at any depth of maps.
+- Any other change replaces the value, or adds the key. Lists are replaced as a whole,
+  and what is in them isn't changed.
+- Keys that stay keep their position. New keys follow in the order of the changes.
+
+If the value itself is `nil`, there are no changes. A `null` in the body stays,
+unless a change removes or replaces it.
+
+**The body** must be one JSON object (RFC 8259), with optional JSON whitespace (TAB,
+LF, CR and SPACE) around it. It is read into the values of §4.1, so a repeated key
+or a large number gives the result described there. It is checked at compile time:
+
+- A run of ASCII letters, digits, `_`, `.`, `+` and `-` outside a string is one token.
+  It must be a JSON number, `true`, `false` or `null`.
+- A mistake is a `syntax-error` at the first character of the token that is wrong or
+  doesn't fit. For a string that is never closed or has a mistake in it, such as a
+  line break, an unknown escape or an unpaired surrogate, that is its opening quote.
+  A number that is too large for a double is a mistake too.
+- If the body ends too early, or is empty, it is a `syntax-error` at the `<` of the
+  end tag.
+- As in all raw text, `<!--` and `{{` are errors (§6.2, §6.3), also inside a string.
+  Write `\u003c!--` and `{\u007b`. A `{{` is an `invalid-interpolation` error, also if
+  it is a mistake in the JSON at the same position.
 
 ## 8. Escaping
 
@@ -1378,7 +1457,7 @@ A static attribute value without `{{ }}` is never checked or changed.
 ztml doesn't hardcode attributes from third-party JavaScript libraries. To pass
 server data to JavaScript through `data-*` attributes, serialize it with
 `| json` (§7.1), such as `data-zt-bind:data-user="user | json"` (read with
-`JSON.parse(el.dataset.user)`), or use a JSON `<script>` (§7). Don't write
+`JSON.parse(el.dataset.user)`), or use a JSON `<script>` (§7.2). Don't write
 unserialized data into attributes that client code evaluates as JavaScript; an
 implementation may allow the host to register additional JavaScript attributes
 checked under §8.5 outside the conformance suite.

@@ -72,7 +72,11 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 		compiled := tagAttribute{gap: c.src[end:a.start]}
 		end = a.end
 		if a.isDirective() {
-			if problem := e.conflict(i, d); problem != "" {
+			problem := e.conflict(i, d)
+			if problem == "" && a.isJSON() && !c.isJSONScript(e.tag) {
+				problem = a.name + ` needs a <script> with a type such as "application/json"`
+			}
+			if problem != "" {
 				return nil, c.fail(a.start, InvalidDirective, problem)
 			}
 			if err := c.directive(a, d); err != nil {
@@ -157,6 +161,10 @@ func (e element) conflict(i int, d *directives) string {
 		isSpecial := rawElements[e.name] != nil || textElements[e.name] != nil
 		if voidElements[e.name] || e.endTag == e.first || isSpecial {
 			return "this element can't have other HTML content"
+		}
+	case a.isJSON():
+		if has(before, "data-zt-json") || has(before, "data-zt-json-merge") {
+			return "use either data-zt-json or data-zt-json-merge"
 		}
 	case e.name == "template":
 		return "a <template> with directives isn't output, so it can't have attributes"
