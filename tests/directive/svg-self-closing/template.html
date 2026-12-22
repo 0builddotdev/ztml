@@ -1,0 +1,7 @@
+<!-- @props show, radii -->
+<svg data-zt-if="show" viewBox="0 0 10 10">
+  <path data-zt-if="show" d="M0 0"/>
+  <circle data-zt-for="r in radii" r="{{ r }}"/>
+</svg>
+<math data-zt-if="show"><mspace data-zt-if="show" width="1em"/></math>
+<svg data-zt-if="not show"/>

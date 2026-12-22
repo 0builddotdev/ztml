@@ -7,8 +7,9 @@ ztml is a server-side template language. It is defined by a
 program. Any language can implement it, and the same template with the same data
 should produce the same HTML, byte for byte.
 
-> **Status: early draft.** Values, expressions, filters, `@props` and escaping
-> work in the Go engine. Conditions, loops, layouts and fragments are designed but not built.
+> **Status: early draft.** Values, expressions, filters, `@props`, escaping,
+> conditions and loops work in the Go engine. Layouts and fragments are designed
+> but not built.
 > The spec has no released version yet and can still change, so don't use this in
 > production.
 
@@ -20,7 +21,11 @@ This works today:
 <!-- @props user, tags -->
 <h1>Hello {{ user.name }}!</h1>
 <p>Nickname: {{ user.nick? | default: "none" }}</p>
-<p>Admin: {{ tags contains "admin" }}</p>
+<p data-zt-if="tags contains 'admin'">You are an admin.</p>
+<ul>
+  <li data-zt-for="tag in tags">{{ tag }}</li>
+</ul>
+<p data-zt-if="tags == empty">No tags yet.</p>
 ```
 
 With this data:
@@ -34,16 +39,19 @@ It prints:
 ```html
 <h1>Hello Ada!</h1>
 <p>Nickname: none</p>
-<p>Admin: true</p>
+<p>You are an admin.</p>
+<ul>
+  <li>admin</li>
+  <li>staff</li>
+</ul>
 ```
 
-Control flow will use ordinary HTML attributes (planned, not built yet):
+Fragments are planned, not built yet:
 
 ```html
 <li data-zt-for="post in posts" data-zt-fragment="post-row, post">
   {{ post.title }}
 </li>
-<p data-zt-else>No posts yet.</p>
 ```
 
 A server could then render `post-row` on its own, with only that post's data.
@@ -157,7 +165,7 @@ the [changelog](CHANGELOG.md).
 
 1. Values, lookups and errors *(done)*
 2. Expressions and filters *(done)*
-3. Conditions, loops and escaping *(next, then release 0.1.0)*
+3. Conditions, loops and escaping *(done)*, then attribute directives *(next, then release 0.1.0)*
 4. Fragments, partials, slots and layouts
 5. Safe server data for JavaScript, through JSON scripts
 6. A second engine, in PHP, to test the zero-drift promise

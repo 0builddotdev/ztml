@@ -2,12 +2,12 @@ package ztml
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // The HTML scanner (SPEC §6). It splits the template into text, comments and
-// tags, and copies them to the output unchanged. Only {{ }} and statement
-// comments are replaced.
+// tags, which compile.go then turns into nodes.
 
 const htmlSpace = "\t\n\f\r "
 
@@ -33,22 +33,61 @@ func (c *compiler) fail(offset int, code, message string) error {
 	return errorAt(c.src, offset, code, message)
 }
 
-// document compiles the whole template. Each step moves c.pos forward.
-func (c *compiler) document() error {
-	for c.pos < len(c.src) {
-		next := c.nextMarkup(c.pos, len(c.src))
-		if err := c.text(c.pos, next); err != nil {
-			return err
+// token is one piece of the template. The tokens cover the source without gaps.
+type token struct {
+	kind       tokenKind
+	start, end int
+	tag        *tag // for a startTag, and for the content of a special element
+}
+
+type tokenKind int
+
+const (
+	textToken    tokenKind = iota
+	contentToken           // the inside of a special element, such as <script>
+	commentToken           // a statement comment; other comments are otherToken
+	startTagToken
+	otherToken // output unchanged
+)
+
+// scanner splits the template into tokens and finds the end tag of every
+// directive element. It knows nothing about expressions.
+type scanner struct {
+	*compiler
+	open       []openElement
+	directives int // how many of the open elements have directives
+}
+
+type openElement struct {
+	tag       *tag
+	inForeign bool // its children are SVG or MathML, where <path/> closes itself
+}
+
+// scan stops at the first tag or comment that can't be read. The tokens before
+// it are still compiled, because they may contain an earlier error.
+func (s *scanner) scan() error {
+	for pos := 0; pos < len(s.src); {
+		next := s.nextMarkup(pos, len(s.src))
+		if next > pos {
+			s.add(token{kind: textToken, start: pos, end: next})
 		}
-		if c.pos = next; next == len(c.src) {
+		if next == len(s.src) {
 			break
 		}
-		if err := c.markup(next); err != nil {
+		if err := s.markup(next); err != nil {
 			return err
+		}
+		pos = s.tokens[len(s.tokens)-1].end
+	}
+	for _, e := range s.open {
+		if e.tag.isDirective() {
+			return s.fail(e.tag.start, SyntaxError, "<"+e.tag.name+"> has no end tag")
 		}
 	}
 	return nil
 }
+
+func (s *scanner) add(t token) { s.tokens = append(s.tokens, t) }
 
 // nextMarkup returns the position of the first markup in src[from:to], or to.
 func (c *compiler) nextMarkup(from, to int) int {
@@ -66,149 +105,145 @@ func (c *compiler) nextInterpolation(from, to int) int {
 	return -1
 }
 
-// text compiles src[from:to], which has no markup.
-func (c *compiler) text(from, to int) error {
-	for {
-		start := c.nextInterpolation(from, to)
-		if start < 0 {
-			c.addText(from, to)
-			return nil
-		}
-		if start > 0 && c.src[start-1] == '<' {
-			return c.fail(start, InvalidInterpolation, "a value after < could turn into a tag, so write &lt; instead")
-		}
-		c.addText(from, start)
-		n, end, err := c.interpolation(start, to)
-		if err != nil {
-			return err
-		}
-		c.nodes = append(c.nodes, n)
-		c.hasOutput = true
-		from = end
-	}
-}
-
-// markup compiles the comment, declaration or tag at start.
-func (c *compiler) markup(start int) error {
-	rest := c.src[start:]
+// markup adds the comment, declaration or tag at start.
+func (s *scanner) markup(start int) error {
+	rest := s.src[start:]
 	switch {
 	case strings.HasPrefix(rest, "<!--"):
-		return c.comment(start)
+		return s.comment(start)
 	case strings.HasPrefix(rest, "<![CDATA["):
-		return c.fail(start, SyntaxError, "CDATA sections aren't supported")
+		return s.fail(start, SyntaxError, "CDATA sections aren't supported")
 	case rest[1] == '!' || rest[1] == '?':
 		length := strings.IndexByte(rest, '>')
 		if length < 0 {
-			return c.fail(start, SyntaxError, "this is never closed")
+			return s.fail(start, SyntaxError, "this is never closed")
 		}
-		c.copyTo(start + length + 1)
+		s.add(token{kind: otherToken, start: start, end: start + length + 1})
 		return nil
 	case rest[1] == '/':
-		return c.endTag(start)
+		return s.endTag(start)
 	}
-	return c.startTag(start)
+	return s.startTag(start)
 }
 
-// copyTo outputs the source from c.pos to end unchanged.
-func (c *compiler) copyTo(end int) {
-	c.addText(c.pos, end)
-	c.pos = end
+func (s *scanner) comment(start int) error {
+	bodyStart := start + len("<!--")
+	bodyEnd, end := commentEnd(s.src, bodyStart)
+	closed := bodyEnd >= 0
+	if !closed {
+		bodyEnd, end = len(s.src), len(s.src)
+	}
+	kind := otherToken
+	if strings.HasPrefix(strings.TrimLeft(s.src[bodyStart:bodyEnd], whitespace), "@") {
+		if !closed {
+			return s.fail(start, SyntaxError, "comment is never closed")
+		}
+		kind = commentToken
+	}
+	s.add(token{kind: kind, start: start, end: end})
+	return nil
 }
 
-func (c *compiler) endTag(start int) error {
+func (s *scanner) endTag(start int) error {
 	nameStart := start + len("</")
-	if nameStart == len(c.src) || !isASCIILetter(c.src[nameStart]) {
-		return c.fail(start, SyntaxError, "this end tag has no name")
+	if nameStart == len(s.src) || !isASCIILetter(s.src[nameStart]) {
+		return s.fail(start, SyntaxError, "this end tag has no name")
 	}
-	nameEnd := c.skipUntil(nameStart, htmlSpace+"/>")
-	end := c.skip(nameEnd, htmlSpace)
-	if brace := c.nextInterpolation(nameStart, nameEnd); brace >= 0 {
-		return c.fail(brace, InvalidInterpolation, "{{ }} can't be used in a tag name")
+	nameEnd := s.skipUntil(nameStart, htmlSpace+"/>")
+	end := s.skip(nameEnd, htmlSpace)
+	if brace := s.nextInterpolation(nameStart, nameEnd); brace >= 0 {
+		return s.fail(brace, InvalidInterpolation, "{{ }} can't be used in a tag name")
 	}
 	switch {
-	case end == len(c.src):
-		return c.fail(start, SyntaxError, "this tag is never closed")
-	case strings.HasPrefix(c.src[end:], "{{"):
-		return c.fail(end, InvalidInterpolation, "{{ }} can't be used in an end tag")
-	case c.src[end] != '>':
-		return c.fail(end, SyntaxError, "an end tag can't have attributes")
+	case end == len(s.src):
+		return s.fail(start, SyntaxError, "this tag is never closed")
+	case strings.HasPrefix(s.src[end:], "{{"):
+		return s.fail(end, InvalidInterpolation, "{{ }} can't be used in an end tag")
+	case s.src[end] != '>':
+		return s.fail(end, SyntaxError, "an end tag can't have attributes")
 	}
-	c.copyTo(end + 1)
-	return nil
-}
-
-func (c *compiler) startTag(start int) error {
-	// The tag is scanned to its end first, because "this tag is never closed"
-	// has an earlier position than any error inside it.
-	t := &tag{start: start}
-	scanErr := c.scanTag(t)
-	if e, ok := scanErr.(*Error); ok && e.offset == start {
-		return scanErr
-	}
-	contentEnd := -1
-	endTag := rawElements[t.name]
-	if endTag == nil {
-		endTag = textElements[t.name]
-	}
-	if scanErr == nil && endTag != nil {
-		found := endTag.FindStringIndex(c.src[t.end:])
-		if found == nil {
-			return c.fail(start, SyntaxError, "<"+t.name+"> has no end tag")
-		}
-		contentEnd = t.end + found[0]
-	}
-
-	for _, a := range t.attributes {
-		if strings.HasPrefix(a.name, "data-zt-") {
-			return c.fail(a.start, UnknownDirective, "there is no directive "+a.name)
-		}
-		if c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
-			continue
-		}
-		c.copyTo(a.valueStart)
-		if err := c.attributeValue(t.name, a); err != nil {
-			return err
-		}
-		c.pos = a.valueEnd
-	}
-	if scanErr != nil {
-		return scanErr
-	}
-	c.copyTo(t.end)
-
-	switch {
-	case rawElements[t.name] != nil:
-		return c.rawContent(t, contentEnd)
-	case textElements[t.name] != nil:
-		return c.textContent(t, contentEnd)
-	}
-	return nil
-}
-
-// rawContent copies the content of an element such as <script>.
-func (c *compiler) rawContent(t *tag, end int) error {
-	brace := c.nextInterpolation(t.end, end)
-	comment := strings.Index(c.src[t.end:end], "<!--")
-	if comment >= 0 && (brace < 0 || t.end+comment < brace) {
-		return c.fail(t.end+comment, SyntaxError, "<!-- can't be used in <"+t.name+">")
-	}
-	if brace >= 0 {
-		return c.fail(brace, InvalidInterpolation, "{{ }} can't be used in <"+t.name+">")
-	}
-	c.copyTo(end)
-	return nil
-}
-
-// textContent compiles the content of <title> or <textarea>.
-func (c *compiler) textContent(t *tag, end int) error {
-	markup := c.nextMarkup(t.end, end)
-	if err := c.text(t.end, markup); err != nil {
+	if err := s.close(start, asciiLower(s.src[nameStart:nameEnd])); err != nil {
 		return err
 	}
-	if markup < end {
-		return c.fail(markup, SyntaxError, "<"+t.name+"> can only contain text, so write &lt; instead")
+	s.add(token{kind: otherToken, start: start, end: end + 1})
+	return nil
+}
+
+// close matches the end tag at start to an open element. Inside a directive
+// element it has to be the innermost one. Elsewhere, as in ordinary HTML, it may
+// leave elements such as <p> unclosed, or match nothing.
+func (s *scanner) close(start int, name string) error {
+	last := len(s.open) - 1
+	if s.directives > 0 {
+		t := s.open[last].tag
+		if t.name != name {
+			return s.fail(start, SyntaxError, "expected </"+t.name+"> before </"+name+">")
+		}
+		if t.isDirective() {
+			t.endTag = len(s.tokens)
+			s.directives--
+		}
+		s.open = s.open[:last]
+		return nil
 	}
-	c.pos = end
+	for i := last; i >= 0; i-- {
+		if s.open[i].tag.name == name {
+			s.open = s.open[:i]
+			break
+		}
+	}
+	return nil
+}
+
+var voidElements = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
+	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true,
+}
+
+func (s *scanner) startTag(start int) error {
+	t := &tag{start: start}
+	err := s.scanTag(t)
+	index := len(s.tokens)
+	s.add(token{kind: startTagToken, start: start, end: t.end, tag: t})
+	if err != nil {
+		return err
+	}
+	if voidElements[t.name] {
+		t.endTag = index
+		return nil
+	}
+
+	special := rawElements[t.name]
+	if special == nil {
+		special = textElements[t.name]
+	}
+	inForeign := len(s.open) > 0 && s.open[len(s.open)-1].inForeign
+	switch t.name {
+	case "svg", "math":
+		inForeign = true
+	case "foreignobject":
+		inForeign = false
+	}
+	if t.slash >= 0 {
+		if inForeign && t.name != "template" && special == nil {
+			t.endTag = index
+			return nil
+		}
+		if t.isDirective() || special != nil {
+			return s.fail(t.slash, SyntaxError, "<"+t.name+"> needs a separate end tag")
+		}
+	}
+	s.open = append(s.open, openElement{t, inForeign})
+	if t.isDirective() {
+		s.directives++
+	}
+	if special != nil {
+		found := special.FindStringIndex(s.src[t.end:])
+		if found == nil {
+			return s.fail(start, SyntaxError, "<"+t.name+"> has no end tag")
+		}
+		s.add(token{kind: contentToken, start: t.end, end: t.end + found[0], tag: t})
+	}
 	return nil
 }
 
@@ -218,12 +253,31 @@ type tag struct {
 	name       string // in lower case
 	attributes []attribute
 	start, end int
+	nameEnd    int
+	slash      int // where the / of a final /> is, or -1
+	endTag     int // for a directive element: the index of its last token
+}
+
+func (t *tag) isDirective() bool {
+	return slices.ContainsFunc(t.attributes, attribute.isDirective)
 }
 
 type attribute struct {
 	name                 string // in lower case
-	start                int
-	valueStart, valueEnd int // without the quotes; equal if there is no value
+	start, end           int
+	equals               int // where the = is, or -1
+	quoted               bool
+	valueStart, valueEnd int  // without the quotes; equal if there is no value
+	broken               bool // the value has an error that scanTag returned
+}
+
+// isDirective is false for an unknown data-zt- name, which is always an error.
+func (a attribute) isDirective() bool {
+	switch a.name {
+	case "data-zt-if", "data-zt-elsif", "data-zt-else", "data-zt-unless", "data-zt-for":
+		return true
+	}
+	return false
 }
 
 // scanTag reads a start tag into t. It stops at the first problem, and t then
@@ -232,6 +286,8 @@ func (c *compiler) scanTag(t *tag) error {
 	nameStart := t.start + len("<")
 	pos := c.skipUntil(nameStart, htmlSpace+"/>")
 	t.name = asciiLower(c.src[nameStart:pos])
+	t.nameEnd, t.slash = pos, -1
+	t.end, t.endTag = len(c.src), len(c.src)
 	if brace := c.nextInterpolation(nameStart, pos); brace >= 0 {
 		return c.fail(brace, InvalidInterpolation, "{{ }} can't be used in a tag name")
 	}
@@ -241,9 +297,8 @@ func (c *compiler) scanTag(t *tag) error {
 			return c.unclosed(t)
 		}
 		if c.src[pos] == '>' {
-			isSpecial := rawElements[t.name] != nil || textElements[t.name] != nil
-			if isSpecial && c.src[pos-1] == '/' && !t.endsWithValue(pos) {
-				return c.fail(pos-1, SyntaxError, "<"+t.name+"> needs a separate end tag")
+			if c.src[pos-1] == '/' && !t.endsWithValue(pos) {
+				t.slash = pos - 1
 			}
 			t.end = pos + 1
 			return nil
@@ -276,21 +331,26 @@ func (c *compiler) scanAttribute(t *tag, start int) (int, error) {
 	if pos == start {
 		return 0, c.fail(pos, SyntaxError, "there is no attribute name before this =")
 	}
-	a := attribute{name: asciiLower(c.src[start:pos]), start: start}
+	a := attribute{name: asciiLower(c.src[start:pos]), start: start, end: pos, equals: -1}
 
 	equals := c.skip(pos, htmlSpace)
 	if equals == len(c.src) || c.src[equals] != '=' {
 		t.attributes = append(t.attributes, a)
 		return pos, nil
 	}
+	a.equals = equals
 	pos = c.skip(equals+1, htmlSpace)
 	if pos == len(c.src) {
 		return 0, c.unclosed(t)
 	}
 	switch quote := c.src[pos]; quote {
 	case '>':
+		// The attribute itself still counts: it may be an unknown directive.
+		a.broken = true
+		t.attributes = append(t.attributes, a)
 		return 0, c.fail(pos, SyntaxError, "the attribute value is missing")
 	case '"', '\'':
+		a.quoted = true
 		a.valueStart = pos + 1
 		a.valueEnd = c.skipUntil(a.valueStart, string(quote))
 		if a.valueEnd == len(c.src) {
@@ -301,13 +361,14 @@ func (c *compiler) scanAttribute(t *tag, start int) (int, error) {
 		a.valueStart = pos
 		a.valueEnd = c.skipUntil(pos, htmlSpace+">")
 		if brace := c.nextInterpolation(a.valueStart, a.valueEnd); brace >= 0 {
-			// The attribute itself still counts: it may be an unknown directive.
+			a.broken = true
 			a.valueEnd = a.valueStart
 			t.attributes = append(t.attributes, a)
 			return 0, c.fail(brace, InvalidInterpolation, "put quotes around this attribute value")
 		}
 		pos = a.valueEnd
 	}
+	a.end = pos
 	t.attributes = append(t.attributes, a)
 	return pos, nil
 }

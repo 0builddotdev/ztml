@@ -1,0 +1,5 @@
+<!-- @props show, vals -->
+<img data-zt-if="show" src="a.png">
+<br data-zt-if="not show"/>
+<hr data-zt-unless="show">
+<input data-zt-for="v in vals" value="{{ v }}">

@@ -1,0 +1,5 @@
+<!-- @props nums -->
+<ul>
+  <li id="n-{{ forloop.index }}" title="{{ 12 | divided_by: n }}" data-zt-for="n in nums" data-zt-if="n != 0">{{ forloop.index }}/{{ forloop.length }}:{{ n }} ({{ forloop.first }},{{ forloop.last }})</li>
+  <li data-zt-unless="n == 0" data-zt-for="n in nums">{{ n }}</li>
+</ul>

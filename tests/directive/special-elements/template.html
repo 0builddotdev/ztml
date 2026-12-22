@@ -1,0 +1,5 @@
+<!-- @props load, text -->
+<script data-zt-if="load">if (a < b) { init() }</script>
+<script data-zt-if="not load">skip()</script>
+<textarea data-zt-if="load">{{ text }}</textarea>
+<div data-zt-if="load"><!-- </div> --><script>var s = "</div>"</script></div>

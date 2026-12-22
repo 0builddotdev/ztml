@@ -1,6 +1,9 @@
 package ztml
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Template is a compiled template. It is never modified after Compile, so it
 // can be rendered from several goroutines at once.
@@ -19,73 +22,141 @@ type node struct {
 	// checked as a whole.
 	parts []node
 	kind  attributeKind
+
+	// The first branch that applies is rendered: if/elsif/else or for/else.
+	branches []branch
 }
 
 type compiler struct {
 	src       string
-	pos       int
+	tokens    []token
+	pos       int // everything before this is compiled; the rest is copied later
 	nodes     []node
 	declared  map[string]bool
+	loops     []string // the variables of the loops around the current position
 	hasProps  bool
 	hasOutput bool // something other than whitespace and statements came before
 }
 
-// Compile parses a template. It reads the source once from left to right and
-// stops at the first statement or {{ }} with an error.
+// Compile parses a template. It first splits the source into tokens, and then
+// compiles them from left to right until the first error.
 func Compile(src string) (*Template, error) {
 	c := &compiler{src: src, declared: map[string]bool{}}
-	if err := c.document(); err != nil {
+	scanErr := (&scanner{compiler: c}).scan()
+	err := c.block(0, len(c.tokens))
+	if err == nil || scanErr != nil && scanErr.(*Error).offset < err.(*Error).offset {
+		err = scanErr
+	}
+	if err != nil {
 		return nil, err
 	}
+	c.copyTo(len(src))
 	return &Template{src: src, nodes: c.nodes}, nil
 }
 
-func (c *compiler) addText(from, to int) {
-	if from >= to {
+func (c *compiler) isDeclared(name string) bool {
+	return c.declared[name] || slices.Contains(c.loops, name) || name == "forloop" && len(c.loops) > 0
+}
+
+// block compiles tokens[from:to]. Tokens that are output unchanged need no code
+// here: the next copyTo includes them.
+func (c *compiler) block(from, to int) error {
+	for i := from; i < to; i++ {
+		var err error
+		switch t := c.tokens[i]; t.kind {
+		case textToken:
+			err = c.text(t.start, t.end)
+		case contentToken:
+			err = c.content(t)
+		case commentToken:
+			err = c.statement(t)
+		case startTagToken:
+			if t.tag.isDirective() {
+				i, err = c.chain(i)
+			} else {
+				err = c.attributes(t.tag, nil)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyTo outputs the source from c.pos to end unchanged.
+func (c *compiler) copyTo(end int) {
+	if end <= c.pos {
 		return
 	}
-	text := c.src[from:to]
+	text := c.src[c.pos:end]
+	c.pos = end
 	c.nodes = append(c.nodes, node{text: text})
 	if strings.Trim(text, whitespace) != "" {
 		c.hasOutput = true
 	}
 }
 
-// comment handles the comment at start.
-func (c *compiler) comment(start int) error {
-	bodyStart := start + len("<!--")
-	bodyEnd, end := commentEnd(c.src, bodyStart)
-	closed := bodyEnd >= 0
-	if !closed {
-		bodyEnd, end = len(c.src), len(c.src)
+// text compiles the {{ }} in src[from:to], which has no markup.
+func (c *compiler) text(from, to int) error {
+	for {
+		start := c.nextInterpolation(from, to)
+		if start < 0 {
+			return nil
+		}
+		if start > 0 && c.src[start-1] == '<' {
+			return c.fail(start, InvalidInterpolation, "a value after < could turn into a tag, so write &lt; instead")
+		}
+		c.copyTo(start)
+		n, end, err := c.interpolation(start, to)
+		if err != nil {
+			return err
+		}
+		c.nodes = append(c.nodes, n)
+		c.hasOutput = true
+		c.pos, from = end, end
 	}
-	if !strings.HasPrefix(strings.TrimLeft(c.src[bodyStart:bodyEnd], whitespace), "@") {
-		c.addText(start, end)
-		c.pos = end
+}
+
+// content compiles the inside of an element such as <script> or <title>.
+func (c *compiler) content(t token) error {
+	name := t.tag.name
+	if textElements[name] != nil {
+		markup := c.nextMarkup(t.start, t.end)
+		if err := c.text(t.start, markup); err != nil {
+			return err
+		}
+		if markup < t.end {
+			return c.fail(markup, SyntaxError, "<"+name+"> can only contain text, so write &lt; instead")
+		}
 		return nil
 	}
-	if !closed {
-		return errorAt(c.src, start, SyntaxError, "comment is never closed")
+	brace := c.nextInterpolation(t.start, t.end)
+	comment := strings.Index(c.src[t.start:t.end], "<!--")
+	if comment >= 0 && (brace < 0 || t.start+comment < brace) {
+		return c.fail(t.start+comment, SyntaxError, "<!-- can't be used in <"+name+">")
 	}
-	if start > 0 && c.src[start-1] == '<' {
-		return errorAt(c.src, start, SyntaxError, "write &lt; for the < before this comment")
+	if brace >= 0 {
+		return c.fail(brace, InvalidInterpolation, "{{ }} can't be used in <"+name+">")
 	}
-	cutFrom, cutTo := wholeLines(c.src, start, end)
-	c.trim(start - cutFrom)
+	return nil
+}
+
+// statement compiles a statement comment and removes it.
+func (c *compiler) statement(t token) error {
+	if t.start > 0 && c.src[t.start-1] == '<' {
+		return c.fail(t.start, SyntaxError, "write &lt; for the < before this comment")
+	}
+	bodyStart := t.start + len("<!--")
+	bodyEnd, _ := commentEnd(c.src, bodyStart)
+	unitStart, unitEnd, _ := wholeLines(c.src, t.start, t.end)
+	c.copyTo(unitStart)
 	p := &parser{c: c, source: source{src: c.src}, pos: bodyStart, end: bodyEnd}
 	if err := p.statement(); err != nil {
 		return err
 	}
-	c.pos = cutTo
+	c.pos = unitEnd
 	return nil
-}
-
-// trim removes n characters from the end of the last text node.
-func (c *compiler) trim(n int) {
-	if n > 0 {
-		last := &c.nodes[len(c.nodes)-1]
-		last.text = last.text[:len(last.text)-n]
-	}
 }
 
 // commentEnd returns where the text of a comment ends and where the comment
@@ -106,24 +177,25 @@ func commentEnd(src string, pos int) (bodyEnd, end int) {
 	return -1, -1
 }
 
-// wholeLines widens [start, end) to its full lines, including the final line
-// ending, if nothing but spaces and tabs shares those lines.
-func wholeLines(src string, start, end int) (int, int) {
+// wholeLines returns the unit of [start, end) (SPEC §5.2). If nothing but spaces
+// and tabs shares its lines, that is those full lines, including the final line
+// ending, and alone is true.
+func wholeLines(src string, start, end int) (unitStart, unitEnd int, alone bool) {
 	lineStart := strings.LastIndexByte(src[:start], '\n') + 1
 	if strings.Trim(src[lineStart:start], " \t") != "" {
-		return start, end
+		return start, end, false
 	}
 	rest := strings.TrimLeft(src[end:], " \t")
 	lineEnd := len(src) - len(rest)
 	switch {
 	case rest == "":
-		return lineStart, lineEnd
+		return lineStart, lineEnd, true
 	case strings.HasPrefix(rest, "\n"):
-		return lineStart, lineEnd + 1
+		return lineStart, lineEnd + 1, true
 	case strings.HasPrefix(rest, "\r\n"):
-		return lineStart, lineEnd + 2
+		return lineStart, lineEnd + 2, true
 	}
-	return start, end
+	return start, end, false
 }
 
 // interpolation parses the {{ }} at start, in text that ends at limit.
@@ -138,11 +210,7 @@ func (c *compiler) interpolation(start, limit int) (node, int, error) {
 	p.skipSpace()
 	offset := p.at(p.pos)
 	parsed, err := p.pipe()
-	// Not peek() != 0, because the template itself can contain a NUL character.
-	if p.skipSpace(); err == nil && p.pos < p.end {
-		err = p.unexpected()
-	}
-	if err := p.earliest(err); err != nil {
+	if err := p.finish(err); err != nil {
 		return node{}, 0, err
 	}
 	return node{expr: parsed, offset: offset}, text.at(end + len("}}")), nil

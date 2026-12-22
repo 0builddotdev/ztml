@@ -1,0 +1,13 @@
+<!-- @props xs, empty_xs -->
+<table>
+  <template data-zt-for="x in xs">
+    <tr><td>{{ x }}</td></tr>
+  </template>
+  <template data-zt-for="x in empty_xs">
+    <tr><td>{{ x }}</td></tr>
+  </template>
+</table>
+<ul>
+  <template data-zt-for="x in xs"><li>{{ x }}</li></template>
+</ul>
+<p>[<template data-zt-for="x in xs">({{ x }})</template>][<template data-zt-if="false">no</template>]</p>

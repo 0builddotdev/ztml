@@ -1,0 +1,8 @@
+<!-- @props x, forloop -->
+<p>before:{{ x.name }}/{{ forloop }}</p>
+<div data-zt-for="x in x.groups">
+  <h2>{{ forloop.index }}:{{ x.title }}</h2>
+  <span data-zt-for="x in x.items">[{{ forloop.index }}:{{ x }}]</span>
+  <small>after-inner:{{ forloop.index }}:{{ x.title }}</small>
+</div>
+<p>after:{{ x.name }}/{{ forloop }}</p>

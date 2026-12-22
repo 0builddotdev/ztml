@@ -1,0 +1,9 @@
+<!-- @props xs -->
+<p data-zt-if="true">a</p>
+<p data-zt-if="true" class="b">b</p>
+<p class="c" data-zt-if="true" id="d">c</p>
+<p data-zt-if="true"id="e">e</p>
+<article id="p-{{ x }}"
+         data-zt-for="x in xs"
+         data-zt-if="x > 0"
+         class="card">{{ x }}</article>

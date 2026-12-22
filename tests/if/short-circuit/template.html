@@ -1,0 +1,4 @@
+<!-- @props x -->
+<p data-zt-if="x.ok">{{ x.ok }}</p>
+<p data-zt-elsif="1 | divided_by: 0">{{ x.missing }}</p>
+<p data-zt-else>{{ x.also_missing }}</p>

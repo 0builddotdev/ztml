@@ -1,0 +1,9 @@
+<!-- @props roles -->
+<div data-zt-for="role in roles">
+  <strong data-zt-if="role == 'admin'">Admin</strong>
+  <template data-zt-elsif="role == 'staff'">
+    <em>Staff</em>
+  </template>
+  <span data-zt-elsif="role == 'member'">Member</span>
+  <small data-zt-else>Guest</small>
+</div>

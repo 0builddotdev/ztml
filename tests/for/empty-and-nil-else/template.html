@@ -1,0 +1,6 @@
+<!-- @props a -->
+<li data-zt-for="x in a.empty_list">{{ x }}</li><p data-zt-else>no-list</p>
+<li data-zt-for="x in a.empty_map">{{ x[0] }}</li><p data-zt-else>no-map</p>
+<li data-zt-for="x in a.nil_val">{{ x }}</li><p data-zt-else>no-nil</p>
+<li data-zt-for="x in a.missing?">{{ x }}</li><p data-zt-else>no-opt</p>
+<li data-zt-for="x in a.one">{{ x }}</li><p data-zt-else>no-one</p>

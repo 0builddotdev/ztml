@@ -12,6 +12,7 @@ const (
 	InvalidProps         = "invalid-props"
 	DuplicateDeclaration = "duplicate-declaration"
 	UnknownDirective     = "unknown-directive"
+	InvalidDirective     = "invalid-directive"
 	InvalidInterpolation = "invalid-interpolation"
 	UndeclaredVariable   = "undeclared-variable"
 	UnknownFilter        = "unknown-filter"

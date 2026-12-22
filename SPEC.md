@@ -1,9 +1,10 @@
 # ztml specification
 
-Status: draft (§2). Written so far: §3 (errors), §4 (values), the `@props` part of
-§5.3 (statement comments), §5.4 (expressions), §5.5 (core filters, except `json`
-which belongs to §7), §6 (HTML) and §8 (escaping). Section numbers follow the project plan where it
-has a matching section.
+Status: draft (§2). Written so far: §3 (errors), §4 (values), the conditional,
+loop and whitespace parts of §5.2 (directives), the `@props` part of §5.3
+(statement comments), §5.4 (expressions), §5.5 (core filters, except `json`
+which belongs to §7), §6 (HTML) and §8 (escaping). Section numbers follow the
+project plan where it has a matching section.
 
 ## 1. Rules for this document
 
@@ -60,17 +61,18 @@ the data. Compile errors are reported before any rendering starts.
 
 | Code | Kind | Position | Raised when |
 |---|---|---|---|
-| `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For HTML, the position given in §6. | A statement comment, expression or HTML tag violates the syntax (§5.3, §5.4, §6) |
-| `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where its value can't be written safely (§6, §8) |
-| `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§6.2) |
+| `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, quote, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For directives and HTML, the position given in §5.2 and §6. | A directive, statement comment, expression or HTML tag violates the syntax (§5.2, §5.3, §5.4, §6) |
+| `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where it isn't allowed or where its value can't be written safely (§5.2, §6, §8) |
+| `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§5.2, §6.2) |
+| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another directive on the same element, or isn't valid in its position (§5.2) |
 | `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output, or a file has more than one `@props` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | `@props` declares the same name more than once (§5.3) |
-| `undeclared-variable` | compile | First character of the variable name | An expression references a variable name that isn't declared (§5.3) |
+| `undeclared-variable` | compile | First character of the variable name | An expression references a variable name that isn't declared (§5.2, §5.3) |
 | `unknown-filter` | compile | First character of the filter name | A filter call names a filter that isn't defined (§5.4, §5.5) |
 | `wrong-arity` | compile | First character of the filter name | A filter call passes fewer or more arguments than the filter accepts (§5.4, §5.5) |
 | `missing-value` | render | First character of the postfix expression whose lookup was missing | An unmarked value is missing in strict mode (§4.3) |
-| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, or first character of the filter name | An operator, range or filter receives a value of an unsupported type (§5.4, §5.5) |
-| `value-error` | render | First character of the filter name | A filter argument or result is outside the filter's valid domain, such as division by zero, numeric overflow, an invalid date or an unknown date format directive (§5.5) |
+| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in `data-zt-for` | An operator, range, filter or `data-zt-for` clause receives a value of an unsupported type (§5.2, §5.4, §5.5) |
+| `value-error` | render | First character of the filter name, or first character of the offending `limit` or `offset` expression in `data-zt-for` | A filter argument or result, or a `data-zt-for` `limit` or `offset`, is outside its valid domain, such as division by zero, numeric overflow, a negative loop bound, an invalid date or an unknown date format directive (§5.2, §5.5) |
 | `limit-exceeded` | render | The `..` of the range | A range exceeds the maximum length (§5.4) |
 | `not-printable` | render | First character of the top-level expression inside `{{ }}` | A list or map is printed in strict mode (§4.5) |
 
@@ -237,14 +239,206 @@ or map (§4.5).
 
 ## 5. Syntax
 
+### 5.2 Directives
+
+*(Conditions, loops and whitespace are specified below; `bind`, `class`, `html`,
+blocks and JSON script directives will be added in later slices.)*
+
+A **directive** is an attribute on a start tag with one of the names below
+(compared without regard to ASCII case, §6). A **directive element** is an
+element whose start tag carries at least one directive. Every directive is
+removed from the output.
+
+| Directive | Value | Meaning |
+|---|---|---|
+| `data-zt-if` | `expr` | Renders the element when `expr` is truthy (§4.4) |
+| `data-zt-elsif` | `expr` | Next branch after `data-zt-if` or `data-zt-elsif` |
+| `data-zt-else` | none | Fallback branch after `data-zt-if`, `data-zt-elsif` or `data-zt-for` |
+| `data-zt-unless` | `expr` | Renders the element when `expr` is falsy (§4.4) |
+| `data-zt-for` | `for_clause` | Repeats the element for each item of a sequence |
+
+Any other attribute name that starts with `data-zt-` is an `unknown-directive`
+error. It doesn't make its element a directive element.
+
+#### Attribute syntax and combinations
+
+- `data-zt-else` takes no `=` or value; an `=` after it is a `syntax-error` at
+  the `=`.
+- Every other directive above must have a `"`- or `'`-quoted value (§6.2).
+  Omitting `=` and the value is a `syntax-error` at the first character of the
+  attribute name; an unquoted value (without `{{`, §6.3) is a `syntax-error` at
+  the first character of the value.
+- Character references inside directive values are decoded once before parsing
+  (§6.4). Because a directive value is already an expression, `{{` outside a
+  string literal in a directive value is an `invalid-interpolation` error at the
+  first `{` (or its `&` if decoded from a character reference).
+- On a single start tag, at most one `data-zt-for` may combine with at most one
+  of `data-zt-if` or `data-zt-unless`, in either attribute order. `data-zt-for`
+  always wraps `data-zt-if` / `data-zt-unless`, so the condition is tested on
+  each iteration. Repeating the same directive, combining `data-zt-if` with
+  `data-zt-unless`, or combining `data-zt-elsif` or `data-zt-else` with any
+  other directive in this section is an `invalid-directive` error at the later
+  attribute in left-to-right order.
+- A directive element's start tag directly after a `<` in text is a
+  `syntax-error` at the `<` of that start tag, because removing or unwrapping it
+  could turn the earlier `<` into a tag.
+
+#### Elements, `<template>` and nesting
+
+- **Void elements** (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`,
+  `link`, `meta`, `source`, `track`, `wbr`) never have content or an end tag. A
+  `/` before `>` on a void start tag is allowed.
+- **Self-closing tags in `<svg>` and `<math>`:** a start tag with `/` directly
+  before `>` (outside an attribute value) closes itself, and has no content or
+  end tag, if it is `svg` or `math`, or if the innermost open `svg`, `math` or
+  `foreignObject` around it is `svg` or `math`. This never applies to `template`,
+  `foreignObject` and the special elements of §6.2.
+- **Open elements:** an element is open from its start tag to its end tag.
+  Outside directive elements, where tags don't have to match, an end tag closes
+  the innermost open element with its name and everything opened inside that
+  element. If there is none, it closes nothing.
+- **Explicit end tags and nesting:** every other directive element, and every
+  other non-void, non-self-closing element opened inside a directive element,
+  must have a matching, properly nested end tag:
+  - On a non-void directive element where `/` doesn't self-close above
+    (including `<template>` everywhere), `/` directly before `>` (outside an
+    attribute value) is a `syntax-error` at that `/`.
+  - Inside a directive element, an end tag whose name doesn't match the
+    innermost open element (including an end tag for a void element) is a
+    `syntax-error` at the `<` of that end tag.
+  - Reaching the end of the file before a directive element's end tag is a
+    `syntax-error` at the `<` of the earliest unclosed directive element's start
+    tag. This isn't checked if the file has an end tag that doesn't match as
+    above, or a tag, comment, declaration or special element that can't be read
+    to its end or breaks a rule for tags (§6.1, §6.2), because the tags after it
+    are unknown.
+- **Ordinary elements vs `<template>`:**
+  - On an ordinary element, keeping or repeating it outputs the element itself.
+    Consecutive directives in its start tag are removed together, with the
+    whitespace and `/` between them. The whitespace and `/` between them and the
+    attribute or tag name before them are removed too, but only if whitespace or
+    `>` follows directly. Otherwise they stay, because they keep two parts of the
+    tag apart: `<img src=a.png data-zt-if="ok"/>` becomes `<img src=a.png />`.
+  - On `<template>` with a directive, any other attribute is a `syntax-error` at
+    the first character of its name (or `unknown-directive`). Keeping or
+    repeating the `<template>` outputs only its unwrapped contents (see
+    *Whitespace* below). A `<` in text directly before its end tag is a
+    `syntax-error` at the `<` of that end tag, because what comes next could turn
+    it into a tag. A `<template>` without directives is an ordinary element and
+    is output unchanged.
+
+#### Whitespace ("unit" rule)
+
+The **unit** of a construct spanning `[start, end)` in the original template
+widens `[start, end)` to whole lines when nothing else shares those lines:
+
+- Let `lineStart` be the position after the last LF before `start` (or `0` if
+  there is none), and skip any spaces (`U+0020`) and tabs (`U+0009`) after `end`.
+- If only spaces and tabs lie in `[lineStart, start)`, and the position after
+  those trailing spaces and tabs is at an LF (`\n`), a CRLF (`\r\n`) or the end
+  of the file, the unit starts at `lineStart` and ends right after that LF or
+  CRLF (or at the end of the file).
+- Otherwise the unit is `[start, end)` itself, and surrounding spaces, tabs and
+  line endings are untouched.
+- If this is the case for any element of a chain (see *Conditionals*), it is the
+  unit of every element in that chain. The text around a chain is then the same
+  whichever branch is rendered.
+
+Units apply uniformly:
+
+- **Statement comments (§5.3):** removing a statement comment removes its unit.
+- **Ordinary directive elements:** the construct spans from the `<` of the start
+  tag to the `>` of the end tag (or the `>` of the start tag when void or
+  self-closing). Removing the element removes its unit; keeping it outputs its
+  unit once; repeating it `k` times outputs its unit `k` times (`0` times
+  removes its unit).
+- **Directive `<template>` elements:** the element spans from the `<` of
+  `<template` to the `>` of `</template>`. Removing it (`false` condition or `0`
+  iterations) removes its element unit. Keeping it (`1` time) or repeating it
+  (`k >= 1` times) outputs its element unit `1` or `k` times, with both the
+  opening `<template ...>` tag's unit and the closing `</template>` tag's unit
+  removed from inside it. Any part of those two that lies outside the element's
+  own unit stays.
+
+#### Conditionals (`if`, `elsif`, `else`, `unless`)
+
+- `data-zt-if="expr"` evaluates `expr` (§5.4). It may be followed by zero or
+  more sibling elements with `data-zt-elsif="expr"`, and then optionally one
+  sibling element with `data-zt-else`.
+- Branches are tested in order: the first branch whose `expr` is truthy (§4.4),
+  or the `data-zt-else` branch when all earlier branches were falsy, is
+  rendered; later `data-zt-elsif` expressions and unchosen branch bodies aren't
+  evaluated at render time (compile errors in every branch are still reported at
+  compile time). Every unchosen branch has its unit removed.
+- `data-zt-unless="expr"` evaluates `expr`; it renders the element when `expr`
+  is falsy and removes its unit when `expr` is truthy. `data-zt-unless` can't be
+  followed by `data-zt-elsif` or `data-zt-else`.
+- **Sibling chains:** `data-zt-elsif` may only follow a sibling element that has
+  `data-zt-if` (without `data-zt-for`) or `data-zt-elsif`. `data-zt-else` may
+  only follow a sibling element that has `data-zt-if` (without `data-zt-for`),
+  `data-zt-elsif`, or `data-zt-for` (without `data-zt-if` or `data-zt-unless`).
+  Only whitespace (§6) may appear between consecutive elements of a chain, and
+  any whitespace between their units is omitted from the output; any text,
+  `{{ }}`, comment, declaration or other tag ends the chain. Any other
+  `data-zt-elsif` or `data-zt-else` is an `invalid-directive` error. Branches in
+  a chain don't need to have the same tag name.
+
+#### Loops (`for` and `for … else`)
+
+```ebnf
+for_clause = identifier "in" pipe_expr { for_param } ;
+for_param  = "limit" ":" no_pipe_expr
+           | "offset" ":" no_pipe_expr
+           | "reversed" ;
+```
+
+- The loop variable `identifier` (§5.3) can't be `forloop` (`syntax-error` at
+  `forloop`). `limit`, `offset` and `reversed` may appear in any order, at most
+  once each; repeating one is a `syntax-error` at the repeated keyword.
+- **Scope:** the collection `pipe_expr` and any `limit` or `offset` expressions
+  are compiled and evaluated in the enclosing scope. Once `<identifier> in` has
+  been parsed, `<identifier>` and `forloop` are declared for `data-zt-if` /
+  `data-zt-unless`, every other attribute on that start tag (including
+  attributes written before `data-zt-for`), and the element's content, shadowing
+  any outer variable of the same name until the element's end tag. A following
+  `data-zt-else` sibling is outside the loop and doesn't see them.
+- **Evaluation:**
+  1. Evaluate the collection `pipe_expr`:
+     - `list`: its items in order.
+     - `map`: a 2-item `list` `[key, value]` for each entry, in map insertion
+       order (§4.1).
+     - `nil`: an empty sequence.
+     - `string`, `number` or `bool`: raises `type-error` at the first character
+       of the collection expression.
+  2. Evaluate any `limit` and `offset` expressions from left to right as
+     written. Each must evaluate to a safe integer (§5.5), else `type-error` at
+     the first character of that parameter's expression; if `< 0`, raises
+     `value-error` at the same position.
+  3. Apply `offset` first (dropping the first `min(n, offset)` items), then
+     `limit` (keeping at most the first `min(remaining, limit)` items), then
+     `reversed` (reversing the selected slice).
+- **Iterations and `forloop`:** let `L` be the length of the selected slice:
+  - If `L == 0`, the loop element's unit is removed, and a following
+    `data-zt-else` sibling (if any) is rendered.
+  - If `L >= 1`, any following `data-zt-else` sibling has its unit removed, and
+    the loop element's unit is rendered for `i = 0, ..., L - 1` with
+    `<identifier>` bound to item `i` and `forloop` bound to a fresh `map` (§4.1)
+    having these five keys in order:
+    - `index`: `i + 1`
+    - `index0`: `i`
+    - `first`: `true` when `i == 0`, else `false`
+    - `last`: `true` when `i == L - 1`, else `false`
+    - `length`: `L`
+
+    If the element also has `data-zt-if` or `data-zt-unless`, that condition is
+    evaluated on each iteration before any other attribute on the start tag or
+    the element's content; iterations where the condition fails produce no
+    output (and don't change `L` or `forloop` on other iterations).
+
 ### 5.3 Statement comments
 
 A statement comment is an HTML comment (§6.1) whose first non-whitespace character is
-`@`. It never appears in the output:
-
-- If only spaces and tabs share its line or lines, those lines are removed
-  completely, including the final line ending (LF or CRLF).
-- Otherwise only the comment is removed, and the text around it is unchanged.
+`@`. It never appears in the output: removing it removes its unit (§5.2).
 
 The `@` must be followed directly by the name of a statement defined in this
 section. Anything else is a `syntax-error` at the `@`.
@@ -598,10 +792,10 @@ If the file ends inside a tag or a quoted value, it is a `syntax-error` at the
 right, counts. The expressions in the attribute values before it are still
 checked, and the error with the earliest position is reported (§3).
 
-An attribute whose name starts with `data-zt-` is a directive. A name that isn't
-defined in §5.2 (not yet written) is an `unknown-directive` error.
+An attribute whose name starts with `data-zt-` is a directive (§5.2). A name that
+§5.2 doesn't define is an `unknown-directive` error.
 
-Start and end tags don't have to match.
+Outside directive elements (§5.2), start and end tags don't have to match.
 
 #### Elements with special content
 
@@ -619,12 +813,13 @@ element's name and then whitespace, `/` or `>`; without one, it is a
 ### 6.3 Where `{{ }}` is allowed
 
 - in text, including the content of text-only elements
-- in quoted attribute values, except those that §8 excludes
+- in quoted attribute values, except directives (§5.2) and those that §8 excludes
 
 In these places, `{{` is an `invalid-interpolation` error:
 
 - in a tag, anywhere outside a quoted attribute value: in names, between
   attributes and in unquoted values
+- in a directive attribute value, outside a string literal (§5.2)
 - in raw text
 - in text, directly after a `<`, because the value could turn it into a tag
 
@@ -633,15 +828,17 @@ literal `{{`, write `&#123;&#123;`.
 
 ### 6.4 Character references in expressions
 
-Inside `{{ }}`, these character references stand for their character everywhere,
-including as operators, quotes and the closing `}}`:
+Inside `{{ }}` and `data-zt-*` attribute values (§5.2), these character
+references stand for their character everywhere, including as operators, quotes
+and (in `{{ }}`) the closing `}}`:
 
 - `&lt;`, `&gt;`, `&amp;`, `&quot;` and `&apos;`, in lower case
 - `&#n;` with decimal digits, and `&#xn;` or `&#Xn;` with hexadecimal digits,
   unless `n` is `0`, `0x80`..`0x9F`, a surrogate or above `0x10FFFF`
 
-So `{{ a &lt; b }}` compares, and `title="{{ x | default: &quot;none&quot; }}"`
-has a string argument. References are decoded once: `&amp;lt;` is the text `&lt;`.
+So `{{ a &lt; b }}` and `data-zt-if="a &lt; b"` compare, and
+`title="{{ x | default: &quot;none&quot; }}"` has a string argument. References
+are decoded once: `&amp;lt;` is the text `&lt;`.
 
 Any other `&name;` (a letter, then letters or digits), and a number excluded
 above, is unsupported. In a string it is a `syntax-error` at the opening quote.
@@ -651,8 +848,9 @@ so `"Tom & Jerry"` and `"?a=1&b=2"` work.
 Error positions refer to the template as written. A decoded character has the
 position of its `&`.
 
-References outside `{{ }}` are output unchanged. References in statement comments
-aren't decoded, because HTML doesn't decode them there either.
+References outside `{{ }}` and `data-zt-*` attribute values are output
+unchanged. References in statement comments aren't decoded, because HTML doesn't
+decode them there either.
 
 ## 8. Escaping
 

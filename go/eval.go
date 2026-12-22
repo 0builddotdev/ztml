@@ -54,7 +54,7 @@ func (e *mapExpr) eval(r *renderer) (any, error) {
 type variable struct{ name string }
 
 func (e variable) eval(r *renderer) (any, error) {
-	value, _ := r.data.Get(e.name)
+	value, _ := r.variable(e.name)
 	return value, nil
 }
 
@@ -79,7 +79,7 @@ func (e *postfixExpr) eval(r *renderer) (any, error) {
 	}
 	found := true
 	if v, ok := e.head.(variable); ok {
-		_, found = r.data.Get(v.name)
+		_, found = r.variable(v.name)
 	}
 	if !found && !e.optional && r.mode == Strict {
 		return nil, r.fail(e.offset, MissingValue, "this variable was not supplied")

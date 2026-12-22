@@ -13,7 +13,7 @@ var reservedWords = map[string]bool{
 	"or": true, "not": true, "contains": true, "in": true,
 }
 
-// parser reads the inside of one {{ }} or statement comment.
+// parser reads the inside of one {{ }}, directive value or statement comment.
 //
 // The expression methods follow the grammar in SPEC §5.4, one method per rule,
 // from the loosest binding to the tightest:
@@ -23,7 +23,7 @@ type parser struct {
 	c        *compiler
 	source   // the text to read
 	pos      int
-	end      int    // where the closing }} or --> is
+	end      int    // where the closing }}, quote or --> is
 	reported *Error // the earliest error that didn't stop the parser
 }
 
@@ -44,6 +44,15 @@ func (p *parser) earliest(err error) error {
 		return err
 	}
 	return p.reported
+}
+
+// finish checks that nothing is left to read. err is the error so far.
+func (p *parser) finish(err error) error {
+	// Not peek() != 0, because the template itself can contain a NUL character.
+	if p.skipSpace(); err == nil && p.pos < p.end {
+		err = p.unexpected()
+	}
+	return p.earliest(err)
 }
 
 func (p *parser) fail(offset int, code, message string) error {
@@ -411,7 +420,7 @@ func (p *parser) primary() (expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !p.c.declared[name] {
+	if !p.c.isDeclared(name) {
 		p.report(offset, UndeclaredVariable, name+" is not declared in @props")
 	}
 	return variable{name}, nil

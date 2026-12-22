@@ -1,0 +1,5 @@
+<!-- @props xs -->
+<p><span data-zt-for="x in xs offset: 1 limit: 3 reversed">{{ forloop.index }}/{{ forloop.length }}:{{ x }}<i data-zt-unless="forloop.last">,</i></span></p>
+<p><span data-zt-for="x in xs reversed limit: 3 offset: 1">{{ x }}</span></p>
+<li data-zt-for="x in xs limit: 0">{{ x }}</li><p data-zt-else>zero-limit</p>
+<li data-zt-for="x in xs offset: 10">{{ x }}</li><p data-zt-else>past-end</p>

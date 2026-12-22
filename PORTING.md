@@ -52,6 +52,9 @@ Run the suite from the first day, and work through one group at a time.
 7. **Filters** (§5.5)
 8. **HTML scanner** (§6). It decides where `{{ }}` is allowed.
 9. **Escaping** (§8). Mistakes here are security holes.
+10. **Conditions, loops and whitespace** (§5.2). Find the end tag of every
+    directive element before you compile expressions: a missing one is reported at
+    the start tag, which comes before any error inside the element.
 
 ## The conformance suite
 
@@ -114,7 +117,11 @@ These are places where a language's normal behavior differs from the spec.
 - **Don't use an HTML parser library to read templates.** Parsers repair the HTML
   and lose the original bytes. Write the small scanner in §6.
 - **Text can become markup after rendering.** In `<{{ x }}`, the `<` is text in the
-  template, but the value could turn it into a tag. §6.3 forbids it.
+  template, but the value could turn it into a tag. §6.3 forbids it. Removing a
+  comment, directive element or `<template>` tag after a `<` has the same effect
+  (§5.2, §5.3).
+- **Removing an attribute can join its neighbors.** Without the space,
+  `<img src=a data-zt-if="ok"/>` becomes `<img src=a/>`, which loads `a/`.
 - **Built-in escapers write different bytes,** such as `&quot;` or `&#039;`, or
   leave `'` alone. §8.1 lists the exact ones.
 - **Check a URL after joining all its parts.** `{{ a }}{{ b }}` can form

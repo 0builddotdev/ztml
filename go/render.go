@@ -20,32 +20,57 @@ const (
 // Render runs the template with data. On error it returns no output.
 func (t *Template) Render(data *Map, mode Mode) (string, error) {
 	r := &renderer{src: t.src, data: data, mode: mode}
-	var out strings.Builder
-	for _, n := range t.nodes {
-		switch {
-		case n.parts != nil:
-			text, err := r.attribute(n)
-			if err != nil {
-				return "", err
-			}
-			out.WriteString(text)
-		case n.expr != nil:
-			printed, err := r.print(n)
-			if err != nil {
-				return "", err
-			}
-			out.WriteString(htmlEscaper.Replace(printed.text))
-		default:
-			out.WriteString(n.text)
-		}
+	if err := r.nodes(t.nodes); err != nil {
+		return "", err
 	}
-	return out.String(), nil
+	return r.out.String(), nil
 }
 
 type renderer struct {
 	src  string
 	data *Map
 	mode Mode
+	loop *iteration // the innermost loop, or nil
+	out  strings.Builder
+}
+
+func (r *renderer) nodes(nodes []node) error {
+	for _, n := range nodes {
+		switch {
+		case n.branches != nil:
+			if err := r.branches(n.branches); err != nil {
+				return err
+			}
+		case n.parts != nil:
+			text, err := r.attribute(n)
+			if err != nil {
+				return err
+			}
+			r.out.WriteString(text)
+		case n.expr != nil:
+			printed, err := r.print(n)
+			if err != nil {
+				return err
+			}
+			r.out.WriteString(htmlEscaper.Replace(printed.text))
+		default:
+			r.out.WriteString(n.text)
+		}
+	}
+	return nil
+}
+
+// variable looks in the loops first, from the inside out, and then in the data.
+func (r *renderer) variable(name string) (any, bool) {
+	for l := r.loop; l != nil; l = l.outer {
+		switch name {
+		case l.name:
+			return l.item, true
+		case "forloop":
+			return l.forloop, true
+		}
+	}
+	return r.data.Get(name)
 }
 
 func (r *renderer) fail(offset int, code, message string) error {

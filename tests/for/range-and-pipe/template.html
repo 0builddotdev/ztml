@@ -1,0 +1,3 @@
+<!-- @props rows -->
+<span data-zt-for="n in (1..3)">{{ n }}</span>
+<p data-zt-for="name in rows | where: 'ok' | map: 'name'">{{ name }}</p>
