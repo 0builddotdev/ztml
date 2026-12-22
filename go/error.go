@@ -1,0 +1,42 @@
+package ztml
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+// Error codes (SPEC §3).
+const (
+	SyntaxError          = "syntax-error"
+	InvalidProps         = "invalid-props"
+	DuplicateDeclaration = "duplicate-declaration"
+	UndeclaredVariable   = "undeclared-variable"
+	MissingValue         = "missing-value"
+	NotPrintable         = "not-printable"
+)
+
+// Error is a compile or render error at a position in the original template.
+// Line and Column start at 1, and Column counts code points.
+type Error struct {
+	Code    string
+	Line    int
+	Column  int
+	Message string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("%d:%d: %s: %s", e.Line, e.Column, e.Code, e.Message)
+}
+
+// errorAt builds an Error from a byte offset in the template source.
+func errorAt(src string, offset int, code, message string) *Error {
+	before := src[:offset]
+	lineStart := strings.LastIndexByte(before, '\n') + 1
+	return &Error{
+		Code:    code,
+		Line:    strings.Count(before, "\n") + 1,
+		Column:  utf8.RuneCountInString(before[lineStart:]) + 1,
+		Message: message,
+	}
+}
