@@ -13,4 +13,5 @@ The first version. Planned for release when conditions, loops and escaping work.
 - Values, lookups, missing values and output (§4)
 - Error codes and positions (§3)
 - `@props` (§5.3)
+- HTML scanning (§6) and escaping, including URL and `style` attributes (§8)
 - Expressions (§5.4) and core filters (§5.5), with Unicode 17.0 case mapping

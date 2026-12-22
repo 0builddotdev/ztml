@@ -1,0 +1,14 @@
+{
+  "u": [
+    "javascript:alert(1)",
+    "JavaScript:a",
+    "  javascript:a",
+    "\u0001javascript:a",
+    "java\n\tscript:a",
+    "data:text/html,a",
+    "vbscript:a",
+    "a:b",
+    ":a",
+    "1:2"
+  ]
+}

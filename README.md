@@ -7,8 +7,8 @@ ztml is a server-side template language. It is defined by a
 program. Any language can implement it, and the same template with the same data
 should produce the same HTML, byte for byte.
 
-> **Status: early draft.** Values, expressions, filters and `@props` work in the
-> Go engine. Conditions, loops, layouts and fragments are designed but not built.
+> **Status: early draft.** Values, expressions, filters, `@props` and escaping
+> work in the Go engine. Conditions, loops, layouts and fragments are designed but not built.
 > The spec has no released version yet and can still change, so don't use this in
 > production.
 
@@ -117,6 +117,8 @@ each engine turns its own objects into JSON-shaped data.
 - **Files say what they need.** `@props` lists every name a template uses.
 - **Few exceptions.** We prefer one rule that always holds over several that
   mostly do.
+- **Safe by default.** Printed values are escaped, and data can't add tags or
+  `javascript:` links. [SPEC.md §8](SPEC.md#8-escaping) lists the limits.
 - **Familiar where possible.** Filters and expressions follow Liquid, except
   where its behavior is surprising.
 

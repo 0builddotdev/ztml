@@ -14,10 +14,16 @@ type node struct {
 	text   string
 	expr   expr
 	offset int // where the expression starts in the source, for errors
+
+	// An attribute value with {{ }} is one node with parts, because it has to be
+	// checked as a whole.
+	parts []node
+	kind  attributeKind
 }
 
 type compiler struct {
 	src       string
+	pos       int
 	nodes     []node
 	declared  map[string]bool
 	hasProps  bool
@@ -28,36 +34,10 @@ type compiler struct {
 // stops at the first statement or {{ }} with an error.
 func Compile(src string) (*Template, error) {
 	c := &compiler{src: src, declared: map[string]bool{}}
-	pos := 0
-	for pos < len(src) {
-		next := pos + indexOrEnd(src[pos:], "{{", "<!--")
-		if next == len(src) {
-			c.addText(pos, next)
-			break
-		}
-		var err error
-		if src[next] == '{' {
-			c.addText(pos, next)
-			pos, err = c.interpolation(next)
-		} else {
-			pos, err = c.comment(pos, next)
-		}
-		if err != nil {
-			return nil, err
-		}
+	if err := c.document(); err != nil {
+		return nil, err
 	}
 	return &Template{src: src, nodes: c.nodes}, nil
-}
-
-// indexOrEnd returns the first index of a or b in s, or len(s).
-func indexOrEnd(s, a, b string) int {
-	first := len(s)
-	for _, needle := range []string{a, b} {
-		if i := strings.Index(s, needle); i >= 0 && i < first {
-			first = i
-		}
-	}
-	return first
 }
 
 func (c *compiler) addText(from, to int) {
@@ -71,37 +51,59 @@ func (c *compiler) addText(from, to int) {
 	}
 }
 
-// comment handles the comment at start, and the plain text between textStart
-// and start. It returns the position to continue from.
-func (c *compiler) comment(textStart, start int) (int, error) {
+// comment handles the comment at start.
+func (c *compiler) comment(start int) error {
 	bodyStart := start + len("<!--")
-	length := strings.Index(c.src[bodyStart:], "-->")
-	body := c.src[bodyStart:]
-	if length >= 0 {
-		body = body[:length]
+	bodyEnd, end := commentEnd(c.src, bodyStart)
+	closed := bodyEnd >= 0
+	if !closed {
+		bodyEnd, end = len(c.src), len(c.src)
 	}
-	isStatement := strings.HasPrefix(strings.TrimLeft(body, whitespace), "@")
-
-	if !isStatement {
-		end := len(c.src)
-		if length >= 0 {
-			end = bodyStart + length + len("-->")
-		}
-		c.addText(textStart, end)
-		return end, nil
+	if !strings.HasPrefix(strings.TrimLeft(c.src[bodyStart:bodyEnd], whitespace), "@") {
+		c.addText(start, end)
+		c.pos = end
+		return nil
 	}
-
-	if length < 0 {
-		return 0, errorAt(c.src, start, SyntaxError, "comment is never closed")
+	if !closed {
+		return errorAt(c.src, start, SyntaxError, "comment is never closed")
 	}
-	bodyEnd := bodyStart + length
-	cutFrom, cutTo := wholeLines(c.src, start, bodyEnd+len("-->"))
-	c.addText(textStart, cutFrom)
-	p := &parser{c: c, pos: bodyStart, end: bodyEnd}
+	if start > 0 && c.src[start-1] == '<' {
+		return errorAt(c.src, start, SyntaxError, "write &lt; for the < before this comment")
+	}
+	cutFrom, cutTo := wholeLines(c.src, start, end)
+	c.trim(start - cutFrom)
+	p := &parser{c: c, source: source{src: c.src}, pos: bodyStart, end: bodyEnd}
 	if err := p.statement(); err != nil {
-		return 0, err
+		return err
 	}
-	return cutTo, nil
+	c.pos = cutTo
+	return nil
+}
+
+// trim removes n characters from the end of the last text node.
+func (c *compiler) trim(n int) {
+	if n > 0 {
+		last := &c.nodes[len(c.nodes)-1]
+		last.text = last.text[:len(last.text)-n]
+	}
+}
+
+// commentEnd returns where the text of a comment ends and where the comment
+// itself ends, as browsers see it.
+func commentEnd(src string, pos int) (bodyEnd, end int) {
+	for _, short := range []string{">", "->"} {
+		if strings.HasPrefix(src[pos:], short) {
+			return pos, pos + len(short)
+		}
+	}
+	for i := pos; i < len(src); i++ {
+		for _, closing := range []string{"-->", "--!>"} {
+			if strings.HasPrefix(src[i:], closing) {
+				return i, i + len(closing)
+			}
+		}
+	}
+	return -1, -1
 }
 
 // wholeLines widens [start, end) to its full lines, including the final line
@@ -124,25 +126,26 @@ func wholeLines(src string, start, end int) (int, int) {
 	return start, end
 }
 
-func (c *compiler) interpolation(start int) (int, error) {
-	bodyStart := start + len("{{")
-	end, closed := interpolationEnd(c.src, bodyStart)
+// interpolation parses the {{ }} at start, in text that ends at limit.
+func (c *compiler) interpolation(start, limit int) (node, int, error) {
+	from := start + len("{{")
+	text := decode(c.src, from, limit)
+	end, closed := interpolationEnd(text.src, 0)
 	if !closed {
-		return 0, errorAt(c.src, start, SyntaxError, "{{ is never closed")
+		return node{}, 0, errorAt(c.src, start, SyntaxError, "{{ is never closed")
 	}
-	p := &parser{c: c, pos: bodyStart, end: end}
+	p := &parser{c: c, source: text, pos: 0, end: end}
 	p.skipSpace()
-	offset := p.pos
+	offset := p.at(p.pos)
 	parsed, err := p.pipe()
-	if err == nil && p.peek() != 0 {
+	// Not peek() != 0, because the template itself can contain a NUL character.
+	if p.skipSpace(); err == nil && p.pos < p.end {
 		err = p.unexpected()
 	}
 	if err := p.earliest(err); err != nil {
-		return 0, err
+		return node{}, 0, err
 	}
-	c.nodes = append(c.nodes, node{expr: parsed, offset: offset})
-	c.hasOutput = true
-	return end + len("}}"), nil
+	return node{expr: parsed, offset: offset}, text.at(end + len("}}")), nil
 }
 
 // interpolationEnd finds the first }} outside a string literal. For an unclosed

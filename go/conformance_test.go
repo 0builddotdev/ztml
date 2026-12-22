@@ -71,7 +71,7 @@ func compileAndRender(src string, data *Map, mode Mode) (string, error) {
 	return tmpl.Render(data, mode)
 }
 
-func read(t *testing.T, dir, file string) []byte {
+func read(t testing.TB, dir, file string) []byte {
 	t.Helper()
 	content, err := os.ReadFile(filepath.Join(dir, file))
 	if err != nil {

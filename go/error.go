@@ -11,6 +11,8 @@ const (
 	SyntaxError          = "syntax-error"
 	InvalidProps         = "invalid-props"
 	DuplicateDeclaration = "duplicate-declaration"
+	UnknownDirective     = "unknown-directive"
+	InvalidInterpolation = "invalid-interpolation"
 	UndeclaredVariable   = "undeclared-variable"
 	UnknownFilter        = "unknown-filter"
 	WrongArity           = "wrong-arity"

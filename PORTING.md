@@ -50,6 +50,8 @@ Run the suite from the first day, and work through one group at a time.
 5. **Number output** (§4.5)
 6. **Expressions** (§5.4). The grammar maps well to one function per rule.
 7. **Filters** (§5.5)
+8. **HTML scanner** (§6). It decides where `{{ }}` is allowed.
+9. **Escaping** (§8). Mistakes here are security holes.
 
 ## The conformance suite
 
@@ -106,6 +108,25 @@ These are places where a language's normal behavior differs from the spec.
 | Trimming | The built-in trim removes a different set of characters |
 | Dates | The library accepts more formats than the spec, converts time zones or uses the locale |
 | Regular expressions | `$` also matches before a final newline, or `\d` matches non-ASCII digits |
+
+### HTML and escaping
+
+- **Don't use an HTML parser library to read templates.** Parsers repair the HTML
+  and lose the original bytes. Write the small scanner in §6.
+- **Text can become markup after rendering.** In `<{{ x }}`, the `<` is text in the
+  template, but the value could turn it into a tag. §6.3 forbids it.
+- **Built-in escapers write different bytes,** such as `&quot;` or `&#039;`, or
+  leave `'` alone. §8.1 lists the exact ones.
+- **Check a URL after joining all its parts.** `{{ a }}{{ b }}` can form
+  `javascript:` from two harmless values.
+- **Browsers ignore tabs and newlines in a URL scheme,** so `java\nscript:` runs.
+- **Error columns point into the original template,** even after `&lt;` has been
+  decoded inside an expression.
+- **NUL can occur in a template.** Don't use it to mean "end of input".
+
+To test your engine, render random templates twice, once with harmless and once
+with hostile data. Parse both with a real HTML5 parser. The elements and attribute
+names must be the same.
 
 ### Go
 

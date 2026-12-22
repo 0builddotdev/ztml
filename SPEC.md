@@ -1,8 +1,8 @@
 # ztml specification
 
 Status: draft (§2). Written so far: §3 (errors), §4 (values), the `@props` part of
-§5.3 (statement comments), §5.4 (expressions) and §5.5 (core filters, except
-`json` which belongs to §7). Section numbers follow the project plan where it
+§5.3 (statement comments), §5.4 (expressions), §5.5 (core filters, except `json`
+which belongs to §7), §6 (HTML) and §8 (escaping). Section numbers follow the project plan where it
 has a matching section.
 
 ## 1. Rules for this document
@@ -60,7 +60,9 @@ the data. Compile errors are reported before any rendering starts.
 
 | Code | Kind | Position | Raised when |
 |---|---|---|---|
-| `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`) | A statement comment or expression violates the syntax (§5.3, §5.4) |
+| `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For HTML, the position given in §6. | A statement comment, expression or HTML tag violates the syntax (§5.3, §5.4, §6) |
+| `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where its value can't be written safely (§6, §8) |
+| `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§6.2) |
 | `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output, or a file has more than one `@props` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | `@props` declares the same name more than once (§5.3) |
 | `undeclared-variable` | compile | First character of the variable name | An expression references a variable name that isn't declared (§5.3) |
@@ -205,13 +207,13 @@ Only `nil` and `false` are falsy. Every other value is truthy, including `""`,
 `{{ expr }}` writes the value of an expression (§5.4). Spaces, tabs, CR and LF
 around tokens are ignored. The interpolation ends at the first `}}` that isn't
 inside a string literal, so nested maps need a space between their closing
-braces: `{ a: { b: 1 } }`. If the file ends first, the interpolation is
-unclosed, unless a string literal in it is unclosed (§5.4). In that case only the
-string is an error.
+braces: `{ a: { b: 1 } }`. If the text or attribute value it is in ends first
+(§6.1), the interpolation is unclosed, unless a string literal in it is unclosed
+(§5.4). In that case only the string is an error.
 
 | Value | Output |
 |---|---|
-| string | The string, escaped for its context (§8, not yet written) |
+| string | The string, escaped for its context (§8) |
 | number | The result of ECMAScript `Number::toString` with radix 10 |
 | bool | `true` or `false` |
 | `nil` | Nothing |
@@ -237,7 +239,7 @@ or map (§4.5).
 
 ### 5.3 Statement comments
 
-A statement comment is an HTML comment whose first non-whitespace character is
+A statement comment is an HTML comment (§6.1) whose first non-whitespace character is
 `@`. It never appears in the output:
 
 - If only spaces and tabs share its line or lines, those lines are removed
@@ -249,6 +251,9 @@ section. Anything else is a `syntax-error` at the `@`.
 
 Any other HTML comment is output unchanged, and `{{ }}` inside it isn't
 evaluated.
+
+A statement comment directly after a `<` is a `syntax-error` at its `<!--`,
+because removing it could turn that `<` into the start of a tag.
 
 #### `@props`
 
@@ -328,9 +333,10 @@ unparenthesized `|` in a comma list is a `syntax-error` at `|`.
   IEEE-754 double are each a `syntax-error` at the first character of the token.
 - **`string`:** text enclosed in `"..."` or `'...'`, supporting the escapes
   `\\`, `\"`, `\'`, `\n` (U+000A), `\r` (U+000D) and `\t` (U+0009). A string is
-  unclosed if a CR, an LF or the end of the file comes before its closing quote,
-  even after a backslash. An unclosed string or any other backslash escape is a
-  `syntax-error` at the opening quote.
+  unclosed if a CR, an LF or the end of the text it is in (§4.5) comes before its
+  closing quote, even after a backslash. An unclosed string, any other backslash
+  escape, or an unsupported character reference (§6.4) is a `syntax-error` at the
+  opening quote.
 
 #### Literals, grouping and ranges
 
@@ -534,3 +540,192 @@ names only:
 
 Any other `%` sequence (including a trailing `%` at the end of `format`) raises
 `value-error` at `date`.
+
+## 6. HTML
+
+A template is split into HTML tokens first. Expressions are read afterwards, and
+only inside the tokens where §6.3 allows them. Everything that ztml doesn't
+remove or replace is output byte for byte, including the case of names, quotes
+and whitespace.
+
+In this section, whitespace means TAB, LF, FF, CR and SPACE, "letter" means
+`[A-Za-z]`, and element and attribute names are compared without regard to ASCII
+case.
+
+### 6.1 Tokens
+
+`<` starts markup when the next character is a letter, `/`, `!` or `?`. Any other
+`<` is text. **Text** runs until the next markup or the end of the file.
+
+This also applies inside `{{ }}`: `{{ a < b }}` is an expression, but in
+`{{ a <b }}` the text ends at `<b`, so the interpolation is unclosed. Write a
+space after `<`, or `&lt;` (§6.4).
+
+| Markup | Starts with | Ends |
+|---|---|---|
+| Comment | `<!--` | At the first `-->` or `--!>` after it. `<!-->` and `<!--->` are complete comments. If the file ends first, an ordinary comment runs to the end of the file, and a statement comment is unclosed (§5.3). |
+| Declaration, such as `<!doctype html>` | `<!` or `<?`, unless it is a comment | At the first `>` |
+| End tag | `</` and a letter | At its `>` (§6.2) |
+| Start tag | `<` and a letter | At its `>` (§6.2) |
+
+- Comments and declarations are output unchanged, except for statement comments
+  (§5.3). `{{ }}` inside them isn't evaluated.
+- These are a `syntax-error` at the `<`: a declaration without a `>`, a
+  `<![CDATA[`, and `</` followed by anything but a letter.
+
+### 6.2 Tags
+
+A tag name runs until whitespace, `/` or `>`.
+
+**End tags** have only whitespace between the name and the `>`. Anything else is
+a `syntax-error` at that character.
+
+**Start tags** have any number of attributes after the name. Whitespace and `/`
+between attributes are skipped. An attribute is a name, optionally followed by
+`=` and a value, with optional whitespace around the `=`:
+
+- A name runs until whitespace, `/`, `>` or `=`. It can't be empty or contain
+  `"`, `'` or `<`.
+- A value starting with `"` or `'` runs until the next one of the same character,
+  even inside `{{ }}`. Use the other kind of quote in the expression:
+  `title="{{ user['name'] }}"`.
+- Any other value is unquoted. It runs until whitespace or `>`, and can't be
+  empty.
+
+A character that breaks one of these rules is a `syntax-error` at that character.
+If the file ends inside a tag or a quoted value, it is a `syntax-error` at the
+`<` of the tag. Only the first problem that is reached in a tag, from left to
+right, counts. The expressions in the attribute values before it are still
+checked, and the error with the earliest position is reported (§3).
+
+An attribute whose name starts with `data-zt-` is a directive. A name that isn't
+defined in §5.2 (not yet written) is an `unknown-directive` error.
+
+Start and end tags don't have to match.
+
+#### Elements with special content
+
+| Kind | Elements | Content |
+|---|---|---|
+| Raw text | `iframe`, `noembed`, `noframes`, `script`, `style`, `xmp` | Output unchanged. `<!--` inside it is a `syntax-error` at the `<`. |
+| Text only | `textarea`, `title` | Text, which may contain `{{ }}`. Markup inside it is a `syntax-error` at the `<`. Write `&lt;` instead. |
+
+The content ends at the first `</` that is followed by the element's name and
+then whitespace, `/` or `>`. Without one, it is a `syntax-error` at the `<` of the
+start tag. A start tag of these elements that ends in `/>` is a `syntax-error` at
+the `/`.
+
+### 6.3 Where `{{ }}` is allowed
+
+- in text, including the content of text-only elements
+- in quoted attribute values, except those that §8 excludes
+
+In these places, `{{` is an `invalid-interpolation` error:
+
+- in a tag, anywhere outside a quoted attribute value: in names, between
+  attributes and in unquoted values
+- in raw text
+- in text, directly after a `<`, because the value could turn it into a tag
+
+`{{` always means an interpolation in the places where it is allowed. To output a
+literal `{{`, write `&#123;&#123;`.
+
+### 6.4 Character references in expressions
+
+Inside `{{ }}`, these character references stand for their character everywhere,
+including as operators, quotes and the closing `}}`:
+
+- `&lt;`, `&gt;`, `&amp;`, `&quot;` and `&apos;`, in lower case
+- `&#n;` with decimal digits, and `&#xn;` or `&#Xn;` with hexadecimal digits,
+  unless `n` is `0`, `0x80`..`0x9F`, a surrogate or above `0x10FFFF`
+
+So `{{ a &lt; b }}` compares, and `title="{{ x | default: &quot;none&quot; }}"`
+has a string argument. References are decoded once: `&amp;lt;` is the text `&lt;`.
+
+Any other `&name;` (a letter, then letters or digits), and a number excluded
+above, is unsupported. In a string it is a `syntax-error` at the opening quote.
+For example, write `&#160;` for `&nbsp;`. Any other `&` is an ordinary character,
+so `"Tom & Jerry"` and `"?a=1&b=2"` work.
+
+Error positions refer to the template as written. A decoded character has the
+position of its `&`.
+
+References outside `{{ }}` are output unchanged. References in statement comments
+aren't decoded, because HTML doesn't decode them there either.
+
+## 8. Escaping
+
+### 8.1 HTML escaping
+
+Every value printed by `{{ }}` is escaped, in text and attribute values alike:
+
+| Character | Output |
+|---|---|
+| `&` | `&amp;` |
+| `<` | `&lt;` |
+| `>` | `&gt;` |
+| `"` | `&#34;` |
+| `'` | `&#39;` |
+
+Every other character is output unchanged. Values are always escaped, even if
+they already contain character references: `&amp;` becomes `&amp;amp;`.
+
+### 8.2 Attributes that need more
+
+HTML escaping isn't enough where the browser reads an attribute as code, a
+document or a URL. The first row that matches applies:
+
+| Attribute | On | `{{ }}` in its value |
+|---|---|---|
+| Any name starting with `on` | every element | `invalid-interpolation` |
+| `srcdoc` | every element | `invalid-interpolation` |
+| `by`, `from`, `to`, `values` | `animate`, `set` | `invalid-interpolation` |
+| `action`, `formaction`, `href`, `src`, `xlink:href` | every element | Checked as a URL (§8.3) |
+| `data` | `object` | Checked as a URL (§8.3) |
+| `style` | every element | Checked as CSS (§8.4) |
+| Any other | every element | HTML escaping only |
+
+A value without `{{ }}` is never checked or changed.
+
+ztml can't know which other attributes a JavaScript library runs as code, such as
+`hx-on:click` in htmx or `x-data` in Alpine. Don't print untrusted data in them.
+
+### 8.3 URLs
+
+This check stops data from choosing a dangerous scheme such as `javascript:`. It
+doesn't encode anything: use `url_encode` for data that is one part of a URL.
+
+To find the **scheme** of a value, skip all characters up to U+0020 at its start,
+and every TAB, LF and CR anywhere. Then read letters, digits, `+`, `-` and `.`
+until another character or the end:
+
+- If that character is `:`, the scheme is the text before it, in lower case.
+- If it is an `&` written in the template, the scheme is unclear, because a
+  character reference could stand for a `:`.
+- Otherwise there is no scheme.
+
+First, at compile time, this is applied to the text before the first `{{`:
+
+- If the scheme is `javascript` or unclear, it is an `invalid-interpolation`
+  error at that `{{`.
+- If it has another scheme, or reaches a character that rules one out, the author
+  has chosen the kind of URL. The value needs no further check, so
+  `href="sms:{{ phone }}"` and `src="data:image/png;base64,{{ image }}"` work.
+- If the text ends before that is decided, the value is checked when rendering.
+
+When rendering, it is applied to the whole value before HTML escaping, with every
+`{{ }}` replaced by what it prints. If the scheme is unclear, or isn't `http`,
+`https`, `mailto` or `tel`, the whole attribute value is output as
+`about:invalid#ztml`. This isn't an error, because one bad link in the data
+shouldn't take down the page.
+
+### 8.4 CSS
+
+In a `style` attribute, a printed string may contain only ASCII letters, digits,
+spaces and `.`, `#`, `%`, `_` and `-`. A string with any other character is output
+as `ztml-invalid`, which makes browsers ignore that declaration. Other values need
+no check.
+
+So `style="width: {{ percent }}%"` and `style="color: {{ color }}"` work, but data
+can't add declarations, functions or URLs. Write those in the template:
+`rgb({{ r }}, {{ g }}, {{ b }})`.

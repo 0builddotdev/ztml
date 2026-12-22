@@ -21,6 +21,7 @@ var reservedWords = map[string]bool{
 //	pipe > or > and > not > comparison > postfix > primary
 type parser struct {
 	c        *compiler
+	source   // the text to read
 	pos      int
 	end      int    // where the closing }} or --> is
 	reported *Error // the earliest error that didn't stop the parser
@@ -29,8 +30,8 @@ type parser struct {
 // report records an error and lets parsing go on, because an error with an
 // earlier position may still turn up. Syntax errors stop the parser instead.
 func (p *parser) report(offset int, code, message string) {
-	if p.reported == nil || offset < p.reported.offset {
-		p.reported = errorAt(p.c.src, offset, code, message)
+	if p.reported == nil || p.at(offset) < p.reported.offset {
+		p.reported = errorAt(p.c.src, p.at(offset), code, message)
 	}
 }
 
@@ -46,7 +47,7 @@ func (p *parser) earliest(err error) error {
 }
 
 func (p *parser) fail(offset int, code, message string) error {
-	return errorAt(p.c.src, offset, code, message)
+	return errorAt(p.c.src, p.at(offset), code, message)
 }
 
 // unexpected is the syntax error for the token at the current position.
@@ -59,10 +60,10 @@ func (p *parser) unexpected() error {
 
 // ---- Tokens
 
-func (p *parser) rest() string { return p.c.src[p.pos:p.end] }
+func (p *parser) rest() string { return p.src[p.pos:p.end] }
 
 func (p *parser) skipSpace() {
-	for p.pos < p.end && strings.IndexByte(whitespace, p.c.src[p.pos]) >= 0 {
+	for p.pos < p.end && strings.IndexByte(whitespace, p.src[p.pos]) >= 0 {
 		p.pos++
 	}
 }
@@ -73,7 +74,7 @@ func (p *parser) peek() byte {
 	if p.pos >= p.end {
 		return 0
 	}
-	return p.c.src[p.pos]
+	return p.src[p.pos]
 }
 
 // accept consumes token if it comes next.
@@ -104,13 +105,13 @@ func isLetter(ch byte) bool {
 func (p *parser) word() string {
 	start := p.pos
 	for p.pos < p.end {
-		ch := p.c.src[p.pos]
+		ch := p.src[p.pos]
 		if !isLetter(ch) && (p.pos == start || !isDigit(ch)) {
 			break
 		}
 		p.pos++
 	}
-	return p.c.src[start:p.pos]
+	return p.src[start:p.pos]
 }
 
 // keyword consumes want if it is the whole next word.
@@ -148,7 +149,7 @@ func (p *parser) number() (float64, error) {
 	}
 	p.pos += len(match[0])
 	if p.pos < p.end {
-		next := p.c.src[p.pos]
+		next := p.src[p.pos]
 		if isDigit(next) {
 			return 0, p.fail(start, SyntaxError, "a number can't start with 0")
 		}
@@ -167,20 +168,23 @@ var escapes = map[byte]byte{'\\': '\\', '"': '"', '\'': '\'', 'n': '\n', 'r': '\
 
 func (p *parser) stringLiteral() (string, error) {
 	start := p.pos
-	quote := p.c.src[start]
+	quote := p.src[start]
 	var value strings.Builder
 	for p.pos++; p.pos < p.end; p.pos++ {
-		ch := p.c.src[p.pos]
+		ch := p.src[p.pos]
 		if ch == quote {
 			p.pos++
 			return value.String(), nil
+		}
+		if p.unknownRef[p.pos] {
+			return "", p.fail(start, SyntaxError, "use &lt; &gt; &amp; &quot; &apos; or a number such as &#160;")
 		}
 		if ch == '\\' {
 			p.pos++
 			if p.pos >= p.end {
 				break
 			}
-			escaped, ok := escapes[p.c.src[p.pos]]
+			escaped, ok := escapes[p.src[p.pos]]
 			if !ok {
 				return "", p.fail(start, SyntaxError, "string has an invalid escape")
 			}
@@ -265,7 +269,7 @@ func (p *parser) filter(input expr) (expr, error) {
 	} else if len(args) < f.minArgs || len(args) > f.maxArgs {
 		p.report(offset, WrongArity, name+" got the wrong number of arguments")
 	}
-	return &filterExpr{offset: offset, input: input, filter: f, args: args}, nil
+	return &filterExpr{offset: p.at(offset), input: input, filter: f, args: args}, nil
 }
 
 func (p *parser) or() (expr, error) {
@@ -328,7 +332,7 @@ func (p *parser) comparison() (expr, error) {
 	} else if !isEquality {
 		return nil, p.fail(start, SyntaxError, "empty only works with == and !=")
 	}
-	return &compareExpr{op: op, offset: opOffset, left: left, right: right}, nil
+	return &compareExpr{op: op, offset: p.at(opOffset), left: left, right: right}, nil
 }
 
 // operator consumes a comparison operator, or returns "" without moving.
@@ -348,7 +352,7 @@ func (p *parser) operator() (string, int) {
 
 func (p *parser) postfix() (expr, error) {
 	p.skipSpace()
-	result := &postfixExpr{offset: p.pos}
+	result := &postfixExpr{offset: p.at(p.pos)}
 	var err error
 	if result.head, err = p.primary(); err != nil {
 		return nil, err
@@ -473,7 +477,7 @@ func (p *parser) group() (expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		inner = &rangeExpr{offset: offset, start: inner, end: end}
+		inner = &rangeExpr{offset: p.at(offset), start: inner, end: end}
 	}
 	return inner, p.expect(")")
 }
