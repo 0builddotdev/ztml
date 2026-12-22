@@ -6,9 +6,9 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
-## 0.1.0-draft (not released)
+## 0.1.0 (2026-12-23)
 
-The first version. Planned for release when conditions, loops and escaping work.
+The first version. Blocks, layouts and JSON `<script>` directives are not part of it.
 
 - Values, lookups, missing values and output (§4)
 - Error codes and positions (§3)

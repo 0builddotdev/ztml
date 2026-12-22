@@ -7,11 +7,10 @@ ztml is a server-side template language. It is defined by a
 program. Any language can implement it, and the same template with the same data
 should produce the same HTML, byte for byte.
 
-> **Status: early draft.** Values, expressions, filters, `@props`, escaping,
+> **Status: early.** Spec version 0.1.0 is released. Values, expressions, filters, `@props`, escaping,
 > conditions, loops and attribute directives work in the Go engine. Layouts and
 > fragments are designed but not built.
-> The spec has no released version yet and can still change, so don't use this in
-> production.
+> The next 0.x version can still break templates, so don't use this in production.
 
 ## What it looks like
 
@@ -108,8 +107,8 @@ a `<script>` risks injection and bugs.
 
 Move from Go to Rust or PHP, and your templates come with you unchanged.
 
-**This is the goal, not yet a fact.** There is one engine so far and no released
-spec version, so nothing has put the promise to the test.
+**This is the goal, not yet a fact.** There is only one engine so far, so
+nothing has put the promise to the test.
 
 No test suite can prove that two programs always agree, so we treat zero drift
 as a rule to enforce, not a claim to make. This is how we get there:
@@ -152,8 +151,8 @@ compare their spec versions.
 
 | Stage | What you can rely on |
 |---|---|
-| **Draft** *(now)* | Nothing yet. Any commit can change the rules. |
-| **0.x** | Engines on the same version should agree. The next 0.x can break templates. |
+| **Draft** | Nothing yet. Any commit can change the rules. |
+| **0.x** *(now)* | Engines on the same version should agree. The next 0.x can break templates. |
 | **1.0 and later** | Templates keep their output until the next major version. The changelog lists the rare exceptions. |
 
 Version 1.0 has to be earned: two engines, written independently in different

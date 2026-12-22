@@ -1,6 +1,6 @@
 # ztml specification
 
-Status: draft (§2). Written so far: §3 (errors), §4 (values), §5.2 (directives,
+The current version is in [VERSION](VERSION) (§2). Written so far: §3 (errors), §4 (values), §5.2 (directives,
 except blocks and JSON scripts), the `@props` part of §5.3 (statement comments),
 §5.4 (expressions), §5.5 (core filters), §6 (HTML), §7.1 (JSON serialization)
 and §8 (escaping). Section numbers follow the project plan where it has a
