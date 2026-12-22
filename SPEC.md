@@ -427,7 +427,7 @@ Filters chain from left to right: `x | f | g` is `(x | f) | g`.
   those of list items, are checked before any `value-error` is raised.
 - **`nil` propagation:** for every filter except `default` (and `json`, §7),
   when the input value is `nil`, the filter returns `nil` immediately after its
-  arguments have been evaluated.
+  arguments have been evaluated, without checking argument types or values.
 - **Finite numbers:** any arithmetic filter (`divided_by`, `minus`, `modulo`,
   `plus`, `round`, `sum`, `times`) whose result isn't a finite IEEE-754 double
   (such as division or modulo by `0`, or overflow to `±Infinity`) raises
@@ -610,10 +610,11 @@ Start and end tags don't have to match.
 | Raw text | `iframe`, `noembed`, `noframes`, `script`, `style`, `xmp` | Output unchanged. `<!--` inside it is a `syntax-error` at the `<`. |
 | Text only | `textarea`, `title` | Text, which may contain `{{ }}`. Markup inside it is a `syntax-error` at the `<`. Write `&lt;` instead. |
 
-The content ends at the first `</` that is followed by the element's name and
-then whitespace, `/` or `>`. Without one, it is a `syntax-error` at the `<` of the
-start tag. A start tag of these elements that ends in `/>` is a `syntax-error` at
-the `/`.
+A start tag of these elements with `/` directly before `>` (outside an attribute
+value) is a `syntax-error` at that `/`. Otherwise, if the start tag has no
+syntax error, its content ends at the first `</` that is followed by the
+element's name and then whitespace, `/` or `>`; without one, it is a
+`syntax-error` at the `<` of the start tag.
 
 ### 6.3 Where `{{ }}` is allowed
 
@@ -696,8 +697,8 @@ This check stops data from choosing a dangerous scheme such as `javascript:`. It
 doesn't encode anything: use `url_encode` for data that is one part of a URL.
 
 To find the **scheme** of a value, skip all characters up to U+0020 at its start,
-and every TAB, LF and CR anywhere. Then read letters, digits, `+`, `-` and `.`
-until another character or the end:
+and every TAB, LF and CR anywhere. Then read letters, ASCII digits, `+`, `-` and
+`.` until another character or the end:
 
 - If that character is `:`, the scheme is the text before it, in lower case.
 - If it is an `&` written in the template, the scheme is unclear, because a

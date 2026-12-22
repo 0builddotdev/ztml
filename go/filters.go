@@ -151,7 +151,11 @@ func onTruncate(f func(s string, limit int, ellipsis string) string) applyFunc {
 				return nil, errNeedsString
 			}
 		}
-		return f(s, int(limit), ellipsis), nil
+		n := -1
+		if limit >= 0 {
+			n = int(min(limit, float64(len(s))))
+		}
+		return f(s, n, ellipsis), nil
 	}
 }
 
@@ -338,23 +342,27 @@ func filterSlice(input any, args []any) (any, error) {
 		return nil, errNeedsInteger
 	}
 	if isList {
-		from, to := sliceBounds(len(list), int(offset), int(length))
+		from, to := sliceBounds(len(list), offset, length)
 		return slices.Clone(list[from:to]), nil
 	}
 	chars := []rune(s)
-	from, to := sliceBounds(len(chars), int(offset), int(length))
+	from, to := sliceBounds(len(chars), offset, length)
 	return string(chars[from:to]), nil
 }
 
-func sliceBounds(n, offset, length int) (from, to int) {
-	from = offset
+func sliceBounds(n int, offset, length float64) (from, to int) {
+	start := offset
 	if offset < 0 {
-		from = n + offset
+		start = float64(n) + offset
 	}
-	if from < 0 || from >= n || length <= 0 {
+	if start < 0 || start >= float64(n) || length <= 0 {
 		return 0, 0
 	}
-	return from, min(n, from+length)
+	from = int(start)
+	if length >= float64(n-from) {
+		return from, n
+	}
+	return from, from + int(length)
 }
 
 func filterReverse(list []any) any {
