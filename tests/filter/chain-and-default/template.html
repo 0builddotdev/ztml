@@ -1,0 +1,2 @@
+<!-- @props user -->
+<p>{{ user.nick? | default: "a-b-c" | replace: "-", "_" }} {{ false | default: true }} {{ 0 | default: 9 }} [{{ "" | default: "x" }}] {{ false or true | default: false }}</p>

@@ -1,0 +1,2 @@
+<!-- @props posts -->
+<p>{{ posts | map: "title" | join: "," }} | {{ (posts | map: "pub") == [true, false, nil, 1, nil] }} | {{ ([{ a: 1 }] | map: "size") == [nil] }} | {{ posts | where: "pub" | map: "title" | join: "," }} | {{ posts | where: "pub", true | map: "title" | join: "," }} | {{ posts | where: "pub", nil | map: "title" | join: "," }}</p>

@@ -1,8 +1,9 @@
 # ztml specification
 
-Status: draft. Written so far: §3 (errors), §4 (values) and the parts of §5.3
-(statement comments) they need. Section numbers follow the project plan where
-it has a matching section.
+Status: draft. Written so far: §3 (errors), §4 (values), the `@props` part of
+§5.3 (statement comments), §5.4 (expressions) and §5.5 (core filters, except
+`json` which belongs to §7). Section numbers follow the project plan where it
+has a matching section.
 
 ## 1. Rules for this document
 
@@ -24,12 +25,17 @@ the data. Compile errors are reported before any rendering starts.
 
 | Code | Kind | Position | Raised when |
 |---|---|---|---|
-| `syntax-error` | compile | First character of the offending token (for an invalid or unclosed string, comment or interpolation, its opening quote, `<!--` or `{{`; when a token is missing before `-->` or `}}`, that closing delimiter) | A statement comment or path violates the syntax (§4.3, §5.3) |
+| `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`) | A statement comment or expression violates the syntax (§5.3, §5.4) |
 | `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output, or a file has more than one `@props` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | `@props` declares the same name more than once (§5.3) |
-| `undeclared-variable` | compile | First character of the path | A path starts with a name that isn't declared (§5.3) |
-| `missing-value` | render | First character of the path that caused it | An unmarked value is missing in strict mode (§4.3) |
-| `not-printable` | render | First character of the path | A list or map is printed in strict mode (§4.5) |
+| `undeclared-variable` | compile | First character of the variable name | An expression references a variable name that isn't declared (§5.3) |
+| `unknown-filter` | compile | First character of the filter name | A filter call names a filter that isn't defined (§5.4, §5.5) |
+| `wrong-arity` | compile | First character of the filter name | A filter call passes fewer or more arguments than the filter accepts (§5.4, §5.5) |
+| `missing-value` | render | First character of the postfix expression whose lookup was missing | An unmarked value is missing in strict mode (§4.3) |
+| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, or first character of the filter name | An operator, range or filter receives a value of an unsupported type (§5.4, §5.5) |
+| `value-error` | render | First character of the filter name | A filter argument or result is outside the filter's valid domain, such as division by zero, numeric overflow, an invalid date or an unknown date format directive (§5.5) |
+| `limit-exceeded` | render | The `..` of the range | A range exceeds the maximum length (§5.4) |
+| `not-printable` | render | First character of the top-level expression inside `{{ }}` | A list or map is printed in strict mode (§4.5) |
 
 Every error has a code, a line and a column in the original template, measured
 before any comments or directives are removed. Lines and columns start at 1, a
@@ -61,7 +67,7 @@ In a conformance test, `data.json` is the render context.
 | `nil` | The absence of a value. JSON `null`. |
 | `bool` | `true` or `false`. |
 | `number` | An IEEE-754 double. There is no separate integer type: `3` and `3.0` are the same value. |
-| `string` | A sequence of Unicode code points, encoded as UTF-8 on input and output. |
+| `string` | A sequence of Unicode scalar values (code points other than surrogates U+D800..U+DFFF), encoded as valid UTF-8 on input and output. |
 | `list` | An ordered sequence of values. |
 | `map` | String keys to values, in insertion order. |
 
@@ -70,10 +76,13 @@ In a conformance test, `data.json` is the render context.
   double, ties to even. Integers beyond ±2^53 can change this way, so pass large
   IDs as strings.
 - Numbers are finite. NaN, infinities and numbers too large for a double aren't
-  JSON-shaped data, so host binding must reject them.
+  JSON-shaped data, so host binding and JSON decoders must reject them.
+- Host binding and JSON decoders must reject invalid UTF-8 and unpaired UTF-16
+  surrogate escapes (`\uD800`..`\uDFFF`).
 - Map order is observable, so a `data.json` decoder must preserve it. Common
   decoders don't: Go's `map[string]any` loses the order, and JavaScript objects
-  move integer-like keys to the front.
+  move integer-like keys to the front. If a map or JSON object sets a key that
+  is already present, the key keeps its first position and takes the last value.
 - Values have no methods, getters or lazy behavior.
 
 ### 4.2 Host binding
@@ -89,22 +98,14 @@ and test that conversion. The conformance suite doesn't cover it.
 
 ### 4.3 Lookup
 
-A path is a declared name (§5.3) followed by any number of lookups, evaluated
-left to right:
+A postfix expression (§5.4) evaluates a primary value (such as a declared name)
+followed by any number of lookups, from left to right:
 
 | Form | Example | Result |
 |---|---|---|
 | Dot | `user.name` | The value of that key in a map, or a built-in property. After `.`, the key matches `[A-Za-z_][A-Za-z0-9_]*`, including words reserved as variable names (§5.3). |
 | Bracket, string key | `user["first name"]`, `user['first name']`, `i18n[locale]` | The value of that key in a map |
 | Bracket, integer key | `posts[0]`, `posts[-1]`, `posts[i]` | The item of a list when the key is a number with zero fractional part (`0`-based; negative indexes count from the end, so `-1` is the last item) |
-
-Until §5.4 specifies full expressions, the key inside `[...]` may be:
-
-- a string literal in `"..."` or `'...'`, supporting the escapes `\\`, `\"`,
-  `\'`, `\n`, `\r` and `\t` (any other backslash escape or unclosed string is a
-  `syntax-error`)
-- an integer literal (optional `-` followed by one or more ASCII digits)
-- another path
 
 Built-in properties, available with a dot only:
 
@@ -132,8 +133,8 @@ no other cases. For example, all of these are missing:
 
 A declared name that the caller didn't supply is missing too.
 
-A bracket key that is a path is evaluated before the lookup it belongs to, so if
-both would fail, the error is that of the inner path.
+A bracket's key expression is evaluated before the lookup it belongs to, so if
+both would fail, the error is that of the inner expression.
 
 | Mode | An unmarked missing value |
 |---|---|
@@ -145,13 +146,13 @@ in both modes.
 
 #### Optional steps (`?`)
 
-The declared name or any lookup step in a path may be followed by `?`
-(`user?`, `user.nick?`, `posts[0]?`, `user.address?.city`):
+The primary or any lookup step in a postfix expression may be followed by `?`
+(`user?`, `user.nick?`, `posts[0]?`, `user.address?.city`, `(a)[0]?`):
 
-- If the value at a step marked with `?` is missing or `nil`, the whole path
-  evaluates to `nil` in both modes, and later steps in that path aren't
-  evaluated (compile errors in skipped brackets, such as `undeclared-variable`,
-  are still reported at compile time).
+- If the value at a step marked with `?` is missing or `nil`, the whole postfix
+  expression evaluates to `nil` in both modes, and later steps in that postfix
+  expression aren't evaluated (compile errors in skipped brackets, such as
+  `undeclared-variable`, are still reported at compile time).
 - If the value at a marked step is present and not `nil`, evaluation continues
   with the next step; a later unmarked step that is missing still raises
   `missing-value` in strict mode.
@@ -166,9 +167,12 @@ Only `nil` and `false` are falsy. Every other value is truthy, including `""`,
 
 ### 4.5 Output
 
-`{{ path }}` writes a value. Spaces, tabs, CR and LF around tokens are ignored.
-The interpolation ends at the first `}}` that isn't inside a string literal. If
-the file ends first, outside a string literal, the interpolation is unclosed.
+`{{ expr }}` writes the value of an expression (§5.4). Spaces, tabs, CR and LF
+around tokens are ignored. The interpolation ends at the first `}}` that isn't
+inside a string literal, so nested maps need a space between their closing
+braces: `{ a: { b: 1 } }`. If the file ends first, the interpolation is
+unclosed, unless a string literal in it is unclosed (§5.4). In that case only the
+string is an error.
 
 | Value | Output |
 |---|---|
@@ -235,3 +239,263 @@ separated by commas:
 - Declaring the same name more than once in `@props` is a
   `duplicate-declaration` error. An empty `@props`, trailing comma, reserved
   word or invalid token is a `syntax-error`.
+
+### 5.4 Expressions
+
+#### Grammar
+
+```ebnf
+expr         = pipe_expr ;
+pipe_expr    = or_expr { "|" filter } ;
+no_pipe_expr = or_expr ;
+
+filter       = word [ ":" no_pipe_expr { "," no_pipe_expr } ] ;
+
+or_expr      = and_expr { "or" and_expr } ;
+and_expr     = not_expr { "and" not_expr } ;
+not_expr     = "not" not_expr | comp_expr ;
+
+comp_expr    = postfix_expr [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "contains" ) postfix_expr ]
+             | postfix_expr ( "==" | "!=" ) "empty"
+             | "empty" ( "==" | "!=" ) postfix_expr
+             | "empty" ( "==" | "!=" ) "empty" ;
+
+postfix_expr = primary [ "?" ] { ( "." word | "[" pipe_expr "]" ) [ "?" ] } ;
+
+primary      = identifier
+             | "nil" | "true" | "false"
+             | number | string
+             | list_lit | map_lit
+             | "(" pipe_expr [ ".." pipe_expr ] ")" ;
+
+list_lit     = "[" [ no_pipe_expr { "," no_pipe_expr } [ "," ] ] "]" ;
+map_lit      = "{" [ map_entry { "," map_entry } [ "," ] ] "}" ;
+map_entry    = ( word | string ) ":" no_pipe_expr ;
+```
+
+Inside any comma-separated list (`list_lit`, `map_lit`, filter arguments, and
+directive or statement argument lists), each item is a `no_pipe_expr`, so a
+filter chain there must be wrapped in parentheses: `[(x | size), y]`. An
+unparenthesized `|` in a comma list is a `syntax-error` at `|`.
+
+#### Lexical tokens
+
+- **`word` and `identifier`:** `word` matches `[A-Za-z_][A-Za-z0-9_]*`.
+  `identifier` is a `word` that isn't reserved (§5.3). Keyword operators and
+  literals (`true`, `false`, `nil`, `empty`, `and`, `or`, `not`, `contains`,
+  `in`) match only whole words.
+- **`number`:** an optional `-` followed by `0` or `[1-9][0-9]*`, an optional
+  fraction `.` followed by `[0-9]+`, and an optional exponent (`e` or `E`,
+  optional `+` or `-`, and `[0-9]+`). `.` is part of the number only when the
+  character after it is `[0-9]`, so `(1..5)` tokenizes as `1`, `..`, `5`.
+  Leading zeros such as `01` or `-01`, a bare `-` not followed by a digit, an
+  incomplete exponent such as `1e` or `1e+`, or a value that overflows a finite
+  IEEE-754 double are each a `syntax-error` at the first character of the token.
+- **`string`:** text enclosed in `"..."` or `'...'`, supporting the escapes
+  `\\`, `\"`, `\'`, `\n` (U+000A), `\r` (U+000D) and `\t` (U+0009). A string is
+  unclosed if a CR, an LF or the end of the file comes before its closing quote,
+  even after a backslash. An unclosed string or any other backslash escape is a
+  `syntax-error` at the opening quote.
+
+#### Literals, grouping and ranges
+
+- **`nil`, `true`, `false`, `number`, `string`:** evaluate to the corresponding
+  value (§4.1).
+- **`list_lit`:** evaluates its items from left to right and produces a `list`.
+- **`map_lit`:** evaluates entries from left to right and produces a `map`. A
+  `word` key is treated as that string (including reserved words such as
+  `{ empty: true, in: "Oslo" }`). Duplicate keys follow §4.1: first position
+  kept, last value wins.
+- **Grouping `(expr)`:** evaluates `expr`.
+- **Ranges `(start..end)`:** evaluates `start`, then `end`, and produces a
+  `list` of integer numbers:
+  - Both bounds must be numbers with zero fractional part within safe integer
+    range (`±(2^53 - 1)`, i.e. `±9007199254740991`); otherwise it is a
+    `type-error` at `..`.
+  - If `start > end`, the result is `[]`.
+  - If `end - start + 1 > 10000`, it is a `limit-exceeded` error at `..`.
+  - Otherwise the result is `[start, start + 1, ..., end]`.
+
+#### Comparisons and `contains`
+
+Comparisons are non-associative (`1 < 2 < 3` is a `syntax-error` at the second
+`<`) and evaluate left to right.
+
+- **`empty`:** may appear only as an operand of `==` or `!=`; anywhere else,
+  `empty` is a `syntax-error` at `empty`. `empty` equals `""`, `[]`, `{}` (§4.4)
+  and `empty` itself, and nothing else.
+- **`==` and `!=`:** `a != b` is `not (a == b)`. Values of different types are
+  never equal. Equal-type rules:
+  - `nil == nil` is `true`.
+  - `bool`: equal when both are `true` or both are `false`.
+  - `number`: IEEE-754 numeric equality (`3 == 3.0` and `-0 == 0` are `true`).
+  - `string`: identical sequence of code points (no Unicode normalization).
+  - `list`: same length and `a[i] == b[i]` for every index.
+  - `map`: same set of keys and `a[k] == b[k]` for every key, regardless of key
+    order.
+- **`<`, `<=`, `>`, `>=`:** defined only when both operands are `number`s
+  (IEEE-754 numeric order, with `-0` equal to `0`) or both are `string`s
+  (lexicographical order by Unicode code point, equivalently UTF-8 byte order).
+  Any other operand types raise a `type-error` at the operator.
+- **`contains`:** for `a contains b`:
+  - `a` is a `string`: if `b` is a `string`, `true` when `b` is a contiguous
+    substring of `a` (`""` is a substring of every string), else `false`; if `b`
+    is `nil`, `false`; any other `b` raises `type-error` at `contains`.
+  - `a` is a `list`: `true` when any item `x` in `a` satisfies `x == b`, else
+    `false`.
+  - `a` is a `map`: if `b` is a `string`, `true` when `b` is a key in `a`, else
+    `false`; if `b` is `nil`, `false`; any other `b` raises `type-error` at
+    `contains`.
+  - `a` is `nil`: `false`.
+  - `a` is `bool` or `number`: raises `type-error` at `contains`.
+
+#### Logical operators (`not`, `and`, `or`)
+
+Logical operators test truthiness (§4.4) and always return a `bool`:
+
+- `not x`: `true` if `x` is falsy, `false` if `x` is truthy.
+- `a and b`: evaluates `a`; if `a` is falsy, returns `false` without evaluating
+  `b`; otherwise evaluates `b` and returns `true` if `b` is truthy, else `false`.
+- `a or b`: evaluates `a`; if `a` is truthy, returns `true` without evaluating
+  `b`; otherwise evaluates `b` and returns `true` if `b` is truthy, else `false`.
+
+Compile errors in a skipped right-hand operand are still reported at compile
+time.
+
+#### Filters
+
+Filters chain from left to right: `x | f | g` is `(x | f) | g`.
+
+- Naming a filter that isn't defined in §5.5 is an `unknown-filter` error.
+- Passing fewer or more arguments than the filter accepts is a `wrong-arity`
+  error. The arguments are counted only once all of them have been parsed, so a
+  `syntax-error` in an argument is reported instead.
+- To evaluate `input | name: arg1, arg2`, evaluate `input`, then evaluate each
+  argument from left to right, then apply the filter.
+
+### 5.5 Core filters
+
+*(Complete except `json`, which is specified with the JSON serializer in §7.)*
+
+#### Common rules
+
+- **No type coercion:** every filter checks the types of its input and arguments
+  and raises `type-error` at the filter name on any mismatch (including when a
+  safe integer—a `number` with zero fractional part within `±(2^53 - 1)`—is
+  required and a fractional or unsafe number is given). All types, including
+  those of list items, are checked before any `value-error` is raised.
+- **`nil` propagation:** for every filter except `default` (and `json`, §7),
+  when the input value is `nil`, the filter returns `nil` immediately after its
+  arguments have been evaluated.
+- **Finite numbers:** any arithmetic filter (`divided_by`, `minus`, `modulo`,
+  `plus`, `round`, `sum`, `times`) whose result isn't a finite IEEE-754 double
+  (such as division or modulo by `0`, or overflow to `±Infinity`) raises
+  `value-error` at the filter name.
+- **ASCII whitespace:** in `lstrip`, `rstrip`, `strip` and `truncatewords`,
+  whitespace means the six ASCII characters U+0009 (TAB), U+000A (LF), U+000B
+  (VT), U+000C (FF), U+000D (CR) and U+0020 (SPACE), and no others (such as
+  U+00A0 or U+FEFF).
+- **Unicode case mapping:** `downcase`, `upcase` and `capitalize` use the
+  default, locale-independent full case mapping of Unicode 17.0 (Unicode Standard
+  §3.13), and no other version. This includes unconditional multi-character
+  mappings such as `ß` → `SS` and `İ` → `i` + U+0307.
+- **Final sigma:** in `downcase`, `Σ` becomes `ς` when both of these hold, and `σ`
+  otherwise. "Next to" skips every code point with the property `Case_Ignorable`,
+  even if it is also `Cased`:
+  - the code point next to it on the left exists and is `Cased`
+  - the code point next to it on the right doesn't exist or isn't `Cased`
+
+#### Filter definitions
+
+| Filter | Arguments | Behavior |
+|---|---|---|
+| `abs` | none (0) | Input: `number`. Returns `\|input\|` (`-0` becomes `0`). |
+| `append` | `suffix` (1) | Input, `suffix`: `string`. Returns `input` followed by `suffix`. |
+| `capitalize` | none (0) | Input: `string`. If empty, returns `""`; otherwise returns `upcase` of the first code point followed by `downcase` of the remaining code points, treated as a string of their own. |
+| `ceil` | none (0) | Input: `number`. Returns the smallest integer `>= input`. |
+| `compact` | none (0) | Input: `list`. Returns a new list with all `nil` items removed, keeping the order of other items. |
+| `concat` | `other` (1) | Input, `other`: `list`. Returns a new list with the items of `input` followed by the items of `other`. |
+| `date` | `format` (1) | Input, `format`: `string`. Parses an ISO-8601 date/time and formats it (see `date` below). |
+| `default` | `fallback` (1) | Input, `fallback`: any. If input is `nil`, returns `fallback`; otherwise returns input unchanged (does not replace `false`, `0`, `""`, `[]` or `{}`). |
+| `divided_by` | `divisor` (1) | Input, `divisor`: `number`. Returns `input / divisor` (`value-error` if `divisor == 0` or non-finite). |
+| `downcase` | none (0) | Input: `string`. Returns the Unicode full lowercase form of `input`. |
+| `first` | none (0) | Input: `list`. Returns the first item, or `nil` when the list is empty. |
+| `floor` | none (0) | Input: `number`. Returns the largest integer `<= input`. |
+| `join` | `[sep]` (0 or 1) | Input: `list`; `sep`: `string` (default `" "`). Formats each item as in §4.5 without HTML escaping (`string` as-is, `number` via `Number::toString`, `bool` as `"true"`/`"false"`, `nil` as `""`; a `list` or `map` item raises `type-error`) and joins them with `sep`. |
+| `last` | none (0) | Input: `list`. Returns the last item, or `nil` when the list is empty. |
+| `lstrip` | none (0) | Input: `string`. Removes leading ASCII whitespace. |
+| `map` | `key` (1) | Input: `list` of `map`s; `key`: `string` (any non-`map` item raises `type-error`). Returns a list of `item[key]` for each item (`nil` when `key` isn't in `item`; built-in properties aren't used). |
+| `minus` | `n` (1) | Input, `n`: `number`. Returns `input - n`. |
+| `modulo` | `divisor` (1) | Input, `divisor`: `number`. Returns the exact remainder of truncated division, whose sign follows `input`, as computed by C `fmod` and ECMAScript `%`. Evaluating `input - trunc(input / divisor) * divisor` in floating point isn't equivalent. `value-error` if `divisor == 0`. |
+| `plus` | `n` (1) | Input, `n`: `number`. Returns `input + n`. |
+| `prepend` | `prefix` (1) | Input, `prefix`: `string`. Returns `prefix` followed by `input`. |
+| `remove` | `old` (1) | Input, `old`: `string`. Removes every non-overlapping occurrence of `old` (when `old` is `""`, returns `input` unchanged). |
+| `replace` | `old, new` (2) | Input, `old`, `new`: `string`. Replaces every non-overlapping occurrence of `old` in `input` with `new`; when `old` is `""`, inserts `new` before each code point and at the end. |
+| `reverse` | none (0) | Input: `list`. Returns a new list with items in reverse order. |
+| `round` | `[precision]` (0 or 1) | Input: `number`; `precision`: safe integer (default `0`; `type-error` if not a safe integer, `value-error` if outside `-100..100`). Rounds the exact mathematical value of the IEEE-754 double `input` to the nearest multiple of `10^(-precision)` (ties away from zero), then converts to the nearest double (ties to even). |
+| `rstrip` | none (0) | Input: `string`. Removes trailing ASCII whitespace. |
+| `size` | none (0) | Input: `string`, `list` or `map`. Returns the number of code points, items or keys (ignoring any map key named `size`). |
+| `slice` | `offset [, length]` (1 or 2) | Input: `string` (code points) or `list` (items); `offset`, `length` (default `1`): safe integers. Let `n` be input length and `start = offset < 0 ? n + offset : offset`. If `start < 0`, `start >= n` or `length <= 0`, returns `""` or `[]`; else returns `[start, min(n, start + length))`. |
+| `sort` | `[key]` (0 or 1) | Input: `list` (every item must be a `map` when `key` is given); `key`: `string`. Stable ascending sort by `item` (0 args) or `item[key]` (`nil` if absent, 1 arg). All non-`nil` sort keys must be `number`s (numeric order) or all `string`s (code-point order), else `type-error`. `nil` sort keys sort last. |
+| `split` | `sep` (1) | Input, `sep`: `string`. When `sep` is `""`, returns a list of single-code-point strings (`""` gives `[]`). Otherwise splits at each non-overlapping occurrence of `sep`, keeping empty segments (`k` occurrences give `k + 1` strings, so `"" \| split: ","` gives `[""]`). |
+| `strip` | none (0) | Input: `string`. Removes leading and trailing ASCII whitespace. |
+| `sum` | `[key]` (0 or 1) | Input: `list`; `key`: `string`. Adds numbers from left to right starting at `0`: with 0 args, every item must be a `number`; with 1 arg, every item must be a `map` whose `item[key]` is a present `number` (missing, `nil` or non-number raises `type-error`). An empty list returns `0`. |
+| `times` | `n` (1) | Input, `n`: `number`. Returns `input * n`. |
+| `truncate` | `length [, ellipsis]` (1 or 2) | Input: `string`; `length`: safe integer; `ellipsis`: `string` (default `"..."`). If `input`'s code-point length `<= length`, returns `input`; else returns the first `max(0, length - ellipsis.size)` code points of `input` followed by `ellipsis`. |
+| `truncatewords` | `words [, ellipsis]` (1 or 2) | Input: `string`; `words`: safe integer; `ellipsis`: `string` (default `"..."`). Splits `input` into words separated by runs of ASCII whitespace (ignoring leading and trailing whitespace). If word count `<= max(0, words)`, returns `input` unchanged; else joins the first `max(0, words)` words with `" "` and appends `ellipsis`. |
+| `uniq` | none (0) | Input: `list`. Keeps the first occurrence of each distinct item under `==` (§5.4), in original order. |
+| `upcase` | none (0) | Input: `string`. Returns the Unicode full uppercase form of `input`. |
+| `url_encode` | none (0) | Input: `string`. Encodes UTF-8 bytes using uppercase `%XX`, leaving only RFC 3986 unreserved characters (`A–Z`, `a–z`, `0–9`, `-`, `_`, `.`, `~`) unescaped (space becomes `%20`). |
+| `where` | `key [, value]` (1 or 2) | Input: `list` of `map`s; `key`: `string` (any non-`map` item raises `type-error`); `value`: any. Let `v` be `item[key]` (`nil` if absent). Keeps items in order where `v` is truthy (§4.4, 1 arg) or `v == value` (§5.4, 2 args). |
+
+#### `date` input and format directives
+
+`date` accepts proleptic Gregorian calendar dates in either of two forms (any
+other input string, including `"now"` or an invalid calendar date such as
+`"2026-02-29"`, raises `value-error`):
+
+1. **Date only:** `YYYY-MM-DD` (4-digit year `0000`..`9999`, month `01`..`12`,
+   valid day `01`..`31`), treated as `00:00:00` with offset `+00:00`.
+2. **Date and time:** `YYYY-MM-DD` followed by `T`, `t` or a single space `' '`,
+   then `HH:MM:SS` (`HH` `00`..`23`, `MM` `00`..`59`, `SS` `00`..`59`), an
+   optional fraction `.` followed by `1` to `9` digits, and an optional offset
+   (`Z`, `z`, `+HH:MM` or `-HH:MM` with `HH` `00`..`23` and `MM` `00`..`59`;
+   omitted offset and `-00:00` have offset `+00:00`).
+
+Formatting uses the wall-clock fields and numeric offset directly as written in
+the input string, with **no time zone conversion** and English month/weekday
+names only:
+
+| Directive | Output |
+|---|---|
+| `%%` | Literal `%` |
+| `%Y` | 4-digit year, zero-padded (`0000`..`9999`) |
+| `%y` | 2-digit year (`00`..`99`) |
+| `%m` | Month, zero-padded (`01`..`12`) |
+| `%-m` | Month, unpadded (`1`..`12`) |
+| `%B` | Full month name (`January`..`December`) |
+| `%b` | Abbreviated month name (`Jan`..`Dec`) |
+| `%d` | Day of month, zero-padded (`01`..`31`) |
+| `%-d` | Day of month, unpadded (`1`..`31`) |
+| `%e` | Day of month, space-padded (` 1`..`31`) |
+| `%A` | Full weekday name (`Sunday`..`Saturday`) |
+| `%a` | Abbreviated weekday name (`Sun`..`Sat`) |
+| `%w` | Weekday number (`0` = Sunday .. `6` = Saturday) |
+| `%u` | ISO weekday number (`1` = Monday .. `7` = Sunday) |
+| `%j` | Day of year, zero-padded (`001`..`366`) |
+| `%H` | Hour (24-hour), zero-padded (`00`..`23`) |
+| `%-H` | Hour (24-hour), unpadded (`0`..`23`) |
+| `%I` | Hour (12-hour), zero-padded (`01`..`12`; `0` and `12` format as `12`) |
+| `%-I` | Hour (12-hour), unpadded (`1`..`12`) |
+| `%M` | Minute, zero-padded (`00`..`59`) |
+| `%S` | Second, zero-padded (`00`..`59`) |
+| `%p` | `AM` (`00:00`..`11:59`) or `PM` (`12:00`..`23:59`) |
+| `%P` | `am` or `pm` |
+| `%z` | Offset as `±HHMM` (`+0000` when offset is zero) |
+| `%:z` | Offset as `±HH:MM` (`+00:00` when offset is zero) |
+| `%F` | Equivalent to `%Y-%m-%d` |
+| `%T` | Equivalent to `%H:%M:%S` |
+| `%R` | Equivalent to `%H:%M` |
+
+Any other `%` sequence (including a trailing `%` at the end of `format`) raises
+`value-error` at `date`.

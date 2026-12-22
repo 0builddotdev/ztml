@@ -12,7 +12,12 @@ const (
 	InvalidProps         = "invalid-props"
 	DuplicateDeclaration = "duplicate-declaration"
 	UndeclaredVariable   = "undeclared-variable"
+	UnknownFilter        = "unknown-filter"
+	WrongArity           = "wrong-arity"
 	MissingValue         = "missing-value"
+	TypeError            = "type-error"
+	ValueError           = "value-error"
+	LimitExceeded        = "limit-exceeded"
 	NotPrintable         = "not-printable"
 )
 
@@ -23,6 +28,8 @@ type Error struct {
 	Line    int
 	Column  int
 	Message string
+
+	offset int // the same position as a byte offset
 }
 
 func (e *Error) Error() string {
@@ -38,5 +45,6 @@ func errorAt(src string, offset int, code, message string) *Error {
 		Line:    strings.Count(before, "\n") + 1,
 		Column:  utf8.RuneCountInString(before[lineStart:]) + 1,
 		Message: message,
+		offset:  offset,
 	}
 }

@@ -1,0 +1,1 @@
+<p>{{ "Ground control to Major Tom." | truncatewords: 3 }} | {{ "  one\n\ttwo   three  " | truncatewords: 2, "!" }} | {{ ("keep\n  newlines" | truncatewords: 5) == "keep\n  newlines" }} | {{ "one two" | truncatewords: 0 }} | [{{ "   " | truncatewords: 0 }}]</p>

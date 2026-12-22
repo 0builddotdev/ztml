@@ -19,7 +19,8 @@ func TestDecodeJSONKeepsKeyOrder(t *testing.T) {
 }
 
 func TestDecodeJSONRejects(t *testing.T) {
-	for _, src := range []string{``, `[1]`, `{"a": 1e999}`, `{"a": 1} x`, `{"a": [1}`} {
+	for _, src := range []string{``, `[1]`, `{"a": 1e999}`, `{"a": 1} x`, `{"a": [1}`,
+		`{"a": "\ud800"}`, `{"a": "\udc4d"}`, `{"a": "\ud83dx"}`, `{"\ud83d\ud83d": 1}`, "{\"a\": \"\xff\"}"} {
 		if _, err := DecodeJSON([]byte(src)); err == nil {
 			t.Errorf("%s was accepted", src)
 		}
@@ -43,5 +44,18 @@ func TestOutputIsEscaped(t *testing.T) {
 	got, err := compileAndRender("<!-- @props x -->{{ x }}", data, Strict)
 	if err != nil || got != "&lt;script&gt;alert(&#34;1&#34;)&lt;/script&gt;" {
 		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestDecodeJSONAcceptsSurrogatePairs(t *testing.T) {
+	m, err := DecodeJSON([]byte(`{"a": "\ud83d\udc4d", "b": "\\ud800"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := m.Get("a"); a != "\U0001F44D" {
+		t.Errorf("got %q", a)
+	}
+	if b, _ := m.Get("b"); b != `\ud800` {
+		t.Errorf("got %q", b)
 	}
 }

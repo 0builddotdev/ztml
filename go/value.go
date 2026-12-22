@@ -9,6 +9,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -46,6 +47,12 @@ func (m *Map) Keys() []string { return append([]string(nil), m.keys...) }
 // DecodeJSON reads a JSON object as template data. Unlike json.Unmarshal into a
 // map[string]any, it keeps the order of the keys.
 func DecodeJSON(data []byte) (*Map, error) {
+	if !utf8.Valid(data) {
+		return nil, errors.New("JSON is not valid UTF-8")
+	}
+	if hasUnpairedSurrogate(data) {
+		return nil, errors.New(`JSON has an unpaired surrogate escape, such as \ud800`)
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	value, err := decodeValue(dec)
@@ -60,6 +67,40 @@ func DecodeJSON(data []byte) (*Map, error) {
 		return nil, errors.New("template data must be a JSON object")
 	}
 	return m, nil
+}
+
+// hasUnpairedSurrogate looks for \u escapes that are half of a UTF-16 pair.
+// encoding/json would silently replace them.
+func hasUnpairedSurrogate(data []byte) bool {
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		unit, ok := unicodeEscape(data[i:])
+		if !ok {
+			i++ // another escape, such as \n or \\
+			continue
+		}
+		i += len(`\u0000`) - 1
+		if !utf16.IsSurrogate(unit) {
+			continue
+		}
+		next, _ := unicodeEscape(data[i+1:])
+		if utf16.DecodeRune(unit, next) == utf8.RuneError {
+			return true
+		}
+		i += len(`\u0000`)
+	}
+	return false
+}
+
+// unicodeEscape reads an escape such as \u00e9 at the start of data.
+func unicodeEscape(data []byte) (rune, bool) {
+	if len(data) < 6 || data[0] != '\\' || data[1] != 'u' {
+		return 0, false
+	}
+	unit, err := strconv.ParseUint(string(data[2:6]), 16, 16)
+	return rune(unit), err == nil
 }
 
 func decodeValue(dec *json.Decoder) (any, error) {
@@ -135,26 +176,81 @@ func lookup(value, key any, dot bool) (any, bool) {
 
 // builtin gives the properties that only work with a dot: size, first, last.
 func builtin(value any, name string) (any, bool) {
-	switch value := value.(type) {
-	case string:
-		if name == "size" {
-			return float64(utf8.RuneCountInString(value)), true
-		}
-	case *Map:
-		if name == "size" {
-			return float64(value.Len()), true
-		}
-	case []any:
-		switch {
-		case name == "size":
-			return float64(len(value)), true
-		case name == "first" && len(value) > 0:
-			return value[0], true
-		case name == "last" && len(value) > 0:
-			return value[len(value)-1], true
+	if name == "size" {
+		return size(value)
+	}
+	if list, ok := value.([]any); ok && len(list) > 0 {
+		switch name {
+		case "first":
+			return list[0], true
+		case "last":
+			return list[len(list)-1], true
 		}
 	}
 	return nil, false
+}
+
+// size counts code points, items or keys. Other values have no size.
+func size(value any) (any, bool) {
+	switch value := value.(type) {
+	case string:
+		return float64(utf8.RuneCountInString(value)), true
+	case []any:
+		return float64(len(value)), true
+	case *Map:
+		return float64(value.Len()), true
+	}
+	return nil, false
+}
+
+// truthy: only nil and false are falsy (SPEC §4.4).
+func truthy(value any) bool {
+	return value != nil && value != false
+}
+
+// emptyWord stands for the word `empty` in a comparison. It is never a value
+// that a template can store or print.
+type emptyWord struct{}
+
+// equal implements == (SPEC §5.4). Different types are never equal.
+func equal(a, b any) bool {
+	if a == (emptyWord{}) {
+		a, b = b, a
+	}
+	if b == (emptyWord{}) {
+		n, ok := size(a)
+		return a == (emptyWord{}) || ok && n == 0.0
+	}
+	switch a := a.(type) {
+	case []any:
+		b, ok := b.([]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if !equal(a[i], b[i]) {
+				return false
+			}
+		}
+		return true
+	case *Map:
+		b, ok := b.(*Map)
+		if !ok || a.Len() != b.Len() {
+			return false
+		}
+		for _, key := range a.keys {
+			other, ok := b.Get(key)
+			if !ok || !equal(a.values[key], other) {
+				return false
+			}
+		}
+		return true
+	}
+	switch b.(type) {
+	case []any, *Map:
+		return false
+	}
+	return a == b
 }
 
 // formatNumber follows ECMAScript Number::toString (SPEC §4.5).

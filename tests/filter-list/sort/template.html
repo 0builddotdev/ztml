@@ -1,0 +1,2 @@
+<!-- @props items, pua, emoji -->
+<p>{{ ([3, nil, 1, 2, nil] | sort) == [1, 2, 3, nil, nil] }} {{ ([emoji, nil, "b", "a", pua] | sort) == ["a", "b", pua, emoji, nil] }} {{ (items | sort: "k" | map: "id") == [3, 5, 1, 2, 4] }} {{ ([] | sort) == [] }} {{ ([nil, nil] | sort) == [nil, nil] }}</p>

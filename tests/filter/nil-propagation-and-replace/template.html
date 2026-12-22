@@ -1,0 +1,2 @@
+<!-- @props user, y -->
+<p>[{{ user.nick? | replace: "a", "b" }}] [{{ user.nick? | size }}] [{{ user.nick? | replace: "a", "b" | default: "fb" }}] {{ "ab" | replace: "", "-" }} {{ "👍" | replace: "", "." }} {{ "👍a" | size }} {{ "a-b" | replace: "-", (y? | default: "+") }} {{ nil | replace: "a", y? | default: "ok" }}</p>
