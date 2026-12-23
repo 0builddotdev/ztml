@@ -284,6 +284,63 @@ dataErr('4.2 jsonSerialize invalid UTF-8 rejected', fn() => Host::bind($hostJsUt
 $hostJsOk = new class implements JsonSerializable { public function jsonSerialize(): mixed { return ['x' => 1]; } };
 check(Host::bind($hostJsOk)->get('x') === 1.0, '4.2 jsonSerialize result binds');
 
+// ---- R1. A freed object's spl_object_id must not be reused (§4.2) ----------
+// PHP reuses spl_object_id as soon as an object is freed. The temporary object a
+// jsonSerialize() returns is freed right after it is bound, so the next one can
+// get its id — and, before the fix, its memoized value (three users all came out
+// as the first). Every remembered object is now held for the whole conversion
+// (HostState::$objects), so an id names one object until bind() finishes.
+
+class R1User implements JsonSerializable {
+    public function __construct(private string $n) {}
+    public function jsonSerialize(): mixed { $o = new stdClass; $o->name = $this->n; return $o; }
+}
+$r1Names = static fn(array $users): array => array_map(
+    static fn($m) => $m->get('name'),
+    Host::bind($users)->items
+);
+$r1Flat = $r1Names([new R1User('Ada'), new R1User('Bob'), new R1User('Eve')]);
+check($r1Flat === ['Ada', 'Bob', 'Eve'], 'R1 fresh jsonSerialize objects keep their own data', json_encode($r1Flat));
+// Many fresh objects force id reuse; each must still bind to its own value.
+$r1Many = [];
+$r1Want = [];
+for ($i = 0; $i < 60; $i++) { $r1Many[] = new R1User('u' . $i); $r1Want[] = 'u' . $i; }
+check($r1Names($r1Many) === $r1Want, 'R1 many fresh objects do not share a memo');
+
+// Nested jsonSerialize(): the inner JsonSerializable and the stdClass it returns
+// are both temporaries freed after binding, at two levels.
+class R1Leaf implements JsonSerializable {
+    public function __construct(private string $n) {}
+    public function jsonSerialize(): mixed { $o = new stdClass; $o->name = $this->n; return $o; }
+}
+class R1Wrap implements JsonSerializable {
+    public function __construct(private string $n) {}
+    public function jsonSerialize(): mixed { return new R1Leaf($this->n); }
+}
+$r1Nested = $r1Names([new R1Wrap('Ada'), new R1Wrap('Bob'), new R1Wrap('Eve')]);
+check($r1Nested === ['Ada', 'Bob', 'Eve'], 'R1 nested jsonSerialize keeps its own data', json_encode($r1Nested));
+// One jsonSerialize returning several fresh leaves: more temporaries, more reuse.
+class R1Pair implements JsonSerializable {
+    public function __construct(private string $a, private string $b) {}
+    public function jsonSerialize(): mixed { return [new R1Leaf($this->a), new R1Leaf($this->b)]; }
+}
+$r1PairNames = [];
+foreach (Host::bind([new R1Pair('a1', 'b1'), new R1Pair('a2', 'b2')])->items as $pair) {
+    foreach ($pair->items as $leaf) { $r1PairNames[] = $leaf->get('name'); }
+}
+check($r1PairNames === ['a1', 'b1', 'a2', 'b2'], 'R1 several fresh leaves per jsonSerialize', json_encode($r1PairNames));
+
+// Cycle detection still works through a temporary: the object is held while on
+// the path, so a reference back to it is a cycle, not a reused id.
+class R1Cycle implements JsonSerializable {
+    public function jsonSerialize(): mixed { $o = new stdClass; $o->self = $this; return $o; }
+}
+dataErr('R1 cycle through a jsonSerialize temporary still caught', fn() => Host::bind(new R1Cycle()), 'contains itself');
+// A shared object still binds once (memoization intact, now with a live id).
+$r1Shared = new R1User('Shared');
+$r1SharedBound = Host::bind(['a' => $r1Shared, 'b' => $r1Shared]);
+check($r1SharedBound->get('a') === $r1SharedBound->get('b'), 'R1 shared object still binds once');
+
 // The documented depth limit still guards very deep finite data (§4.1).
 $hostDeep = 1;
 for ($i = 0; $i < 1100; $i++) {

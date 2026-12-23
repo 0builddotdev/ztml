@@ -20,6 +20,12 @@ namespace Ztml;
  *              Markers are removed again (finally), so host data is unchanged.
  * - memo:      the bound value of each finished object, so a shared object binds
  *              once (keeps a shared acyclic graph linear, not exponential).
+ * - objects:   every object keyed by spl_object_id above, held for the whole
+ *              conversion. PHP reuses an object's id as soon as it is freed (the
+ *              temporary object a jsonSerialize() returns is freed right after it
+ *              is bound), so without this a later object could be handed a
+ *              finished object's id — and its memoized value, or its place on the
+ *              path. Holding the objects keeps every id unique for the whole bind.
  */
 final class HostState
 {
@@ -31,6 +37,9 @@ final class HostState
 
     /** @var array<int, mixed> */
     public array $memo = [];
+
+    /** @var array<int, object> */
+    public array $objects = [];
 
     public int $markerSeq = 0;
 }

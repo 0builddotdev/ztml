@@ -183,6 +183,13 @@ final class Host
      * Bind an object that recurses into other values, with cycle detection and
      * memoization. The object is on the path only while its children bind, so a
      * second occurrence elsewhere is fine; a finished object binds once.
+     *
+     * The object is held in $state->objects for the whole conversion: PHP reuses
+     * spl_object_id as soon as an object is freed, and the temporary object a
+     * jsonSerialize() returns is freed right after it is bound. Without holding
+     * it, the next object could get that id and inherit this one's memoized value
+     * (or be mistaken for it on the path). Every id used as a key here names an
+     * object kept alive in $state->objects until bind() finishes.
      */
     private static function bindShared(object $value, string $path, HostState $state, callable $bind): mixed
     {
@@ -193,6 +200,7 @@ final class Host
         if (array_key_exists($id, $state->memo)) {
             return $state->memo[$id];
         }
+        $state->objects[$id] = $value;
         $state->objectIds[$id] = true;
         try {
             $bound = $bind();
