@@ -442,11 +442,15 @@ final class Expr
             return $left;
         }
         $opOff = $t['off'];
+        // empty is only allowed with == or != (§5.4). Check the left operand
+        // before parsing the right, so its earlier position wins (§3).
+        if ($left['kind'] === 'empty' && !in_array($op, ['==', '!='], true)) {
+            $this->syntax($left['off'], 'empty is only allowed with == or !=');
+        }
         $this->advance();
         $right = $this->parseOperand();
-        if (($left['kind'] === 'empty' || $right['kind'] === 'empty') && !in_array($op, ['==', '!='], true)) {
-            $emptyOff = $left['kind'] === 'empty' ? $left['off'] : $right['off'];
-            $this->syntax($emptyOff, 'empty is only allowed with == or !=');
+        if ($right['kind'] === 'empty' && !in_array($op, ['==', '!='], true)) {
+            $this->syntax($right['off'], 'empty is only allowed with == or !=');
         }
         return ['kind' => 'cmp', 'op' => $op === 'word' ? 'contains' : $op,
             'left' => $left, 'right' => $right, 'off' => $opOff];

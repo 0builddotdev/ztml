@@ -212,6 +212,14 @@ final class Scanner
             if ($bad) {
                 $this->err('syntax-error', $inString ? $strStart : $off, 'unsupported character reference');
                 $prevBrace = false;
+                if (!$inString) {
+                    // Outside a string an unsupported reference is a token that
+                    // doesn't fit: it must not disappear and join its neighbors
+                    // (§6.4; review A3). Expr's lexer rejects this character at
+                    // the '&' position.
+                    $chars[] = "\0";
+                    $offs[] = $off;
+                }
                 continue;
             }
             if ($inString) {
@@ -436,10 +444,8 @@ final class Scanner
 
     private function statementComment(string $content, int $contentStart, int $atOffset, int $delimStart): void
     {
-        if ($this->propsSeen || $this->outputSeen) {
-            $this->err('invalid-props', $atOffset, '@props after output or repeated');
-        }
-        // The @ must be followed directly by a statement name.
+        // The @ must be followed directly by a statement name. The name is
+        // checked before the place of @props (§5.3; review A4).
         $j = $atOffset + 1 - $contentStart; // index into content after '@'
         $nameStart = $j;
         $cn = strlen($content);
@@ -454,6 +460,9 @@ final class Scanner
                 $this->propsSeen = true;
             }
             return;
+        }
+        if ($this->propsSeen || $this->outputSeen) {
+            $this->err('invalid-props', $atOffset, '@props after output or repeated');
         }
         // Parse the identifier list; the region ends at the closing delimiter.
         $pos = $contentStart + $j;
@@ -548,6 +557,10 @@ final class Scanner
         }
         if ($this->i >= $this->n) {
             $this->abort('syntax-error', $start, 'unclosed end tag');
+            return;
+        }
+        if ($this->s[$this->i] === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
+            $this->abort('invalid-interpolation', $this->i, '{{ }} in an end tag');
             return;
         }
         if ($this->s[$this->i] !== '>') {
@@ -698,9 +711,9 @@ final class Scanner
                 ];
                 // Collect after the attribute is recorded, so a broken value
                 // still leaves its metadata for the §8 checks (review F2/A2).
-                if ($collectValue !== null
-                    && !$this->collectValueInterps($collectValue[0], $collectValue[1], $collectValue[2], $interps)) {
-                    throw new TagAbort();
+                // A broken interpolation does not abort the tag itself (A1e).
+                if ($collectValue !== null) {
+                    $this->collectValueInterps($collectValue[0], $collectValue[1], $collectValue[2], $interps);
                 }
             }
             $readable = true;
@@ -757,9 +770,12 @@ final class Scanner
             if ($this->s[$j] === '{' && $j + 1 < $end && $this->s[$j + 1] === '{') {
                 [$tok, $next, $ok] = $this->scanInterp($j, $end, $attrName);
                 if (!$ok) {
-                    $this->aborted = true;
+                    // An unclosed interpolation in a complete quoted value is an
+                    // expression error, not a tag-syntax error: keep the partial
+                    // token for the §8 checks and let the tag parse on, so an
+                    // unclosed tag is still reported at its '<' (§6.2; review A1e).
                     if ($tok !== null) {
-                        $interps[] = $tok; // keep it so its place is checked (§6.3, §8.5)
+                        $interps[] = $tok;
                     }
                     return false;
                 }

@@ -168,6 +168,38 @@ checkCase('B1 href two values join into a scheme', '<!-- @props a, b --><a href=
 checkCase('B1 href safe scheme still works', '<!-- @props phone --><a href="sms:{{ phone }}">x</a>',
     ['phone' => '123'], 'strict', '<a href="sms:123">x</a>', null);
 
+// ---- A1. Earliest error wins past an unclosed construct (§3) ---------------
+
+checkCase('A1a unclosed string after name', '{{ a" }}',
+    $empty, 'strict', null, 'undeclared-variable 1:4');
+checkCase('A1b unclosed string after unknown filter', '{{ 1 | nope" }}',
+    $empty, 'strict', null, 'unknown-filter 1:8');
+checkCase('A1c unclosed string after )', '{{ )" }}',
+    $empty, 'strict', null, 'syntax-error 1:4');
+checkCase('A1d empty before )', '{{ empty > ) }}',
+    $empty, 'strict', null, 'syntax-error 1:4');
+checkCase('A1e unclosed value in unclosed tag', '<b title="{{ 1" x',
+    $empty, 'strict', null, 'syntax-error 1:1');
+
+// ---- A2. {{ where it isn't allowed (§6.3, §8.2) -----------------------------
+
+checkCase('A2a end tag', '</p {{ 1 }}>',
+    $empty, 'strict', null, 'invalid-interpolation 1:5');
+checkCase('A2b animate attribute unclosed', '<set by="{{ 1">',
+    $empty, 'strict', null, 'invalid-interpolation 1:10');
+checkCase('A2c animate attribute two interps', '<set by="{{ 1 }}{{ 2">',
+    $empty, 'strict', null, 'invalid-interpolation 1:10');
+
+// ---- A3. Unsupported reference outside a string (§6.4) ---------------------
+
+checkCase('A3 nbsp joins nothing', '<!-- @props e -->{{ e&nbsp;1 }}',
+    $empty, 'strict', null, 'syntax-error 1:22');
+
+// ---- A4. Unknown statement name before place (§5.3) ------------------------
+
+checkCase('A4 unknown statement after output', 'x<!-- @z -->',
+    $empty, 'strict', null, 'syntax-error 1:7');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";
