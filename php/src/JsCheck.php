@@ -75,7 +75,12 @@ final class JsCheck
                 if ($state !== 'code' || $fatal || $prevMinus) {
                     $errors[] = ['code' => 'invalid-interpolation', 'offset' => $interp['start'],
                         'message' => '{{ }} not in plain JavaScript code'];
-                } elseif (!$interp['syntaxError'] && !self::endsWithJson($interp['node'])) {
+                } elseif (!$interp['syntaxError'] && empty($interp['unclosed'])
+                    && !self::endsWithJson($interp['node'])) {
+                    // The | json rule needs a complete expression (§8.5; review
+                    // H3). An unclosed or syntactically broken interpolation is a
+                    // syntax-error, not an invalid-interpolation; the place check
+                    // above still applies to it.
                     $errors[] = ['code' => 'invalid-interpolation', 'offset' => $interp['start'],
                         'message' => '{{ }} in an on* attribute needs | json'];
                 }

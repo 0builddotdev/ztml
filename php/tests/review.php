@@ -250,6 +250,17 @@ checkCase('H2 else-with-value = before broken {{', '<b data-zt-if="true">x</b><p
 checkCase('H2 unreadable inner tag still wins', '<b data-zt-if="true">t<i',
     $empty, 'strict', null, 'syntax-error 1:23');
 
+// ---- H3. The | json rule needs a complete expression (§8.5) ----------------
+
+checkCase('H3 unclosed on* interp is syntax-error', '<b onclick="{{ 1">x</b>',
+    $empty, 'strict', null, 'syntax-error 1:13');
+checkCase('H3 place still checked for unclosed', '<b onclick="/{{ 1">x</b>',
+    $empty, 'strict', null, 'invalid-interpolation 1:14');
+checkCase('H3 closed without json still invalid', '<b onclick="{{ 1 }}">x</b>',
+    $empty, 'strict', null, 'invalid-interpolation 1:13');
+checkCase('H3 closed with json is fine', '<b onclick="{{ 1 | json }}">x</b>',
+    $empty, 'strict', '<b onclick="1">x</b>', null);
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

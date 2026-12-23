@@ -124,6 +124,9 @@ per part, whole suite run after each, every example added to `php/tests/review.p
   - The first `else` attribute gives an else element its placement position
     (matching the first if/unless/elsif), so a repeated `else` reports at the
     first one.
+- **H3** — the `on*` `| json` rule needs a complete expression: an unclosed or
+  syntactically broken interpolation is a `syntax-error`, not
+  `invalid-interpolation` (the place check still applies to it).
 
 ### G2 audit: every place PHP could compare/convert a string on its own
 
