@@ -699,7 +699,10 @@ final class Renderer
             };
         }
         if (is_string($left) && is_string($right)) {
-            $c = $left <=> $right; // UTF-8 byte order is code-point order
+            // strcmp, not <=>: PHP's spaceship compares two numeric strings as
+            // numbers ("10" > "9"), but ztml orders strings by code point (§5.4;
+            // review G2). UTF-8 byte order is code-point order.
+            $c = strcmp($left, $right);
             return match ($op) {
                 '<' => $c < 0,
                 '<=' => $c <= 0,

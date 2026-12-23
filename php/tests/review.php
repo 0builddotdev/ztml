@@ -209,6 +209,17 @@ checkCase('G1 later {{ also checked', "<!-- @props x --><b onclick=\"f('\\{{ x |
 checkCase('G1 backslash before reference then {{', "<!-- @props x --><b onclick=\"'\\&nbsp;{{ x }}'; {{ x }}\">x</b>",
     ['x' => "');alert(1)//"], 'strict', null, 'invalid-interpolation 1:38');
 
+// ---- G2. Strings compare by code point, not as numbers (§5.4, §5.5) --------
+
+checkCase('G2 "10" < "9"', '{{ "10" < "9" }}',
+    $empty, 'strict', 'true', null);
+checkCase('G2 "1e1" <= "10"', '{{ "1e1" <= "10" }}',
+    $empty, 'strict', 'false', null);
+checkCase('G2 sort numeric-looking strings', '{{ ["10", "9", "1e1", "010"] | sort | join }}',
+    $empty, 'strict', '010 10 1e1 9', null);
+checkCase('G2 sort by key numeric-looking strings', '{{ [{ k: "10" }, { k: "9" }] | sort: "k" | map: "k" | join }}',
+    $empty, 'strict', '10 9', null);
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

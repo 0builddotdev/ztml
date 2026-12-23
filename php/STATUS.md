@@ -96,6 +96,39 @@ E1–E7, B1, A1–A4) as a byte/error regression test, plus a few adjacent cases
   unsupported references outside strings; unknown statement name before place.
 - **D** — GAPS.md: G1 settled by C4; A1/A2/A3 recorded as unclear wording.
 
+## Review 2 (`ztml-php-review.md`, commit `7f0e7ee`) — in progress
+
+Applied in the review's order: G1 (security) first, then G2, then H. One commit
+per part, whole suite run after each, every example added to `php/tests/review.php`.
+
+- **G1** — a `\` before `{{` in an `on*` string no longer hides the interpolation:
+  `JsCheck` now detects an interpolation once the lexer reaches *or passes* its
+  start offset (`>=`, not `===`), so any `{{` is found whatever precedes it, and
+  it throws if any interpolation ends up unchecked (fail safe).
+- **G2** — strings order by code point, not as numbers: `Renderer::evalCmp` and
+  `Filters::sortList` now use `strcmp`, not PHP's `<=>` (which compares two
+  numeric strings numerically).
+
+### G2 audit: every place PHP could compare/convert a string on its own
+
+Searched all of `php/src` for `<=>`, `sort`/`usort`/`uasort`/`uksort`,
+`strnatcmp`/`strcasecmp`, `in_array`/`array_search`, loose `==`/`!=`, `min`/`max`,
+and `(int)`/`(float)`/`intval`/`floatval`/`settype` casts:
+
+- The only two string-ordering comparisons were `evalCmp` and `sortList` (fixed).
+- Every other `usort` comparator orders **integers** (byte offsets, unit ranges,
+  event starts, list indices): `TreeBuilder` (5), `Compiler` error offsets,
+  `Renderer` regions, and the `sortList` tie-break on the original index.
+- All `in_array` calls are strict (`true`) against fixed literal lists (directive
+  names, reserved words, entity names); no `array_search`, no plain `sort`.
+- `Value::equals` uses `===` for strings and numbers — no coercion.
+- Loose `==` appears only on **floats** (`Number` `-0`, `abs`, `modulo`/`divided_by`
+  divisor, `sum`), never on strings.
+- `min`/`max` operate only on integer offsets/counts/indices, never ztml strings.
+- `(int)`/`(float)` casts are on ztml numbers (float) for indices/precision, or on
+  parsed numeric text (number literals, JSON, date fields, host int→float); the
+  list-index cast is guarded by `is_float`. No string is silently coerced.
+
 ## Next
 
 No further implementation is planned for 0.1.0. The review is fully applied; the

@@ -411,7 +411,9 @@ final class Filters
             if ($kb === null) {
                 return -1;
             }
-            $c = is_float($ka) ? ($ka <=> $kb) : ($ka <=> $kb);
+            // Numbers compare numerically; strings by code point via strcmp, not
+            // <=> (PHP would compare two numeric strings as numbers; review G2).
+            $c = is_float($ka) ? ($ka <=> $kb) : strcmp($ka, $kb);
             return $c !== 0 ? $c : ($ia <=> $ib);
         });
         return new ZtmlList(array_map(static fn(array $r) => $r[2], $rows));
