@@ -17,7 +17,7 @@ final class Compiler
         $scanner = new Scanner($src);
         $res = $scanner->scan();
 
-        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted']);
+        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff']);
         $tree = $builder->build();
 
         $errors = array_merge($res['errors'], $tree['errors']);

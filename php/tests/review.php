@@ -233,6 +233,23 @@ checkCase('H1 textarea markup inside {{', '<textarea>{{ 1 <b }}</textarea>',
 checkCase('H1 comparison < still works in title', '<title>{{ 1 < 2 }}</title>',
     $empty, 'strict', '<title>true</title>', null);
 
+// ---- H2. Errors before the place where a file breaks off (§3, §5.2) --------
+
+checkCase('H2 unclosed element before broken {{', '<b data-zt-if="true">{{',
+    $empty, 'strict', null, 'syntax-error 1:1');
+checkCase('H2 unclosed element before raw {{', '<b data-zt-if="true"><script>{{</script>',
+    $empty, 'strict', null, 'syntax-error 1:1');
+checkCase('H2 first else placement wins', '<b data-zt-else data-zt-else></',
+    $empty, 'strict', null, 'invalid-directive 1:4');
+checkCase('H2 first else placement wins (closed)', '<b data-zt-else data-zt-else></b>',
+    $empty, 'strict', null, 'invalid-directive 1:4');
+checkCase('H2 duplicate if before broken value', '<b data-zt-if="1" data-zt-if=b{{',
+    $empty, 'strict', null, 'invalid-directive 1:19');
+checkCase('H2 else-with-value = before broken {{', '<b data-zt-if="true">x</b><p data-zt-else={{',
+    $empty, 'strict', null, 'syntax-error 1:42');
+checkCase('H2 unreadable inner tag still wins', '<b data-zt-if="true">t<i',
+    $empty, 'strict', null, 'syntax-error 1:23');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

@@ -35,6 +35,7 @@ final class TreeBuilder
         private readonly Scanner $scanner,
         ?array $props,
         private readonly bool $aborted,
+        private readonly bool $breakOff = false,
     ) {
         $this->n = count($tokens);
         $this->s = $src->text;
@@ -308,7 +309,11 @@ final class TreeBuilder
             }
             if ($d['kind'] === 'else') {
                 $isElse = true;
-                $elseDir = $d;
+                // The first else gives the branch its placement position, just as
+                // the first if/unless/elsif does (§5.2; review H2c).
+                if ($elseDir === null) {
+                    $elseDir = $d;
+                }
             }
         }
         // The attribute that gives this element its branch identity (§3 position).
@@ -945,7 +950,14 @@ final class TreeBuilder
      */
     private function eofCheck(): void
     {
-        if ($this->aborted || $this->mismatch || $this->badSelfClose) {
+        if ($this->mismatch || $this->badSelfClose) {
+            return;
+        }
+        // When the file breaks off, still report an unclosed directive element if
+        // every construct was readable (the break is a text/interpolation error).
+        // If it breaks off inside a tag, comment, declaration or special element,
+        // that break-off error stands instead (§3, §5.2; review H2).
+        if ($this->aborted && $this->breakOff) {
             return;
         }
         $stack = [];

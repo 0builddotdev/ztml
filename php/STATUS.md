@@ -112,6 +112,18 @@ per part, whole suite run after each, every example added to `php/tests/review.p
   interpolation region is bounded at the next markup start (so `<b` before the
   `}}` leaves the `{{` unclosed), and aborting on markup now emits the parts
   collected so far so an earlier interpolation error can win by position.
+- **H2** — errors before the break-off point now win:
+  - The scanner tracks `breakOff` (the file broke off inside a tag, comment,
+    declaration or special element that could not be read to its end). The EOF
+    unclosed-directive-element check now runs even when aborted, unless
+    `breakOff` is set — so `<b data-zt-if="true">{{` reports the unclosed element
+    at its `<`, while `<b data-zt-if="true">t<i` still reports the unreadable tag.
+  - An unquoted attribute value that breaks off at `{{` (or is empty) now keeps
+    its attribute metadata, so directive place/combination checks still run
+    (`data-zt-if` repeat, `data-zt-else` with `=`).
+  - The first `else` attribute gives an else element its placement position
+    (matching the first if/unless/elsif), so a repeated `else` reports at the
+    first one.
 
 ### G2 audit: every place PHP could compare/convert a string on its own
 

@@ -34,6 +34,14 @@ final class Scanner
     private array $tokens = [];
     private array $errors = [];
     private bool $aborted = false;
+    /**
+     * True when the file broke off inside a construct that could not be read to
+     * its end (a start/end tag, declaration, comment, or a special element
+     * without its end tag). Then the unclosed-element check at EOF is suppressed
+     * (§3, §5.2; review H2). A content/interpolation error that leaves every
+     * construct readable does not set it.
+     */
+    private bool $breakOff = false;
     private bool $outputSeen = false;
     private bool $propsSeen = false;
     private ?array $props = null;
@@ -44,7 +52,7 @@ final class Scanner
         $this->n = strlen($this->s);
     }
 
-    /** @return array{tokens: list<array>, errors: list<array>, props: ?array} */
+    /** @return array{tokens: list<array>, errors: list<array>, props: ?array, aborted: bool, breakOff: bool} */
     public function scan(): array
     {
         while ($this->i < $this->n && !$this->aborted) {
@@ -64,7 +72,7 @@ final class Scanner
             }
         }
         return ['tokens' => $this->tokens, 'errors' => $this->errors, 'props' => $this->props,
-            'aborted' => $this->aborted];
+            'aborted' => $this->aborted, 'breakOff' => $this->breakOff];
     }
 
     private function err(string $code, int $offset, string $message): void
@@ -72,10 +80,13 @@ final class Scanner
         $this->errors[] = ['code' => $code, 'offset' => $offset, 'message' => $message];
     }
 
-    private function abort(string $code, int $offset, string $message): void
+    private function abort(string $code, int $offset, string $message, bool $breakOff = true): void
     {
         $this->err($code, $offset, $message);
         $this->aborted = true;
+        if ($breakOff) {
+            $this->breakOff = true;
+        }
     }
 
     public static function ws(string $c): bool
@@ -582,6 +593,7 @@ final class Scanner
             if ($this->s[$this->i] === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
                 $this->err('invalid-interpolation', $this->i, '{{ }} in a tag name');
                 $this->aborted = true;
+                $this->breakOff = true;
                 $this->tokens[] = ['kind' => 'start', 'name' => substr($this->s, $nameStart, $this->i - $nameStart),
                     'lname' => '', 'start' => $start, 'end' => $this->i, 'attrs' => [], 'interps' => [],
                     'selfClose' => false, 'void' => false, 'special' => null, 'readable' => false, 'slashOff' => -1];
@@ -691,11 +703,24 @@ final class Scanner
                         $valueStart = $this->i;
                         if (self::ws($ch) || $ch === '>') {
                             $this->err('syntax-error', $this->i, 'empty unquoted attribute value');
+                            $attrs[] = [
+                                'name' => $aName, 'nameStart' => $aNameStart, 'nameEnd' => $aNameEnd,
+                                'hasEquals' => $hasEquals, 'equalsOff' => $equalsOff,
+                                'valueStart' => $valueStart, 'valueEnd' => $this->i, 'quote' => '',
+                            ];
                             throw new TagAbort();
                         }
                         while ($this->i < $this->n && !self::ws($this->s[$this->i]) && $this->s[$this->i] !== '>') {
                             if ($this->s[$this->i] === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
                                 $this->err('invalid-interpolation', $this->i, '{{ }} in an unquoted attribute value');
+                                // Keep the attribute metadata so the directive
+                                // place/combination checks still run and can win
+                                // by position (§3; review H2d/H2e).
+                                $attrs[] = [
+                                    'name' => $aName, 'nameStart' => $aNameStart, 'nameEnd' => $aNameEnd,
+                                    'hasEquals' => $hasEquals, 'equalsOff' => $equalsOff,
+                                    'valueStart' => $valueStart, 'valueEnd' => $this->i, 'quote' => '',
+                                ];
                                 throw new TagAbort();
                             }
                             $this->i++;
@@ -719,6 +744,7 @@ final class Scanner
             $readable = true;
         } catch (TagAbort) {
             $this->aborted = true;
+            $this->breakOff = true;
         }
         $end = $this->i;
 
@@ -798,11 +824,11 @@ final class Scanner
         if ($kind === 'raw') {
             for ($j = $contentStart; $j < $endTagStart; $j++) {
                 if (substr($this->s, $j, 4) === '<!--') {
-                    $this->abort('syntax-error', $j, '<!-- inside raw text');
+                    $this->abort('syntax-error', $j, '<!-- inside raw text', false);
                     return;
                 }
                 if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
-                    $this->abort('invalid-interpolation', $j, '{{ }} inside raw text');
+                    $this->abort('invalid-interpolation', $j, '{{ }} inside raw text', false);
                     return;
                 }
             }
@@ -825,7 +851,7 @@ final class Scanner
                     if ($parts !== []) {
                         $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $j, 'parts' => $parts];
                     }
-                    $this->abort('syntax-error', $j, 'markup inside a text-only element');
+                    $this->abort('syntax-error', $j, 'markup inside a text-only element', false);
                     return;
                 }
                 if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
