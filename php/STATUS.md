@@ -1,41 +1,29 @@
 # PHP engine status
 
-**In transition from 0.1.0 to 0.3.0-draft.** Slices 1–6 (spec 0.1.0) are complete:
-all 461 original cases pass, plus the beyond-suite engine tests. `main` (spec
-0.3.0-draft, 907 cases in 43 groups) has been merged into `php` with no conflicts.
-The 0.3.0-draft audit is written in `php/GAPS.md` ("Audit of 0.3.0-draft").
+**Complete for spec 0.3.0-draft at commit `4a88624`.** Slices 1–9 are done and
+every conformance case passes: **913 passed, 0 failed (913 cases in 44 groups)** —
+no case is skipped. `main` is merged into `php` (merge `a9d9924`); the five cases
+it added over the 908-case suite all pass after review 5. Beyond the suite:
+engine tests **79 passed, 0 failed**, review regression tests **117 passed,
+0 failed**.
 
-Current suite: **908 passed, 0 failed (908 cases)** — every group green. Slices 1–9
-are done: values/JSON/escaping/expressions/filters, conditions/loops/whitespace,
-`bind`/`class`/`html`, `$app`/`@props` defaults/`@assign`, blocks
-(fragments/snippets/`data-zt-render` with files), slots/fills/`@layout`, and JSON
-scripts (`data-zt-json`/`data-zt-json-merge`, §7.2). No case is skipped.
+**Review 5 (`ztml-php-review.md`, M1/M2/M3) is applied** (see below), one commit
+per part, the whole suite run after each: M1 `b4eb274` (912/913), M2 `457aee2`
+(913/913), M3 `13d841f` (913/913). Every M example is a regression test in
+`php/tests/review.php` or `php/tests/engine/run.php`. No previously passing case
+changed.
 
-**Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
-suite run after each. H5 is applied with the merged spec (step 4).
+**Version note.** `SPEC_VERSION` is `0.3.0-draft` with `SPEC_COMMIT = 4a88624`
+(the last `main` commit merged, per PORTING.md "Saying what you support" for a
+draft). It matches the worktree's `VERSION`, so the engine test "SPEC_VERSION
+matches VERSION file" passes.
 
-**Review 3 (`ztml-php-review.md`, J1/J2/J3/K) is applied** (see below). The three
-error-reporting mistakes are fixed and the deep-nesting / many-sibling compile is
-now linear. Every J example is a regression test in `php/tests/review.php`. No
-previously passing case changed.
-
-**Review 4 (`ztml-php-review.md`, L1/L2) is applied** (see below). `main` was
-merged again (spec 0.3.0-draft at `72df2ad`, `==` is one token in `@assign`), adding
-one case the engine already passes: the suite is now **908 cases**. Every L example
-is a regression test in `php/tests/review.php` (now 100 checks). No previously
-passing case changed.
-
-**Version note.** `SPEC_VERSION` is now `0.3.0-draft` (with `SPEC_COMMIT = 72df2ad`,
-the suite commit, per PORTING.md "Saying what you support" for a draft). It matches
-the worktree's `VERSION`, so the engine test "SPEC_VERSION matches VERSION file"
-passes. All 908 conformance cases pass.
-
-**The slice 1–6 review (`ztml-php-review.md`) has been applied in full**, in the
-order it gave: F1 (security) first, then E, B, C, the rest of F, A, and the
-GAPS.md updates (D). Each part was committed separately and the whole suite run
-after each. Every review example is a regression test in `php/tests/review.php`.
-PHP warnings are turned into exceptions in all three test runners so they cannot
-stay hidden.
+**Earlier work (record).** Slices 1–6 implemented spec 0.1.0 (461 cases, all
+passing at the time); the 0.3.0-draft audit is in `php/GAPS.md` ("Audit of
+0.3.0-draft"). Reviews 1–4 (F/E/B/C/A/D, G/H, J/K, L) are applied in full, each
+part committed separately with the whole suite run after; their examples are
+regression tests in `php/tests/review.php`. PHP warnings are turned into
+exceptions in all three test runners so they cannot stay hidden.
 
 ## Slices
 
@@ -66,10 +54,10 @@ stay hidden.
      `-` directly before; unsafe raw character references are rejected; and the
      expression must end in a top-level `| json`.
 
-## Exact pass count
+## Exact pass count (0.1.0, slices 1–6 — historical)
 
 **461 passed, 0 failed (461 cases).** Every group is fully green; no case is
-skipped.
+skipped. (Current count at the top: 913/913 at spec 0.3.0-draft `4a88624`.)
 
 Beyond the suite, `php/tests/engine/run.php` passes 43 checks:
 - `SPEC_VERSION` matches the `VERSION` file.
@@ -217,6 +205,41 @@ previously passing case changed. Both examples are regression tests in
   (`invalid-directive 1:31`), earlier than the elsif+else combination at the else
   (was `1:52`). Such a combination is always a compile error, so no valid render
   changes.
+
+## Review 5 (`ztml-php-review.md`, M1/M2/M3)
+
+Applied after merging `main` (step 1, merge `a9d9924`: five new cases, 913 total;
+910 passed before the fixes — the two duplicate-name cases already passed). One
+commit per part, whole suite run after each, every example added to
+`php/tests/review.php` (new `checkFiles` helper: entry + file map + expected
+loader calls) or the engine tests.
+
+- **M1** (`b4eb274`) — a line break at the end of a render/layout path is a
+  `syntax-error` at the opening quote, before the loader is called (§5.6).
+  PCRE's `$` also matches before a final LF; the path-name and block-name
+  patterns in `Blocks.php` now anchor with `\z`. The `hex4` patterns in
+  `Json.php`/`JsonScript.php` and the JsonScript number-token pattern are safe
+  today (fixed-length substr / token charset) but are anchored too. Suite
+  912/913 (only M2 remained); review 107.
+- **M2** (`457aee2`) — files are ordered by where they are named, left to right
+  (§5.6): `Compiler::compile` sorts each file's render and `@layout` targets by
+  position (render element start, `@layout` `atOffset`) instead of adding the
+  layout after the renders, so the layout's file is checked first. The position
+  order also keeps the left-to-right rule for a misplaced `@layout`. Suite
+  913/913 — all cases pass; review 111.
+- **M3** (`13d841f`) — the host decides the entry's path (§5.6). New
+  `Ztml::compileFile($path, $loader, $appKeys)` takes the entry from the loader
+  and registers it under that path: a target naming it renders the entry, and
+  errors in it carry it (a site file named `template` is just a file).
+  `Ztml::compile` keeps a pathless entry no target can name — `'template'` goes
+  to the loader like any other path (internal entry key `''`). Loader contract:
+  string|null, else a `TypeError` naming the path; a missing entry is a
+  `RuntimeException`; an invalid entry path is an `InvalidArgumentException`
+  (`Blocks::validFilePath`, shared with `splitPath`). The runner compiles each
+  case as the path `template` via `compileFile`. Suite 913/913; review 117;
+  engine 79 (entry from loader, self-render, error path, loader `false`, missing
+  entry, invalid paths, re-render with different data; the random block test
+  also exercises `compileFile`). README updated for the new API.
 
 ## Slice 7 — part 1 (`$app`, `@props` defaults, `@assign`)
 
@@ -465,7 +488,8 @@ warning. Engine tests: **63 passed, 0 failed**. Review tests: 100 passed.
 
 ## Next
 
-Nothing pending for 0.3.0-draft: slices 1–9 are complete and every conformance case
-passes. Stop here (per the task: do not start further features). A future released
-version would re-freeze the rules and the suite; a draft can still change, so the
-engine names the commit it implements.
+Nothing pending: slices 1–9 are complete, review 5 (M1/M2/M3) is applied, and all
+913 conformance cases pass at spec 0.3.0-draft commit `4a88624`. Stop here (per
+the task: do not start new features). A future released version would re-freeze
+the rules and the suite; a draft can still change, so the engine names the commit
+it implements.

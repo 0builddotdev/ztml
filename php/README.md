@@ -2,7 +2,7 @@
 
 A PHP engine for the [ztml](../README.md) template language, written from
 [SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
-`72df2ad`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 908
+`4a88624`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 913
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -31,11 +31,21 @@ $t = Ztml::compile($templateString);  // compile errors thrown here, no data
 echo Ztml::render($t, $hostData);     // strict mode (default)
 echo Ztml::render($t, $hostData, 'lax');
 
-// Files (§5.6): a loader maps a data-zt-render path to its template text, or
-// null when the file does not exist. The entry is always the path "template".
-// Paths are validated before the loader is called, so a target can never reach
-// outside the folder the loader confines itself to.
+// Files (§5.6): a loader maps a data-zt-render/@layout path to its template
+// text, or null when the file does not exist. It must return a string or null
+// — anything else (e.g. false from file_get_contents) throws a TypeError
+// naming the path. Paths are validated before the loader is called, so a
+// target can never reach outside the folder the loader confines itself to.
 $t = Ztml::compile($templateString, [], fn(string $path) => $files[$path] ?? null);
+
+// The entry of compile() is a pathless string: no target means it, so
+// 'template' goes to the loader like any other path. To give the entry a path
+// — so a target can name it (render the page itself) and errors in it carry
+// its name — compile it from the loader with compileFile:
+$t = Ztml::compileFile('pages/home', $loader);           // entry = $loader('pages/home')
+$t = Ztml::compileFile('pages/home', $loader, ['user']); // with registered $app keys
+// The entry path must be a valid §5.6 file path (no #block): an invalid path
+// throws InvalidArgumentException, a missing entry file RuntimeException.
 
 // $app (§4.7): register keys at compile, supply values per render.
 $t = Ztml::compile($templateString, ['user']);
@@ -45,16 +55,18 @@ echo Ztml::render($t, $hostData, 'strict', ['user' => $currentUser]);
 echo Ztml::render($t, $hostData, 'strict', [], 'post-row');
 
 Ztml::SPEC_VERSION;                   // "0.3.0-draft"
-Ztml::SPEC_COMMIT;                    // "72df2ad" (the suite commit for a draft)
+Ztml::SPEC_COMMIT;                    // "4a88624" (the suite commit for a draft)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 
 `ZtmlError` carries `->errorCode` (the §3 code), `->errorLine`, `->errorColumn`
-(1-based, columns count code points), `->errorPath` (the file the error is in,
-`"template"` for the entry), `->toCodeLineColumn()` returning `"code line:column"`,
-and `->toConformance()` which appends `" path"` when the error is in another file.
-(`errorLine`/`errorColumn` are named so because PHP's `Exception` already declares
-`$line`.)
+(1-based, columns count code points), `->errorPath` (the file the error is in:
+the entry's path for `compileFile`, `"template"` for a pathless string entry),
+`->toCodeLineColumn()` returning `"code line:column"`, and `->toConformance()`
+which appends `" path"` when the path is not `template` — the conformance form,
+where the entry is always `template` (the runner compiles every case as that
+path). (`errorLine`/`errorColumn` are named so because PHP's `Exception` already
+declares `$line`.)
 
 Invalid **data** is not a template error: `Ztml::render`, `Ztml\Host::bind` and
 `Ztml\Json::decode` throw a separate `Ztml\ZtmlDataError` (a `RuntimeException`,
@@ -113,15 +125,17 @@ php php/tests/run.php lookup     # one group
 ```
 
 The runner reads files as raw bytes, decodes `data.json` with `Ztml\Json` (the
-decoder users get), supplies the case folder as the file root for `data-zt-render`
-(confined by a realpath check), reads `app.json` for `$app` and `meta.json` for the
-mode and an optional `block`, compares output bytes or the `"code line:column"`
-error form (with a file path when the error is in another file), fails if it finds
-no cases, prints passed/failed counts per group, and exits non-zero if any case
-fails.
+decoder users get), compiles each case as the path `template` with
+`Ztml::compileFile` (the entry comes from the case-folder loader, confined by a
+realpath check), reads `app.json` for `$app` and `meta.json` for the mode and an
+optional `block`, compares output bytes or the `"code line:column"` error form
+(with a file path when the error is in another file), fails if it finds no cases,
+prints passed/failed counts per group, and exits non-zero if any case fails.
 
-Beyond the suite, engine tests cover host binding, files, `$app`, blocks, slots and
-JSON scripts, re-rendering one compiled template with different data, and random
+Beyond the suite, engine tests cover host binding, files, the entry path and the
+loader contract (`compileFile`, a site file named `template`, loader returning
+`false`, missing entry, invalid entry paths), `$app`, blocks, slots and JSON
+scripts, re-rendering one compiled template with different data, and random
 input that must never raise a PHP error or warning:
 
 ```sh
