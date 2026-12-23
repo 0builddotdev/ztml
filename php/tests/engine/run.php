@@ -668,6 +668,36 @@ try {
 $frT = Ztml::compile('<template data-zt-stack="s"></template>|<template data-zt-push="s">x</template>');
 check(Ztml::render($frT) === 'x|' && Ztml::render($frT) === 'x|', 'stacks fresh per render');
 
+// ---- R2. A data-zt-stack body is checked even without its end tag (§5.7) ----
+// The whitespace-only body rule is reported as for data-zt-html: the first
+// non-whitespace character is a syntax-error there, also if the end tag is
+// missing. A whitespace-only (or empty) body with no end tag is instead the
+// unclosed directive element at its '<' (§5.2), not a body error.
+$compileErr = static function (string $template): ?string {
+    try {
+        Ztml::compile($template);
+        return null;
+    } catch (ZtmlError $e) {
+        return $e->toCodeLineColumn();
+    }
+};
+$r2WrongEnd = $compileErr('<template data-zt-stack="s"><b data-zt-else></b></p>');
+check($r2WrongEnd === 'syntax-error 1:29', 'R2 stack body before a wrong end tag', var_export($r2WrongEnd, true));
+$r2Broken = $compileErr('<template data-zt-stack="s">x<b');
+check($r2Broken === 'syntax-error 1:29', 'R2 stack body before a broken tag', var_export($r2Broken, true));
+$r2NoEnd = $compileErr('<template data-zt-stack="s">x');
+// A clean EOF (no break-off/mismatch) also leaves the element unclosed, and that
+// §5.2 error at its '<' is earlier than the body character (§3) — exactly as for
+// data-zt-html (`<p data-zt-html="x">y` is also syntax-error 1:1). The body check
+// still runs; its error wins when a break-off/mismatch suppresses the EOF check.
+check($r2NoEnd === 'syntax-error 1:1', 'R2 stack body, clean EOF: unclosed element wins as for html', var_export($r2NoEnd, true));
+$r2Empty = $compileErr('<template data-zt-stack="s">');
+check($r2Empty === 'syntax-error 1:1', 'R2 empty stack with no end tag is the unclosed element', var_export($r2Empty, true));
+$r2Ws = $compileErr('<template data-zt-stack="s">   ');
+check($r2Ws === 'syntax-error 1:1', 'R2 whitespace-only stack with no end tag is the unclosed element', var_export($r2Ws, true));
+$r2WithEnd = $compileErr('<template data-zt-stack="s"> x</template>');
+check($r2WithEnd === 'syntax-error 1:30', 'R2 stack body with its end tag still checked', var_export($r2WithEnd, true));
+
 
 // ---- Re-render one compiled template (blocks + files + $app) twice --------
 

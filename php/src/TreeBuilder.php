@@ -412,6 +412,20 @@ final class TreeBuilder
             }
         }
 
+        // §5.7: a stack's body must be only whitespace (§6); any other character
+        // (including a {{) is a syntax-error at that character, also if the end tag
+        // is missing. Checked on the raw bytes before children are parsed, exactly
+        // as for data-zt-html, so a tag that breaks off later can't hide it (§3).
+        if ($stackDir !== null && !$noContent) {
+            $j = $t['end'];
+            while ($j < $this->len && Scanner::ws($this->s[$j])) {
+                $j++;
+            }
+            if ($j < $this->len && !$this->isMatchingEndTag($j, $lname)) {
+                $this->err('syntax-error', $j, 'data-zt-stack body must be whitespace');
+            }
+        }
+
         // Slot ownership: the innermost fragment/snippet around it (or on its
         // element), else the file (§5.6). Push this block before reading children.
         $pushedBlock = false;
@@ -495,19 +509,6 @@ final class TreeBuilder
                     $this->errors[] = $e;
                 }
                 $mergeBody = $r['value'];
-            }
-        }
-
-        // §5.7: a stack's body must be only whitespace (§6); any other character
-        // (including a {{) is a syntax-error at that character.
-        if ($stackDir !== null) {
-            $cs = $t['end'];
-            $ce = $endTag !== null ? $endTag['start'] : $t['end'];
-            for ($j = $cs; $j < $ce; $j++) {
-                if (!Scanner::ws($this->s[$j])) {
-                    $this->err('syntax-error', $j, 'data-zt-stack body must be whitespace');
-                    break;
-                }
             }
         }
 
