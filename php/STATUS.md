@@ -2,6 +2,15 @@
 
 Implements ztml spec **0.1.0**. Suite: 461 cases in 34 groups.
 
+**Stopped at the slice 4 boundary for context budget.** Slices 1–4 are complete
+and committed; the working tree is clean. Slice 5 (conditions, loops,
+whitespace) is the next work: it needs a tree AST (directive elements, sibling
+chains, `for`/`forloop`, the element unit rule, nesting and svg/math context
+checks, attribute stripping, `<template>` unwrapping). The §5.2 rules and all
+`directive`/`if`/`for`/`whitespace` cases have been read; the current flat AST
+(raw/interp/attrvalue) must become a tree. Slice 6 then adds `bind`, `class`,
+`html`, `json` and the §8.5 JavaScript check.
+
 ## Slices
 
 1. **Done** — test runner, JSON decoder (§4.1), values, `{{ name }}`, `@props`,
