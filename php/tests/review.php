@@ -274,6 +274,21 @@ checkCase('H4 normal wrong-arity still reported', '{{ 1 | minus: 1, 2 }}',
 checkCase('H4 normal unknown-filter still reported', '{{ 1 | nope }}',
     $empty, 'strict', null, 'unknown-filter 1:8');
 
+// ---- H5. Clarified in 0.3.0-draft (§5.2, §5.3, §5.4) -------------------------
+
+checkCase('H5 form feed before @ is an ordinary comment', "<!--\f@props x -->",
+    $empty, 'strict', "<!--\f@props x -->", null);
+checkCase('H5 @props1 is an unknown statement', '<!-- @props1 -->',
+    $empty, 'strict', null, 'syntax-error 1:6');
+checkCase('H5 @props_x is an unknown statement', '<!-- @props_x -->',
+    $empty, 'strict', null, 'syntax-error 1:6');
+checkCase('H5 chain place before missing value', '<b data-zt-elsif></b>',
+    $empty, 'strict', null, 'invalid-directive 1:4');
+checkCase('H5 non-orphan elsif without value still syntax-error', '<b data-zt-if="true">x</b><b data-zt-elsif></b>',
+    $empty, 'strict', null, 'syntax-error 1:30');
+checkCase('H5 special-content error does not hide unclosed element', '<b data-zt-if="true"><script><!--</script>',
+    $empty, 'strict', null, 'syntax-error 1:1');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

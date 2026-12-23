@@ -5,14 +5,22 @@ all 461 original cases pass, plus the beyond-suite engine tests. `main` (spec
 0.3.0-draft, 907 cases in 43 groups) has been merged into `php` with no conflicts.
 The 0.3.0-draft audit is written in `php/GAPS.md` ("Audit of 0.3.0-draft").
 
-Current suite: **533 passed, 374 failed (907 cases)**. The failures are the
-0.2.0/0.3.0 features not yet implemented (app, assign, fill, fragment, json-merge,
-json-script, layout, render, slot, snippet — slices 7–9) plus a few settled-rule
-fixes in groups the engine already supports (statement-comment, directive, and the
-non-default props cases), which are step 4.
+Current suite: **537 passed, 370 failed (907 cases)**. Every case that fails for a
+reason other than a missing 0.2.0/0.3.0 feature now passes (step 4 done). The 370
+failures are all the not-yet-implemented features — app, assign, fill, fragment,
+json-merge, json-script, layout, render, slot, snippet (slices 7–9) — plus
+`statement-comment/form-feed-in-statement` and the 11 `props` default/`@assign`
+cases, which need `@assign`/defaults from slice 7.
 
 **Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
-suite run after each. H5 is handled with the merged spec (step 4).
+suite run after each. H5 is applied with the merged spec (step 4).
+
+**Transitional version note.** `SPEC_VERSION` is still `0.1.0` — the last released
+version the engine fully implements (all 461 original cases still pass). The
+worktree's `VERSION` is now `0.3.0-draft`, so the engine test "SPEC_VERSION matches
+VERSION file" fails until slices 7–9 are done and the constant moves to the draft
+(with its commit, per PORTING.md). This is the one expected engine-test failure at
+this stopping point; it is not hidden.
 
 **The slice 1–6 review (`ztml-php-review.md`) has been applied in full**, in the
 order it gave: F1 (security) first, then E, B, C, the rest of F, A, and the
@@ -143,6 +151,25 @@ spec merge (step 4), not here.
   error in the input or in another filter's arguments does not suppress this
   filter's note (an earlier real arity error still wins). Applied to
   interpolations, directive values and `for` clauses alike.
+
+## Step 4 — new cases for features already implemented (0.3.0-draft)
+
+- **H5 / §5.3 statement comments:** whitespace in a statement comment is now
+  space/tab/CR/LF only (a form feed before the `@` makes it an ordinary comment;
+  a form feed between parts is not skipped), and the statement name is read as a
+  whole `word`, so `@props1` / `@props_x` are unknown statements (`syntax-error`
+  at the `@`). `Scanner::stmtWs` is the §5.3 set; HTML tag scanning still uses the
+  §6 set (with FF).
+- **H5 / §5.2 chain placement before value:** at one attribute name an
+  `invalid-directive` (combination or chain placement) now wins over a value
+  `syntax-error`, so `<b data-zt-elsif></b>` is `invalid-directive 1:4`. A
+  non-orphan `elsif` without a value is still a `syntax-error`.
+- The other H5 items were already covered by G1–G4 (special-content error vs
+  unclosed element, `unknown-filter` after all arguments parse).
+- Every H5 example is a regression test in `php/tests/review.php` (83 checks).
+- Still failing here only because they need slice 7: `statement-comment/
+  form-feed-in-statement` (uses `@assign`) and the 11 `props` default/`@assign`
+  cases.
 
 ### G2 audit: every place PHP could compare/convert a string on its own
 

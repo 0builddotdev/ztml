@@ -94,6 +94,12 @@ final class Scanner
         return $c === ' ' || $c === "\t" || $c === "\n" || $c === "\f" || $c === "\r";
     }
 
+    /** Whitespace in a statement comment (§5.3): spaces, tabs, CR and LF; not FF. */
+    private static function stmtWs(string $c): bool
+    {
+        return $c === ' ' || $c === "\t" || $c === "\n" || $c === "\r";
+    }
+
     private static function letter(string $c): bool
     {
         return ($c >= 'A' && $c <= 'Z') || ($c >= 'a' && $c <= 'z');
@@ -419,7 +425,7 @@ final class Scanner
     {
         $n = strlen($content);
         for ($j = 0; $j < $n; $j++) {
-            if (!self::ws($content[$j])) {
+            if (!self::stmtWs($content[$j])) {
                 return $j;
             }
         }
@@ -461,12 +467,13 @@ final class Scanner
 
     private function statementComment(string $content, int $contentStart, int $atOffset, int $delimStart): void
     {
-        // The @ must be followed directly by a statement name. The name is
-        // checked before the place of @props (§5.3; review A4).
+        // The @ must be followed directly by a statement name, read as a whole
+        // word (§5.3, §5.4), so @props1 / @props_x are unknown statements. The
+        // name is checked before the place of @props (§5.3; review A4).
         $j = $atOffset + 1 - $contentStart; // index into content after '@'
         $nameStart = $j;
         $cn = strlen($content);
-        while ($j < $cn && self::letter($content[$j])) {
+        while ($j < $cn && $this->identChar($content[$j])) {
             $j++;
         }
         $name = substr($content, $nameStart, $j - $nameStart);
@@ -526,9 +533,10 @@ final class Scanner
         }
     }
 
+    /** Skip statement-comment whitespace (§5.3: no form feed) in [$pos, $end). */
     private function skipWsAt(int $pos, int $end): int
     {
-        while ($pos < $end && self::ws($this->s[$pos])) {
+        while ($pos < $end && self::stmtWs($this->s[$pos])) {
             $pos++;
         }
         return $pos;

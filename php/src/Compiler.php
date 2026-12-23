@@ -37,6 +37,16 @@ final class Compiler
                 if ($b['code'] === 'invalid-interpolation' && $a['code'] === 'syntax-error') {
                     return 1;
                 }
+                // Directive validity (combination and chain placement) is checked
+                // before the directive's = and value (§5.2), so an
+                // invalid-directive wins over a value syntax-error at the same
+                // attribute name (review H5: orphan elsif without a value).
+                if ($a['code'] === 'invalid-directive' && $b['code'] === 'syntax-error') {
+                    return -1;
+                }
+                if ($b['code'] === 'invalid-directive' && $a['code'] === 'syntax-error') {
+                    return 1;
+                }
                 return 0;
             });
             $first = $errors[0];
