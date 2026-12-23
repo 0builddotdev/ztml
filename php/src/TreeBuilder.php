@@ -96,6 +96,10 @@ final class TreeBuilder
     /** Parse an interpolation's expression in the given scope (§5.4). */
     private function interpNode(array $interp, array $decls): array
     {
+        if (isset($interp['node'])) {
+            return ['kind' => 'interp', 'node' => $interp['node'], 'off' => $interp['off'],
+                'attrName' => $interp['attrName']];
+        }
         $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls);
         $r = $expr->parse();
         foreach ($r['errors'] as $e) {
@@ -103,6 +107,26 @@ final class TreeBuilder
         }
         return ['kind' => 'interp', 'node' => $r['node'], 'off' => $r['startOff'],
             'attrName' => $interp['attrName']];
+    }
+
+    /** Pre-parse a start tag's interpolations so checks can use their nodes. */
+    private function parseStartInterps(array &$t, array $decls): void
+    {
+        foreach ($t['interps'] as &$interp) {
+            $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls);
+            $r = $expr->parse();
+            $syntaxError = false;
+            foreach ($r['errors'] as $e) {
+                $this->errors[] = $e;
+                if ($e['code'] === 'syntax-error') {
+                    $syntaxError = true;
+                }
+            }
+            $interp['node'] = $r['node'];
+            $interp['off'] = $r['startOff'];
+            $interp['syntaxError'] = $syntaxError;
+        }
+        unset($interp);
     }
 
     /**
@@ -214,6 +238,7 @@ final class TreeBuilder
             $this->err('syntax-error', $endTag['start'], '"<" directly before </template>');
         }
 
+        $this->parseStartInterps($t, $innerDecls);
         return $this->buildElementNode($t, $dirs, $isDirective, $isTemplate,
             $children, $endTag, $innerDecls, $forDir, $htmlDir);
     }
@@ -266,11 +291,7 @@ final class TreeBuilder
         [$uStart, $uEnd] = $this->scanner->unit($start, $end);
         $wholeLine = ($uStart !== $start || $uEnd !== $end);
 
-        $removedAttrs = [];
-        foreach ($dirs as $d) {
-            $removedAttrs[] = $d['attr'];
-        }
-        $stripped = $this->stripStartTag($t, $removedAttrs, $innerDecls);
+        $startPlan = $this->buildStartPlan($t, $dirs, $innerDecls);
 
         $node = [
             'kind' => 'element', 'lname' => $t['lname'], 'isTemplate' => $isTemplate,
@@ -280,7 +301,7 @@ final class TreeBuilder
             'condExpr' => $condDir !== null ? $condDir['expr'] : null,
             'branchAttrOff' => $branchAttrOff,
             'forDir' => $forDir, 'htmlDir' => $htmlDir,
-            'stripped' => $stripped, 'children' => $children,
+            'startPlan' => $startPlan, 'children' => $children,
             'endTag' => $endTag, 'void' => $t['void'],
             'contentStart' => $t['end'],
             'contentEnd' => $endTag !== null ? $endTag['start'] : $t['end'],
@@ -540,6 +561,114 @@ final class TreeBuilder
     }
 
     /**
+     * Build the start-tag plan for a directive element (§5.2). bind/class are
+     * kept as render-time slots; control-flow and html directives are removed.
+     * The Renderer assembles the plan because the data decides which bind/class
+     * attributes are left and how they are spaced.
+     */
+    private function buildStartPlan(array $t, array $dirs, array $decls): array
+    {
+        $attrEnd = static fn(array $a): int => $a['hasEquals']
+            ? ($a['quote'] !== '' ? $a['valueEnd'] + 1 : $a['valueEnd'])
+            : $a['nameEnd'];
+        $dirByStart = [];
+        $removedIdx = [];
+        foreach ($dirs as $d) {
+            $dirByStart[$d['attr']['nameStart']] = $d;
+            if (!in_array($d['kind'], ['bind', 'class'], true)) {
+                $removedIdx[$d['attr']['nameStart']] = true;
+            }
+        }
+        // Attribute escaping checks (§8.2–8.5) for the kept static attributes.
+        $ri = [];
+        foreach ($t['attrs'] as $i => $attr) {
+            if (isset($removedIdx[$attr['nameStart']])) {
+                $ri[$i] = true;
+            }
+        }
+        [$spans, $consumed] = $this->attributeSpans($t, $ri, $decls);
+
+        $items = [];
+        $prevEnd = $t['nameEnd'];
+        $hasStaticClass = false;
+        foreach ($t['attrs'] as $attr) {
+            $sep = [$prevEnd, $attr['nameStart']];
+            $lower = strtolower($attr['name']);
+            if (isset($dirByStart[$attr['nameStart']])) {
+                $d = $dirByStart[$attr['nameStart']];
+                if ($d['kind'] === 'bind') {
+                    $items[] = ['sep' => $sep, 'kind' => 'bind', 'target' => $d['target'],
+                        'expr' => $d['expr'], 'exprOff' => $d['exprOff']];
+                } elseif ($d['kind'] === 'class') {
+                    $items[] = ['sep' => $sep, 'kind' => 'class', 'expr' => $d['expr'], 'exprOff' => $d['exprOff']];
+                } else {
+                    $items[] = ['sep' => $sep, 'kind' => 'removed'];
+                }
+            } else {
+                if ($lower === 'class') {
+                    $hasStaticClass = true;
+                }
+                $valueInterps = [];
+                if ($attr['hasEquals'] && $attr['quote'] !== '') {
+                    foreach ($t['interps'] as $interp) {
+                        if ($interp['start'] >= $attr['valueStart'] && $interp['end'] <= $attr['valueEnd']) {
+                            $valueInterps[] = $interp;
+                        }
+                    }
+                }
+                $items[] = ['sep' => $sep, 'kind' => 'static', 'isClass' => $lower === 'class',
+                    'name' => $attr['name'], 'hasEquals' => $attr['hasEquals'],
+                    'valueStart' => $attr['valueStart'], 'valueEnd' => $attr['valueEnd'],
+                    'valueInterps' => $valueInterps,
+                    'nodes' => $this->staticAttrNodes($t, $attr, $decls, $spans, $consumed)];
+            }
+            $prevEnd = $attrEnd($attr);
+        }
+        return ['head' => [$t['start'], $t['nameEnd']], 'items' => $items,
+            'tail' => [$prevEnd, $t['end']], 'hasStaticClass' => $hasStaticClass];
+    }
+
+    /** The nodes of one kept static attribute (raw bytes, {{ }}, URL/CSS spans). */
+    private function staticAttrNodes(array $t, array $attr, array $decls, array $spans, array $consumed): array
+    {
+        $a = $attr['nameStart'];
+        $b = $attr['hasEquals'] ? ($attr['quote'] !== '' ? $attr['valueEnd'] + 1 : $attr['valueEnd']) : $attr['nameEnd'];
+        $events = [];
+        foreach ($spans as $span) {
+            if ($span['start'] >= $a && $span['end'] <= $b) {
+                $events[] = ['start' => $span['start'], 'end' => $span['end'], 'span' => $span];
+            }
+        }
+        if ($attr['hasEquals'] && $attr['quote'] !== '') {
+            foreach ($t['interps'] as $interp) {
+                if ($interp['start'] >= $attr['valueStart'] && $interp['end'] <= $attr['valueEnd']
+                    && !isset($consumed[$interp['start']])) {
+                    $events[] = ['start' => $interp['start'], 'end' => $interp['end'], 'interp' => $interp];
+                }
+            }
+        }
+        usort($events, static fn(array $x, array $y): int => $x['start'] <=> $y['start']);
+        $nodes = [];
+        $cursor = $a;
+        foreach ($events as $ev) {
+            if ($ev['start'] > $cursor) {
+                $nodes[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $ev['start']];
+            }
+            if (isset($ev['span'])) {
+                $nodes[] = ['kind' => 'attrvalue', 'check' => $ev['span']['check'],
+                    'renderCheck' => $ev['span']['renderCheck'], 'parts' => $ev['span']['parts']];
+            } else {
+                $nodes[] = $this->interpNode($ev['interp'], $decls);
+            }
+            $cursor = $ev['end'];
+        }
+        if ($cursor < $b) {
+            $nodes[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $b];
+        }
+        return $nodes;
+    }
+
+    /**
      * Attribute-value spans (URL/CSS) for kept attributes (§8.2–8.4). Returns
      * [spans, consumed] where consumed maps interp start offsets already in a span.
      *
@@ -569,6 +698,12 @@ final class TreeBuilder
                 continue;
             }
             $check = AttributeCheck::classify($attr['name'], $t['lname']);
+            if ($check === 'js') {
+                foreach (JsCheck::check($this->src, $vs, $ve, $attrInterps) as $e) {
+                    $this->errors[] = $e;
+                }
+                continue;
+            }
             if ($check === 'srcdoc' || $check === 'animate') {
                 $this->err('invalid-interpolation', $attrInterps[0]['start'], '{{ }} not allowed in ' . $attr['name']);
                 continue;

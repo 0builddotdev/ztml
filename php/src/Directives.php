@@ -91,7 +91,7 @@ final class Directives
                 $target = $d['target'];
                 $tlower = strtolower($target);
                 if ($target === '' || str_starts_with($tlower, 'data-zt-')
-                    || AttributeCheck::bindForbidden($target)) {
+                    || AttributeCheck::bindForbidden($target, $lname)) {
                     $errors[] = self::err('invalid-directive', $nameOff, 'invalid bind target: ' . $target);
                 }
                 if ($isTemplate) {

@@ -40,10 +40,10 @@ final class AttributeCheck
     }
 
     /** Whether a `data-zt-bind:<name>` target is forbidden (§8.2, §5.2). */
-    public static function bindForbidden(string $name): bool
+    public static function bindForbidden(string $name, string $element): bool
     {
-        $check = self::classify($name, '');
-        return $check === 'js' || $check === 'srcdoc' || $check === 'css';
+        $check = self::classify($name, $element);
+        return $check === 'js' || $check === 'srcdoc' || $check === 'css' || $check === 'animate';
     }
 
     /**

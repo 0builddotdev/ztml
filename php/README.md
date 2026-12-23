@@ -12,11 +12,11 @@ A PHP engine for the [ztml](../README.md) template language, written from
 
 ## Extensions
 
-Core PHP only is used so far (PCRE is always available). The `round` filter
-(§5.5) needs exact decimal arithmetic on a double's exact value; it will use
-**bcmath** (slice 3). `intl`/`mbstring` are deliberately *not* used for case
-mapping: §5.5 pins Unicode 17.0, and the tables are generated from the official
-Unicode 17.0 data files (slice 3, generator committed under `php/tools`).
+Core PHP is used (PCRE is always available). The `round` filter (§5.5) needs
+exact decimal arithmetic on a double's exact value and uses **bcmath**.
+`intl`/`mbstring` are deliberately *not* used for case mapping: §5.5 pins
+Unicode 17.0, and the tables are generated from the official Unicode 17.0 data
+files (generator committed under `php/tools`).
 
 ## Public API
 
@@ -78,6 +78,14 @@ The runner reads files as raw bytes, decodes `data.json` with `Ztml\Json` (the
 decoder users get), compares output bytes or the `"code line:column"` error
 form, fails if it finds no cases, prints passed/failed counts per group, and
 exits non-zero if any case fails.
+
+Beyond the suite, engine tests cover host binding, re-rendering one compiled
+template with different data, and random input that must never raise a PHP
+error or warning:
+
+```sh
+php php/tests/engine/run.php
+```
 
 ## Layout
 

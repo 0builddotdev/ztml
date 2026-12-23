@@ -261,15 +261,241 @@ final class Renderer
         return $out;
     }
 
-    /** The rendered element: stripped start tag + content + end tag. */
+    /** The rendered element: assembled start tag + content + end tag. */
     private function elementInner(array $node, array $scope): string
     {
-        $out = $this->renderNodes($node['stripped'], $scope);
+        $out = $this->renderStartPlan($node['startPlan'], $node['lname'], $scope);
         $out .= $this->elementContent($node, $scope);
         if ($node['endTag'] !== null) {
             $out .= $this->rawBytes($node['endTag']['start'], $node['endTag']['end']);
         }
         return $out;
+    }
+
+    /**
+     * Assemble a directive element's start tag (§5.2). The data decides which
+     * bind/class attributes are left; removed directives are stripped with the
+     * whitespace rule, and boolean bind attributes get a separating space.
+     */
+    private function renderStartPlan(array $plan, string $lname, array $scope): string
+    {
+        $items = $plan['items'];
+        $n = count($items);
+        // Evaluate kept attributes left to right (§5.2 evaluation order). A
+        // static class attribute evaluates data-zt-class immediately after it;
+        // without a static class, data-zt-class is evaluated at its own position.
+        $text = [];
+        $boolean = [];
+        $removed = [];
+        $classDir = null;
+        foreach ($items as $item) {
+            if ($item['kind'] === 'class') {
+                $classDir = $item;
+            }
+        }
+        foreach ($items as $i => $item) {
+            $boolean[$i] = false;
+            if ($item['kind'] === 'removed') {
+                $removed[$i] = true;
+                $text[$i] = '';
+            } elseif ($item['kind'] === 'static') {
+                $removed[$i] = false;
+                if ($item['isClass'] && $classDir !== null) {
+                    // Replace the static class in place with the merged tokens.
+                    $tokens = $this->staticClassTokens($item, $scope);
+                    $v = $this->evalClass($classDir, $scope);
+                    $mapTokens = $v instanceof ZtmlMap ? $this->mapClassTokens($v) : [];
+                    $tokens = $this->mergeTokens($tokens, $mapTokens);
+                    $text[$i] = $item['name'] . '="' . implode(' ', $tokens) . '"';
+                } else {
+                    $text[$i] = $this->renderNodes($item['nodes'], $scope);
+                }
+            } elseif ($item['kind'] === 'bind') {
+                $emit = $this->evalBind($item, $lname, $scope);
+                if ($emit === null) {
+                    $removed[$i] = true;
+                    $text[$i] = '';
+                } else {
+                    $removed[$i] = false;
+                    $text[$i] = $emit['text'];
+                    $boolean[$i] = $emit['boolean'];
+                }
+            } elseif ($item['kind'] === 'class') {
+                if ($plan['hasStaticClass']) {
+                    $removed[$i] = true; // merged into the static class
+                    $text[$i] = '';
+                } else {
+                    $v = $this->evalClass($item, $scope);
+                    $mapTokens = $v instanceof ZtmlMap ? $this->mapClassTokens($v) : [];
+                    if ($mapTokens !== []) {
+                        $removed[$i] = false;
+                        $text[$i] = 'class="' . implode(' ', $mapTokens) . '"';
+                    } else {
+                        $removed[$i] = true;
+                        $text[$i] = '';
+                    }
+                }
+            }
+        }
+
+        // Stripping (§5.2): a run of removed items drops its own separators and
+        // the separator before it when whitespace or '>' follows the run.
+        $dropSep = [];
+        $i = 0;
+        while ($i < $n) {
+            if (!$removed[$i]) {
+                $i++;
+                continue;
+            }
+            $j = $i;
+            while ($j + 1 < $n && $removed[$j + 1]) {
+                $j++;
+            }
+            // Byte directly after the run.
+            $after = $j + 1 < $n ? $items[$j + 1]['sep'][0] : $plan['tail'][0];
+            $follows = $after < $plan['tail'][1] && (Scanner::ws($this->src->text[$after]) || $this->src->text[$after] === '>');
+            if ($follows) {
+                $dropSep[$i] = true;
+            }
+            for ($k = $i + 1; $k <= $j; $k++) {
+                $dropSep[$k] = true; // separators between removed items
+            }
+            $i = $j + 1;
+        }
+
+        // Assemble. A boolean bind attribute needs a space before the next
+        // output byte unless that byte is whitespace, '/' or '>'.
+        $out = $this->rawBytes($plan['head'][0], $plan['head'][1]);
+        $pendingBoolean = false;
+        $append = function (string $s) use (&$out, &$pendingBoolean): void {
+            if ($s === '') {
+                return;
+            }
+            if ($pendingBoolean) {
+                $c = $s[0];
+                if (!Scanner::ws($c) && $c !== '/' && $c !== '>') {
+                    $out .= ' ';
+                }
+                $pendingBoolean = false;
+            }
+            $out .= $s;
+        };
+        for ($i = 0; $i < $n; $i++) {
+            if ($removed[$i]) {
+                // At the start of a removed run, a kept before-separator stays.
+                $runStart = $i === 0 || !$removed[$i - 1];
+                if ($runStart && !isset($dropSep[$i])) {
+                    $append($this->rawBytes($items[$i]['sep'][0], $items[$i]['sep'][1]));
+                }
+                continue;
+            }
+            if (!isset($dropSep[$i])) {
+                $append($this->rawBytes($items[$i]['sep'][0], $items[$i]['sep'][1]));
+            }
+            $append($text[$i]);
+            $pendingBoolean = $boolean[$i];
+        }
+        $tail = $this->rawBytes($plan['tail'][0], $plan['tail'][1]);
+        if ($pendingBoolean && $tail !== '' && !Scanner::ws($tail[0]) && $tail[0] !== '/' && $tail[0] !== '>') {
+            $out .= ' ';
+        }
+        $out .= $tail;
+        return $out;
+    }
+
+    /** Evaluate a class directive: map or nil, else type-error (§5.2). */
+    private function evalClass(array $item, array $scope): mixed
+    {
+        $v = $this->eval($item['expr'], $scope);
+        if ($v === null || $v instanceof ZtmlMap) {
+            return $v;
+        }
+        throw $this->src->error('type-error', $item['exprOff'], 'data-zt-class needs a map or nil');
+    }
+
+    /** Evaluate a bind directive: null when omitted, else the attribute text. */
+    private function evalBind(array $item, string $lname, array $scope): ?array
+    {
+        $v = $this->eval($item['expr'], $scope);
+        if ($v === null || $v === false) {
+            return null;
+        }
+        if ($v === true) {
+            return ['text' => $item['target'], 'boolean' => true];
+        }
+        if (is_string($v) || is_float($v)) {
+            $printed = is_string($v) ? $v : Number::toString($v);
+            if (AttributeCheck::classify($item['target'], $lname) === 'url') {
+                if (AttributeCheck::valueRefused(AttributeCheck::detectScheme($printed, []))) {
+                    $printed = 'about:invalid#ztml';
+                }
+            }
+            return ['text' => $item['target'] . '="' . Escape::html($printed) . '"', 'boolean' => false];
+        }
+        throw $this->src->error('type-error', $item['exprOff'], 'data-zt-bind needs a scalar value');
+    }
+
+    /** Tokens of a static class attribute's rendered value (§5.2 Classes). */
+    private function staticClassTokens(array $item, array $scope): array
+    {
+        if (!$item['hasEquals']) {
+            return [];
+        }
+        $vs = $item['valueStart'];
+        $ve = $item['valueEnd'];
+        $value = '';
+        $cursor = $vs;
+        foreach ($item['valueInterps'] as $interp) {
+            $value .= str_replace('"', '&#34;', $this->rawBytes($cursor, $interp['start']));
+            $value .= $this->asString($this->eval($interp['node'], $scope), $interp, true);
+            $cursor = $interp['end'];
+        }
+        $value .= str_replace('"', '&#34;', $this->rawBytes($cursor, $ve));
+        return $this->splitTokens($value);
+    }
+
+    /** Truthy map entries' keys split on whitespace and escaped (§5.2). */
+    private function mapClassTokens(ZtmlMap $map): array
+    {
+        $tokens = [];
+        foreach ($map->entries() as [$key, $value]) {
+            if (Value::truthy($value)) {
+                foreach ($this->splitTokens($key) as $piece) {
+                    $tokens[] = Escape::html($piece);
+                }
+            }
+        }
+        return $tokens;
+    }
+
+    /** Split on runs of §6 whitespace, keeping the first occurrence of each. */
+    private function splitTokens(string $s): array
+    {
+        $tokens = [];
+        $seen = [];
+        foreach (preg_split('/[ \t\n\f\r]+/', $s, -1, PREG_SPLIT_NO_EMPTY) as $p) {
+            if (!isset($seen[$p])) {
+                $seen[$p] = true;
+                $tokens[] = $p;
+            }
+        }
+        return $tokens;
+    }
+
+    /** Append tokens not already present, in order (§5.2). */
+    private function mergeTokens(array $base, array $extra): array
+    {
+        $seen = [];
+        foreach ($base as $t) {
+            $seen[$t] = true;
+        }
+        foreach ($extra as $t) {
+            if (!isset($seen[$t])) {
+                $seen[$t] = true;
+                $base[] = $t;
+            }
+        }
+        return $base;
     }
 
     /** The element content: data-zt-html raw string, or the rendered children. */
