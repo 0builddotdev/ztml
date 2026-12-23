@@ -41,18 +41,21 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Print(output)
+	fmt.Print(output.HTML)
+	for _, s := range output.Stacks {
+		fmt.Fprintf(os.Stderr, "not in the output, because there is no stack %s:\n%s\n", s.Name, s.HTML)
+	}
 }
 
-func render(templateFile, dataFile string) (string, error) {
+func render(templateFile, dataFile string) (ztml.Result, error) {
 	data, err := readJSON(dataFile)
 	if err != nil {
-		return "", err
+		return ztml.Result{}, err
 	}
 	app := ztml.NewMap()
 	if *appFile != "" {
 		if app, err = readJSON(*appFile); err != nil {
-			return "", err
+			return ztml.Result{}, err
 		}
 	}
 	folder := *root
@@ -61,17 +64,17 @@ func render(templateFile, dataFile string) (string, error) {
 	}
 	path, err := filepath.Rel(folder, templateFile)
 	if err != nil {
-		return "", err
+		return ztml.Result{}, err
 	}
 	path, isHTML := strings.CutSuffix(filepath.ToSlash(path), ".html")
 	if !isHTML || strings.HasPrefix(path, "../") {
-		return "", errors.New(templateFile + " must be an .html file in " + folder)
+		return ztml.Result{}, errors.New(templateFile + " must be an .html file in " + folder)
 	}
 
 	options := ztml.Options{Files: os.DirFS(folder), AppKeys: app.Keys()}
 	tmpl, err := options.CompileFile(path)
 	if err != nil {
-		return "", err
+		return ztml.Result{}, err
 	}
 	mode := ztml.Strict
 	if *lax {

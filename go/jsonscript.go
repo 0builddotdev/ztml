@@ -63,7 +63,7 @@ func (r *renderer) jsonScript(script *jsonScript) error {
 		}
 		value = mergeJSON(script.body, patch)
 	}
-	writeJSON(&r.out, value)
+	writeJSON(r.out, value)
 	return nil
 }
 

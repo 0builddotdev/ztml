@@ -296,7 +296,8 @@ type attribute struct {
 func (a attribute) isDirective() bool {
 	switch a.name {
 	case "data-zt-class", "data-zt-html", "data-zt-fragment", "data-zt-snippet", "data-zt-render",
-		"data-zt-slot", "data-zt-fill", "data-zt-json", "data-zt-json-merge":
+		"data-zt-slot", "data-zt-fill", "data-zt-json", "data-zt-json-merge",
+		"data-zt-once", "data-zt-push", "data-zt-stack":
 		return true
 	}
 	return a.isControlFlow() || strings.HasPrefix(a.name, bindPrefix)

@@ -26,7 +26,7 @@ func TestAppIsPerRender(t *testing.T) {
 			data.Set("n", float64(i))
 			app.Set("user", fmt.Sprint(i))
 			want := fmt.Sprintf("<p>%d=%d</p>", i, i)
-			if got, err := tmpl.Render(data, app, Strict); err != nil || got != want {
+			if got, err := tmpl.Render(data, app, Strict); err != nil || got.HTML != want {
 				t.Errorf("got %q, %v, want %q", got, err, want)
 			}
 		})
@@ -40,7 +40,7 @@ func TestAppWithoutValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := tmpl.Render(nil, nil, Strict); err != nil || got != "[]" {
+	if got, err := tmpl.Render(nil, nil, Strict); err != nil || got.HTML != "[]" {
 		t.Errorf("got %q, %v", got, err)
 	}
 }

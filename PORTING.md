@@ -70,6 +70,9 @@ Run the suite from the first day, and work through one group at a time.
     restore all of them afterwards.
 14. **JSON scripts** (§7.2). The JSON in the template needs a decoder that reports the
     position of a mistake. If you write one for §4.1, use it for both.
+15. **Once and stacks** (§5.7). Keep the used keys and the pushed content in the render,
+    never in the template. A stack can stand before its pushes, so remember where it is
+    in the output and put its content in at the end.
 
 ## The conformance suite
 
@@ -83,9 +86,10 @@ Each case is a folder, `tests/<group>/<case>/`:
 | Other `.html` files | Files that the template renders. `ui/table.html` has the path `ui/table`. |
 | `meta.json` | `mode` is `"strict"` or `"lax"`. If there is a `block`, render that fragment or snippet instead of the whole template. |
 | `expected.html` | The exact output, if the case succeeds |
+| `expected-stacks.json` | Optional, next to `expected.html`. What was pushed to stacks that aren't in the output (§5.7). |
 | `expected-error.txt` | The error as `code line:column`, if it fails. A path follows if the error is in another file: `code line:column ui/table`. |
 
-A case has exactly one of the two `expected` files. A runner does this:
+A case has either `expected.html` or `expected-error.txt`. A runner does this:
 
 ```
 for each case:
@@ -96,7 +100,8 @@ for each case:
     if result is an error:
         compare "code line:column" (+ " path") + newline with expected-error.txt
     else:
-        compare the output with expected.html
+        compare the output with expected.html,
+        and the stacks that are left with expected-stacks.json, or with none
 ```
 
 Make sure your runner:

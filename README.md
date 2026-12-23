@@ -3,7 +3,7 @@
 **HTML templates that give the same output in every language.**
 
 ztml is a server-side template language. Templates are plain `.html` files, data is
-your own variables, and a [spec](SPEC.md) with [913 tests](tests) defines every result. Switch
+your own variables, and a [spec](SPEC.md) with [1,053 tests](tests) defines every result. Switch
 backends and keep your views.
 
 ```html
@@ -72,8 +72,11 @@ page, err := options.CompileFile("posts/index") // views/posts/index.html
 posts := []Post{{1, "First"}}
 app := map[string]any{"user": user} // for $app
 
-html, err := page.Render(map[string]any{"posts": posts}, app, ztml.Strict)          // the whole page
-html, err = page.RenderBlock("post-row", map[string]any{"post": posts[0]}, app, ztml.Strict) // one fragment
+out, err := page.Render(map[string]any{"posts": posts}, app, ztml.Strict) // the whole page
+fmt.Println(out.HTML)
+
+out, err = page.RenderBlock("post-row", map[string]any{"post": posts[0]}, app, ztml.Strict) // one fragment
+fmt.Println(out.HTML, out.Stacks)
 ```
 
 Compile once and render as often as you like, also at the same time. Structs, slices,
@@ -219,6 +222,30 @@ between them: ordinary comments count as output.
 Fills also work inside a `data-zt-render` element. A slot can hand data back:
 `data-zt-slot="row, item: post"` is filled by `data-zt-fill="row, item"`.
 
+### Stacks and once
+
+A component can add its script to the `<head>`, however deep in the page it is:
+
+```html
+<!-- in the layout -->
+<head>
+  <template data-zt-stack="scripts"></template>
+</head>
+
+<!-- in ui/date-picker.html -->
+<template data-zt-push="scripts" data-zt-once="date-picker">
+  <script src="/date-picker.js"></script>
+</template>
+<input class="date">
+```
+
+- `data-zt-once` renders an element only the first time, so ten date pickers add one
+  script. It works without a stack too.
+- When you render only a fragment, there is no `<head>`. Your code then gets what was
+  pushed in `out.Stacks`, and can add it to the response.
+- Name them freely, but a misspelled stack name isn't an error: its content also ends up in
+  `out.Stacks`.
+
 ### Data for JavaScript
 
 ```html
@@ -266,8 +293,8 @@ The exact rules are in [SPEC.md §8](SPEC.md#8-escaping).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.3.0-draft | 913 of 913 |
-| [PHP](php) | 0.3.0-draft | 913 of 913 |
+| [Go](go) | 0.3.0-draft | 1,053 of 1,053 |
+| [PHP](php) | 0.3.0-draft at `4a88624` | 913 of 913. Stacks, once and the newest rules are next. |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 

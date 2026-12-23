@@ -11,8 +11,9 @@ import (
 // a chain of one.
 type branch struct {
 	loop   *loop
-	cond   expr // nil if there is none
-	negate bool // data-zt-unless
+	cond   expr   // nil if there is none
+	negate bool   // data-zt-unless
+	once   string // the key of data-zt-once, or ""
 	nodes  []node
 }
 
@@ -91,6 +92,13 @@ func (c *compiler) chain(i int) (int, error) {
 				continue // nothing is output here
 			}
 			b.nodes = []node{{call: &call{target: block, args: d.args}}}
+		}
+		if d.stack != nil {
+			b.nodes = []node{{stack: d.stack}}
+		}
+		if d.push != nil {
+			d.push.nodes = c.nodes
+			b.nodes = []node{{push: d.push}}
 		}
 		if d.fill != nil {
 			d.fill.nodes = c.nodes
@@ -217,6 +225,10 @@ func (c *compiler) content(e element, d *directives) error {
 	if d.html != nil {
 		return c.rawHTML(e, *d.html)
 	}
+	if d.stack != nil {
+		_, err := c.emptyContent(e, "data-zt-stack")
+		return err
+	}
 	if d.render != nil {
 		c.caller = &caller{d.render, c.scope}
 	}
@@ -270,6 +282,8 @@ type directives struct {
 	render *call
 	slot   *slot
 	fill   *fill
+	push   *push
+	stack  *stack
 
 	block     *block // data-zt-fragment or data-zt-snippet
 	isSnippet bool
@@ -332,6 +346,18 @@ func (c *compiler) directive(a attribute, d *directives) error {
 		var err error
 		if d.fill, err = p.fill(); c.caller.call.fill(d.fill.name) != nil { // the name is "" if it has a mistake itself
 			err = errorAt(c.src, d.fill.offset, DuplicateDeclaration, d.fill.name+" is already filled")
+		}
+		return p.finish(err)
+	case "data-zt-once", "data-zt-push", "data-zt-stack":
+		name, err := p.blockName()
+		switch a.name {
+		case "data-zt-once":
+			d.once = name
+		case "data-zt-push":
+			d.push = &push{name: name}
+			c.file.runsOn = true
+		case "data-zt-stack":
+			d.stack = &stack{name: name, offset: a.start}
 		}
 		return p.finish(err)
 	}
@@ -486,6 +512,12 @@ func (r *renderer) branch(b branch) (bool, error) {
 		if err != nil || truthy(value) == b.negate {
 			return false, err
 		}
+	}
+	if b.once != "" {
+		if r.once[b.once] {
+			return true, nil
+		}
+		r.once[b.once] = true
 	}
 	scope := r.scope
 	err := r.nodes(b.nodes)

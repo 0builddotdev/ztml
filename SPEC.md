@@ -62,7 +62,7 @@ the data. Compile errors are reported before any rendering starts.
 | `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, quote, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For directives, HTML and JSON scripts, the position given in §5.2, §6 and §7.2. | A directive, statement comment, expression, HTML tag or JSON script violates the syntax (§5.2, §5.3, §5.4, §6, §7.2) |
 | `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where it isn't allowed or where its value can't be written safely (§5.2, §6, §8) |
 | `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§5.2, §6.2) |
-| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §7.2, §8) |
+| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §5.7, §7.2, §8). A `data-zt-stack` inside a running `data-zt-push` is a render error with this code. |
 | `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output or `@assign`, or a file has more than one `@props` (§5.3) |
 | `invalid-layout` | compile | The `@` of the offending `@layout` | `@layout` appears after output, or a file has more than one `@layout` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | A list of inputs has the same name more than once (§5.3, §5.6), a file has two blocks with the same name, or a slot is filled twice (§5.6) |
@@ -309,6 +309,9 @@ removed from the output, or replaced by the attribute it binds.
 | `data-zt-render` | `render` (§5.6) | Sets the element's content by rendering a file or block |
 | `data-zt-slot` | none, or `slot` (§5.6) | Sets the element's content to what the caller of the block supplies |
 | `data-zt-fill` | `fill` (§5.6) | Supplies the element for a slot, and outputs nothing here |
+| `data-zt-once` | `block_name` (§5.7) | Renders the element only the first time |
+| `data-zt-push` | `block_name` (§5.7) | Adds the content of a `<template>` to a stack, and outputs nothing here |
+| `data-zt-stack` | `block_name` (§5.7) | Outputs everything that is pushed to a stack |
 
 An attribute name starting with `data-zt-bind:` (including `data-zt-bind:` with
 an empty `<name>`) is a `data-zt-bind` directive; `data-zt-bind` without `:` is
@@ -356,12 +359,19 @@ not. Any other attribute name that starts with `data-zt-` is an
     `data-zt-snippet` or `data-zt-fill` together with a control-flow directive
     (reported at the later directive in left-to-right order).
   - `data-zt-fill` in a place where §5.6 doesn't allow it.
+  - `data-zt-push` or `data-zt-stack` on an element other than `<template>`, or in a
+    place where §5.7 doesn't allow it.
+  - `data-zt-stack` together with any other directive, or `data-zt-push` together with
+    any directive other than a control-flow directive or `data-zt-once` (reported at the
+    later directive).
+  - `data-zt-once` together with `data-zt-fragment`, `data-zt-snippet`, `data-zt-fill` or
+    `data-zt-slot` (reported at the later directive).
   - `data-zt-json` or `data-zt-json-merge` on an element where §7.2 doesn't allow it,
     or both on one element (reported at the later directive).
   - Repeating `data-zt-class`, `data-zt-html`, `data-zt-json`,
     `data-zt-json-merge`, `data-zt-fragment`, `data-zt-snippet`,
-    `data-zt-render`, `data-zt-slot`, `data-zt-fill`, or
-    `data-zt-bind:<name>` for the same `<name>` (without regard to ASCII case), or
+    `data-zt-render`, `data-zt-slot`, `data-zt-fill`, `data-zt-once`,
+    `data-zt-push`, `data-zt-stack`, or `data-zt-bind:<name>` for the same `<name>` (without regard to ASCII case), or
     combining `data-zt-class` with `data-zt-bind:class` (reported at the later
     directive in left-to-right order).
   - `data-zt-bind:<name>` on a start tag that also has a static `<name>`
@@ -604,13 +614,14 @@ order:
 2. `data-zt-if`, `data-zt-unless` or `data-zt-elsif`. When the branch isn't
    taken (or an iteration's condition fails), nothing after step 2 is evaluated.
    For a `data-zt-snippet` or `data-zt-fill`, nothing at all is evaluated here.
-3. The inputs of `data-zt-fragment`, from left to right (§5.6).
-4. Kept attributes on the start tag in left-to-right output order: each kept
+3. `data-zt-once`. If its key was used before, nothing after step 3 is evaluated (§5.7).
+4. The inputs of `data-zt-fragment`, from left to right (§5.6).
+5. Kept attributes on the start tag in left-to-right output order: each kept
    static attribute evaluates its `{{ }}` interpolations left to right (a static
    `class` attribute on an element with `data-zt-class` evaluates `data-zt-class`
    immediately afterwards), and each `data-zt-bind:<name>` (and `data-zt-class`
    when there is no static `class` attribute) is evaluated at its own position.
-5. `data-zt-html`, `data-zt-json`, `data-zt-json-merge`, `data-zt-render`,
+6. `data-zt-html`, `data-zt-json`, `data-zt-json-merge`, `data-zt-render`,
    `data-zt-slot`, or the element's child content from left to right.
 
 ### 5.3 Statement comments
@@ -1087,7 +1098,8 @@ string (§5.2): between the tags of an ordinary element, or in place of a
   rendered, the one that fills it is still running. One more is a `limit-exceeded`
   error at its target, before its inputs are evaluated. A fragment that is output
   where it is written doesn't count.
-- **A file must not run into what follows it.** If a file has an `@layout` or is
+- **A file must not run into what follows it.** If a file has an `@layout` or a
+  `data-zt-push`, or is
   rendered as a whole by any `data-zt-render` or `@layout`, an ordinary comment in
   it that is never closed (§6.1) is a `syntax-error` at its `<!--`, and a `<` in
   text as its last character is a `syntax-error` at that `<`.
@@ -1148,7 +1160,7 @@ element, or after the `@layout`, without the units of the fills. The two tags ar
 treated as for `data-zt-html`: on `<template>`, their units aren't part of it.
 
 - It counts as empty if there is nothing in it but whitespace (§6), statement
-  comments, snippets and fills. The slot then renders its fallback, and nothing in
+  comments, snippets and fills. A `data-zt-push` (§5.7) is content. The slot then renders its fallback, and nothing in
   the content is evaluated.
 - If it isn't empty, the block must have an unnamed slot. If not, that is an
   `unknown-slot` error at the target.
@@ -1199,6 +1211,81 @@ in its file are still reported when it is compiled.
 
 In a conformance test, `"block": "post-row"` in `meta.json` renders that block of
 `template.html` with the values in `data.json`.
+
+### 5.7 Stacks and once
+
+A component often needs something elsewhere in the page, such as a script in the
+`<head>`, and only once:
+
+```html
+<!-- layouts/app.html -->
+<head>
+  <template data-zt-stack="scripts"></template>
+</head>
+
+<!-- ui/date-picker.html -->
+<template data-zt-push="scripts" data-zt-once="date-picker">
+  <script src="/date-picker.js"></script>
+</template>
+<input class="date">
+```
+
+The names of stacks and the keys of `data-zt-once` are a `block_name` (§5.6), are
+case-sensitive, and are shared by all files. A name that is used nowhere else isn't an
+error.
+
+#### `data-zt-once`
+
+- The first time that an element with a key is rendered, the key is marked as used, and
+  then the element is rendered as usual. Any later element with that key, also in
+  another file, has its unit removed, and nothing else on it or in it is evaluated.
+- It comes after the loop and the condition on the same element (§5.2). If a condition is
+  false, the key isn't used. If an element is skipped because of its key, its branch was
+  still taken, so a following `data-zt-elsif` or `data-zt-else` isn't rendered.
+- "Once" is once for each time that the host renders a template or a block. A response
+  with only a part of the page doesn't know what the page already has.
+
+#### `data-zt-push`
+
+- When it is reached, its content is rendered with the variables of that place, and
+  added to the end of the stack instead of to the output. What is added is what the
+  `<template>` would output there with only `data-zt-if="true"`, which includes its unit
+  (§5.2). At the place itself, the unit is removed.
+- It is added when its content is complete. So a push inside another one is added first,
+  and isn't part of the outer one.
+- Pushes are added in the order in which they are rendered. A layout is rendered before
+  the content of its slots, and a fill is rendered where its slot is, once for each time.
+
+#### `data-zt-stack`
+
+- Between its tags, only whitespace (§6) is allowed. Any other character is a
+  `syntax-error` at that character.
+- The first `data-zt-stack` with a name that is rendered outputs everything that is
+  pushed to that name in the whole render, also after it. This replaces its unit. If
+  nothing is pushed, its unit is removed.
+- Any later one with the same name outputs nothing, and its unit is removed.
+- One that is reached while a `data-zt-push` is being rendered is an `invalid-directive`
+  error at the directive. This is a render error, because the two can be in different
+  files.
+
+#### Where they are allowed
+
+Markup that moves to another place must mean the same there. So `data-zt-push` and
+`data-zt-stack` are an `invalid-directive` error inside an open `noscript` element, and if
+the innermost open `svg`, `math` or `foreignObject` around them is `svg` or `math` (§5.2,
+§6.2). As with `data-zt-render`, this looks only at the file itself. Don't render a file
+with a stack inside one of these elements.
+
+#### Stacks that aren't in the output
+
+If something is pushed to a stack that isn't rendered, the host gets it next to the
+output, with the name of the stack. An engine must not drop it silently. This happens when
+the host renders a single block, or when a name is misspelled. The stacks are in the
+order in which they first got content that isn't empty, and a stack with only empty
+content is left out. If there is an error, the host gets no stacks and no output.
+
+In a conformance test, `expected-stacks.json` has these stacks as an object, with their
+content by name. Without that file, there must be none.
 
 ## 6. HTML
 

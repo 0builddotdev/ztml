@@ -42,7 +42,7 @@ func TestOutputIsEscaped(t *testing.T) {
 	data := NewMap()
 	data.Set("x", `<script>alert("1")</script>`)
 	got, err := compileAndRender("<!-- @props x -->{{ x }}", data, Strict)
-	if err != nil || got != "&lt;script&gt;alert(&#34;1&#34;)&lt;/script&gt;" {
+	if err != nil || got.HTML != "&lt;script&gt;alert(&#34;1&#34;)&lt;/script&gt;" {
 		t.Errorf("got %q, %v", got, err)
 	}
 }

@@ -57,7 +57,8 @@ func bound(t *testing.T, value any) (string, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tmpl.Render(map[string]any{"v": value}, nil, Strict)
+	got, err := tmpl.Render(map[string]any{"v": value}, nil, Strict)
+	return got.HTML, err
 }
 
 func TestBind(t *testing.T) {
@@ -201,10 +202,10 @@ func TestRenderWithVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := map[string]any{"user": author{Name: "Ada"}}
-	if got, err := tmpl.Render(&base{ID: 3}, app, Strict); err != nil || got != "<b>3 Ada</b>" {
+	if got, err := tmpl.Render(&base{ID: 3}, app, Strict); err != nil || got.HTML != "<b>3 Ada</b>" {
 		t.Errorf("got %q, %v", got, err)
 	}
-	if got, err := tmpl.RenderBlock("row", map[string]int{"id": 4}, app, Strict); err != nil || got != "<b>4 Ada</b>" {
+	if got, err := tmpl.RenderBlock("row", map[string]int{"id": 4}, app, Strict); err != nil || got.HTML != "<b>4 Ada</b>" {
 		t.Errorf("got %q, %v", got, err)
 	}
 	for value, want := range map[any]string{5: "data: has to be a map or struct, not int", "x": "data: has to be"} {

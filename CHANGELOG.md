@@ -19,6 +19,14 @@ follows. The suite doesn't cover them:
 - A date with a time has one form, without fractions of a second.
 - Data that contains itself is an error, and Go's nil slices and maps are empty, not `nil`.
 
+New. All of it was an error before:
+
+- `data-zt-once` renders an element only the first time (§5.7): `once/*`
+- `data-zt-stack` and `data-zt-push` collect markup from anywhere in one place, such as
+  scripts in the `<head>` (§5.7): `stack/*`, `push/*`
+- For engine authors: what is pushed to a stack that isn't in the output goes to the
+  host. A test case can have an `expected-stacks.json`.
+
 Settled:
 
 - A form feed isn't whitespace in a statement comment (§5.3): `statement-comment/form-feed-*`

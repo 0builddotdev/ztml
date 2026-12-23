@@ -23,42 +23,56 @@ const (
 // Render runs the template with data, which is a map, a struct or a *Map. app holds
 // the values of $app for this render. Both can be nil. SPEC §4.2 says how Go values
 // are converted; a value that can't be is a *DataError. A mistake in the template is
-// an *Error. On error it returns no output.
-func (t *Template) Render(data, app any, mode Mode) (string, error) {
+// an *Error.
+func (t *Template) Render(data, app any, mode Mode) (Result, error) {
 	return render(t.entry.body, data, app, mode)
 }
 
 // RenderBlock renders only the fragment or snippet with this name. inputs has
 // the values of its inputs.
-func (t *Template) RenderBlock(name string, inputs, app any, mode Mode) (string, error) {
+func (t *Template) RenderBlock(name string, inputs, app any, mode Mode) (Result, error) {
 	b := t.entry.blocks[name]
 	if b == nil {
-		return "", errors.New("the template has no block " + name)
+		return Result{}, errors.New("the template has no block " + name)
 	}
 	return render(b, inputs, app, mode)
 }
 
-func render(b *block, data, app any, mode Mode) (string, error) {
+// Result is the output of a render.
+type Result struct {
+	HTML string
+	// Stacks is what data-zt-push added to stacks that aren't in the output, for
+	// example because only a fragment was rendered. It is safe HTML too. Add it to
+	// the response where it is needed, or it is lost.
+	Stacks []Stack
+}
+
+// Stack is the content of one data-zt-stack.
+type Stack struct{ Name, HTML string }
+
+func render(b *block, data, app any, mode Mode) (Result, error) {
 	values, err := bindMap("data", data)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	appValues, err := bindMap("app", app)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
-	r := &renderer{app: appValues, mode: mode}
+	r := &renderer{app: appValues, mode: mode, out: &strings.Builder{}, once: map[string]bool{}}
 	if err := r.block(b, values, nil); err != nil {
-		return "", err
+		return Result{}, err
 	}
-	return r.out.String(), nil
+	return r.result(), nil
 }
 
 type renderer struct {
 	app   *Map
 	mode  Mode
 	depth int // how many data-zt-render and @layout are running
-	out   strings.Builder
+	out   *strings.Builder
+	once  map[string]bool // the keys of data-zt-once that were rendered
+	stacking
 	environment
 }
 
@@ -84,6 +98,14 @@ func (r *renderer) nodes(nodes []node) error {
 			}
 		case n.slot != nil:
 			if err := r.slot(n.slot); err != nil {
+				return err
+			}
+		case n.push != nil:
+			if err := r.push(n.push); err != nil {
+				return err
+			}
+		case n.stack != nil:
+			if err := r.stack(n.stack); err != nil {
 				return err
 			}
 		case n.assign != "":

@@ -46,7 +46,8 @@ func runCase(t *testing.T, dir string) {
 
 	// An error is compared in the same form as expected-error.txt.
 	expectedFile := "expected.html"
-	got, err := renderCase(t, dir, meta.Block, data, mode)
+	result, err := renderCase(t, dir, meta.Block, data, mode)
+	got := result.HTML
 	if e := (*Error)(nil); errors.As(err, &e) {
 		expectedFile = "expected-error.txt"
 		got = fmt.Sprintf("%s %d:%d", e.Code, e.Line, e.Column)
@@ -65,9 +66,23 @@ func runCase(t *testing.T, dir string) {
 	if got != string(want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
+
+	// Without expected-stacks.json, every stack has to be in the output.
+	left, wantLeft := NewMap(), NewMap()
+	for _, s := range result.Stacks {
+		left.Set(s.Name, s.HTML)
+	}
+	if source, err := os.ReadFile(filepath.Join(dir, "expected-stacks.json")); err == nil {
+		if wantLeft, err = DecodeJSON(source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := toJSON(left), toJSON(wantLeft); got != want {
+		t.Errorf("got the stacks %s\nwant %s", got, want)
+	}
 }
 
-func renderCase(t *testing.T, dir, block string, data *Map, mode Mode) (string, error) {
+func renderCase(t *testing.T, dir, block string, data *Map, mode Mode) (Result, error) {
 	options := Options{Files: os.DirFS(dir)}
 	app := NewMap()
 	if source, err := os.ReadFile(filepath.Join(dir, "app.json")); err == nil {
@@ -78,7 +93,7 @@ func renderCase(t *testing.T, dir, block string, data *Map, mode Mode) (string, 
 	}
 	tmpl, err := options.CompileFile("template")
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	if block != "" {
 		return tmpl.RenderBlock(block, data, app, mode)
@@ -86,10 +101,10 @@ func renderCase(t *testing.T, dir, block string, data *Map, mode Mode) (string, 
 	return tmpl.Render(data, app, mode)
 }
 
-func compileAndRender(src string, data *Map, mode Mode) (string, error) {
+func compileAndRender(src string, data *Map, mode Mode) (Result, error) {
 	tmpl, err := Compile(src)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	return tmpl.Render(data, nil, mode)
 }

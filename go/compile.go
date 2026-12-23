@@ -27,6 +27,8 @@ type node struct {
 	assign string // @assign: the variable that the value of expr is stored in
 	call   *call  // a fragment, data-zt-render or @layout
 	slot   *slot
+	push   *push
+	stack  *stack
 
 	// The first branch that applies is rendered: if/elsif/else or for/else.
 	branches []branch

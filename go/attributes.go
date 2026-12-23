@@ -81,6 +81,9 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 		end = a.end
 		if a.isDirective() {
 			problem := e.conflict(i, d)
+			if start := c.tokens[e.first]; problem == "" && isStacking(a.name) && (start.noscript || e.inForeign) {
+				problem = a.name + " can't be used in <noscript>, <svg> or <math>, because browsers read the markup there differently"
+			}
 			if problem == "" && a.isJSON() && !c.isJSONScript(e.tag) {
 				problem = a.name + ` needs a <script> with a type such as "application/json"`
 			}
@@ -143,6 +146,11 @@ func (e element) conflict(i int, d *directives) string {
 		return slices.ContainsFunc(attributes, func(other attribute) bool { return other.name == name })
 	}
 	before := e.attributes[:i]
+	for _, other := range before {
+		if other.isDirective() && other.name != a.name && (excludes(a.name, other) || excludes(other.name, a)) {
+			return a.name + " can't be on the same element as " + other.name
+		}
+	}
 	switch target, isBind := strings.CutPrefix(a.name, bindPrefix); {
 	case a.isControlFlow():
 		if has(before, "data-zt-snippet") || has(before, "data-zt-fill") {
@@ -172,6 +180,12 @@ func (e element) conflict(i int, d *directives) string {
 		isSpecial := rawElements[e.name] != nil || textElements[e.name] != nil
 		if voidElements[e.name] || e.endTag == e.first || isSpecial {
 			return "this element can't have other HTML content"
+		}
+	case a.name == "data-zt-once":
+		return ""
+	case isStacking(a.name):
+		if e.name != "template" {
+			return a.name + " only works on a <template>"
 		}
 	case a.isJSON():
 		if has(before, "data-zt-json") || has(before, "data-zt-json-merge") {
@@ -207,22 +221,32 @@ func (e element) conflict(i int, d *directives) string {
 
 // rawHTML compiles the content of an element with data-zt-html.
 func (c *compiler) rawHTML(e element, value operand) error {
-	end := len(c.src) // if the end tag is missing, which scan has reported
-	if e.endTag < len(c.tokens) {
-		end = c.tokens[e.endTag].start
-	}
-	if pos := c.skip(e.end, htmlSpace); pos < end {
-		return c.fail(pos, SyntaxError, "an element with data-zt-html has to be empty")
+	end, err := c.emptyContent(e, "data-zt-html")
+	if err != nil {
+		return err
 	}
 	c.nodes = append(c.nodes, node{expr: value.expr, offset: value.offset, raw: true})
 	c.pos = end
 	return nil
 }
 
+// emptyContent checks that there is only whitespace in e, and returns where its
+// content ends.
+func (c *compiler) emptyContent(e element, directive string) (int, error) {
+	end := len(c.src) // if the end tag is missing, which scan has reported
+	if e.endTag < len(c.tokens) {
+		end = c.tokens[e.endTag].start
+	}
+	if pos := c.skip(e.end, htmlSpace); pos < end {
+		return 0, c.fail(pos, SyntaxError, "an element with "+directive+" has to be empty")
+	}
+	return end, nil
+}
+
 // ---- Rendering
 
 func (r *renderer) startTag(t *startTag) error {
-	w := tagWriter{out: &r.out}
+	w := tagWriter{out: r.out}
 	w.write(t.open)
 	for _, a := range t.attributes {
 		text, bare, err := r.tagAttribute(a)
