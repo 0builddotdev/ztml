@@ -1,12 +1,45 @@
 # PHP engine status
 
-**Complete for the current spec 0.3.0-draft at commit `f56beae`.** Every
-conformance case passes: **1053 passed, 0 failed (1053 cases)** — no case is
-skipped. Beyond the suite: engine tests **135 passed, 0 failed**, review
+**Complete for the current spec 0.3.0-draft at commit `5c1f090`.** Every
+conformance case passes: **1055 passed, 0 failed (1055 cases)** — no case is
+skipped. Beyond the suite: engine tests **149 passed, 0 failed**, review
 regression tests **128 passed, 0 failed**. `SPEC_VERSION` is `0.3.0-draft` with
-`SPEC_COMMIT = f56beae` (the last commit that changed SPEC.md or tests/); it
-matches the worktree's `VERSION`. Steps 1–5 below brought the engine from the
-earlier 913-case state up to the current draft; the older record is kept as history.
+`SPEC_COMMIT = 5c1f090` (the last commit that changed SPEC.md or tests/); it
+matches the worktree's `VERSION`. The review fixes R1–R3 (below) are applied;
+steps 1–6 brought the engine from the earlier 913-case state up to the draft,
+and the older record is kept as history.
+
+## Review fixes — R1/R2/R3 (done)
+
+Three points from the last review, one commit each, the whole suite run after
+each; no previously passing case or test changed.
+
+- **R1 (`8f1f457`) — data of one host object showed up as another (§4.2).**
+  `Host::bindShared` memoized finished objects by `spl_object_id` without holding
+  them. PHP reuses that id once an object is freed, and the temporary object a
+  `jsonSerialize()` returns is freed right after it is bound, so the next object
+  inherited the first one's value (`[U(Ada), U(Bob), U(Eve)]` → Ada, Ada, Ada).
+  `HostState` now holds every object it keys by id for the whole conversion,
+  covering the memo and the cycle-detection path alike (the only `spl_object_id`
+  use in the engine). Engine tests 135 → **141**: the repro, 60 fresh objects,
+  nested `jsonSerialize` at two levels, several fresh leaves per call, a cycle
+  through a temporary still caught, a shared object still binds once. The four
+  data-corruption tests were verified to fail without the fix.
+- **R2 (`e5609a2`) — a `data-zt-stack` body wasn't checked without its end tag
+  (§5.7).** The check now uses the same raw-byte scan as `data-zt-html`, run
+  before children are parsed, so the first non-whitespace character is a
+  `syntax-error` there also when the end tag is missing. The two new cases
+  (`stack/not-empty-before-broken-tag`, `stack/not-empty-wrong-end-tag`) pass at
+  `syntax-error 1:29`; on a clean EOF the unclosed element at 1:1 wins (§3),
+  exactly as for `data-zt-html`. Engine tests 141 → **147**.
+- **R3 (`6d0d0e9`) — many pushes to one stack were quadratic (§5.7).** `addPush`
+  appends in place with `.=` instead of copying the whole stack per push.
+  20,000 pushes of a 200-byte chunk: ~4s → ~0.12s. Engine tests 147 → **149**:
+  the exact bytes collect in order and the render takes less than a second.
+
+After the fixes: suite **1055/1055**, engine **149/149**, review **128/128**.
+`SPEC_COMMIT` set to `5c1f090`; README, STATUS and the settled GAPS entries
+(HB1, HB2, F1) updated.
 
 ## Step 5 — finish (done)
 

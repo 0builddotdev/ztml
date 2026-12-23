@@ -247,9 +247,11 @@ Example: host data `new Post()` where `class Post { public string $title; public
 int $views = 0; }` and `$title` was never set, rendered by `{{ post.views }}`.
 Reading A binds `{views: 0}` (title gone); Reading B is a data error at `post.title`.
 
-For now: **Reading B** — an uninitialized public property is a `ZtmlDataError`
-naming its path (`post.title`). It never silently disappears. No conformance case
-covers host objects, so this does not affect the suite.
+Settled (`5c1f090`): **Reading B** — the spec now says "A typed public property
+without a value is an error." An uninitialized public property is a
+`ZtmlDataError` naming its path (`post.title`); it never silently disappears. The
+engine already did this. No conformance case covers host objects, so this does
+not affect the suite.
 
 ## HB2. Row precedence: a backed enum that is also JsonSerializable (§4.2)
 
@@ -269,10 +271,12 @@ Example: `enum E: int implements JsonSerializable { case A = 1; public function
 jsonSerialize(): mixed { return 'custom'; } }` rendered by `{{ e }}`. Reading A
 prints `custom`; Reading B prints `1`.
 
-For now: **Reading A** — rows are tried in table order (DateTimeInterface,
-JsonSerializable, enum, Traversable, other object), so `jsonSerialize()` wins. This
-also makes "other Traversable"/"other object" read naturally as "not matched above".
-No conformance case covers host enums, so this does not affect the suite.
+Settled (`5c1f090`): **Reading A** — the spec now says "If a value fits several of
+these, the first one in this list counts." Rows are tried in table order
+(DateTimeInterface, JsonSerializable, enum, Traversable, other object), so
+`jsonSerialize()` wins; "other Traversable"/"other object" read as "not matched
+above". The engine already did this. No conformance case covers host enums, so
+this does not affect the suite.
 
 ## Audit of §4.2, §5.7 and §6.2
 
@@ -368,6 +372,11 @@ silently resolved (HB1/HB2 above are the §4.2 ones).
   value is taken to be checked by the noscript rule — it is not. Suggested fix:
   exempt only directives that produce no output, or also scan content-setting
   directive values / rendered content for `</noscript` when inside a noscript.
+  **Settled (`5c1f090`):** §6.2 now states the trusted-HTML reading explicitly —
+  the check "doesn't apply to statement comments, or to the values of directives.
+  What `data-zt-html` outputs isn't checked here either: its value has to be
+  trusted." So this is the spec's deliberate choice, not a bug to patch; the
+  engine already follows it (no code change). `data-zt-html` is for trusted HTML.
 - **F2 — left-over stacks are rendered HTML, not raw data.** `renderResult()->stacks`
   holds the already-rendered (escaped) push content. A host that inserts a left-over
   stack into a different context than it was rendered in must treat it as HTML; the
@@ -381,5 +390,6 @@ silently resolved (HB1/HB2 above are the §4.2 ones).
   (a stack inside a push is an error), so replacement is order-independent. This is
   an implementation choice the spec leaves open, not a gap.
 
-No conformance case changed; all 1053 pass with these readings.
+No conformance case changed by these readings; all 1055 pass. HB1, HB2 and F1 are
+now settled in the spec (`5c1f090`).
 

@@ -2,7 +2,7 @@
 
 A PHP engine for the [ztml](../README.md) template language, written from
 [SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
-`f56beae`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1053
+`5c1f090`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1055
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -63,7 +63,7 @@ $result->stacks;                               // ZtmlMap name => content, in or
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
 Ztml::SPEC_VERSION;                   // "0.3.0-draft"
-Ztml::SPEC_COMMIT;                    // "f56beae" (the suite commit for a draft)
+Ztml::SPEC_COMMIT;                    // "5c1f090" (the suite commit for a draft)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 
@@ -102,7 +102,7 @@ this order:
 | any other enum | error |
 | other `Traversable` (generators, iterators, …) | error |
 | `Closure`, resource | error |
-| other object | `map` of its public properties; with none it is an error unless it is a `stdClass` |
+| other object | `map` of its public properties; with none it is an error unless it is a `stdClass`; a declared public typed property without a value is an error |
 | `int` | `number` (float); outside ±(2^53 − 1) it is an error, not rounded |
 | `float` | `number`; non-finite rejected |
 | `string` | `string`; invalid UTF-8 rejected |
@@ -129,6 +129,9 @@ Details worth knowing:
   current path (objects by identity, arrays by a temporary marker), not by a
   depth limit alone — with two references back to itself there are 2^depth
   paths. The same object/array in several places is allowed and binds once.
+  Every object remembered during a conversion is kept alive until it finishes,
+  so PHP cannot reuse its `spl_object_id` for a later object (the temporary a
+  `jsonSerialize()` returns is freed right after it is bound).
 - **Depth limit.** Binding recurses at most `Host::MAX_DEPTH` (1024) levels; a
   deeper finite value throws `ZtmlDataError`. `Json::decode` has the same
   documented nesting limit.
@@ -146,7 +149,8 @@ The conformance suite does not cover host binding; `php/tests/engine` tests it.
 - **`data-zt-push="name"`** (on a `<template>`) renders its content with the
   variables of its place and adds it to the stack instead of the output; a nested
   push is added first. **`data-zt-stack="name"`** (on a `<template>`, body must be
-  whitespace) outputs everything pushed to that name in the whole render — also
+  whitespace, even without its end tag) outputs everything pushed to that name in
+  the whole render — also
   pushes after it, in other files and in slots — replacing its unit; the first
   rendered one wins, later ones output nothing. A stack reached inside a running
   push is a render `invalid-directive`. Both are `invalid-directive` inside an open
