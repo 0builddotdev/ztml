@@ -1,0 +1,7 @@
+<!-- @props posts, current -->
+<ul>
+  <li id="p{{ post.id }}" data-zt-for="post in posts" data-zt-fragment="post-row, post, active: post.id == current" data-zt-class="{ active: active }">
+    {{ post.title }}
+  </li>
+  <li data-zt-else>None</li>
+</ul>

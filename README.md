@@ -1,182 +1,254 @@
 # ztml
 
-**HTML templates that mean the same thing in every language.**
+**HTML templates that give the same output in every language.**
 
-ztml is a server-side template language. It is defined by a
-[specification](SPEC.md) and a [conformance suite](tests), not by one
-program. Any language can implement it, and the same template with the same data
-should produce the same HTML, byte for byte.
-
-> **Status: early.** Spec version 0.1.0 is released. Values, expressions, filters, `@props`, escaping,
-> conditions, loops and attribute directives work in the Go engine. Layouts and
-> fragments are designed but not built.
-> The next 0.x version can still break templates, so don't use this in production.
-
-## What it looks like
-
-This works today:
+ztml is a server-side template language. Templates are plain `.html` files, data is
+JSON, and a [spec](SPEC.md) with [837 tests](tests) defines every result. Switch
+backends and keep your views.
 
 ```html
-<!-- @props user, tags -->
-<h1>Hello {{ user.name }}!</h1>
-<p>Nickname: {{ user.nick? | default: "none" }}</p>
-<p data-zt-if="tags contains 'admin'">You are an admin.</p>
-<ul>
-  <li data-zt-for="tag in tags">{{ tag }}</li>
+<!-- @props user, posts -->
+<h1>Hello {{ user.name }}</h1>
+<ul data-zt-if="posts != empty">
+  <li data-zt-for="post in posts">{{ post.title | upcase }}</li>
 </ul>
-<p data-zt-if="tags == empty">No tags yet.</p>
+<p data-zt-else>No posts yet.</p>
 ```
 
-With this data:
+## What it solves
+
+| Problem | ztml |
+|---|---|
+| **Templates are locked to one language.** Changing the backend means rewriting every view. | One language, defined by a spec. Any backend can implement it. |
+| **Ports drift apart.** The same template gives different results in each one. | The tests fix the output byte for byte, and also each error with its line and column. |
+| **Custom syntax needs custom tools.** | It's HTML: attributes, comments and `{{ }}`. Your editor already understands it. |
+| **Rendering part of a page is awkward.** Tools like htmx need one row, not the whole page. | Mark any element as a fragment and render only that. No extra file. |
+| **Passing data to JavaScript is unsafe.** | JSON scripts and the `json` filter, escaped so that data can't break out. |
+| **Typos turn into blank spots.** | Unknown names and missing values are errors. Mark optional values with `?`. |
+
+**The goal:** same template, same data, same spec version, same output. Any
+difference is a bug.
+
+## Quick start
+
+With [Go](https://go.dev/dl/) 1.27 or newer, save the template above as `hello.html`
+in the `go/` folder, and this as `hello.json`:
 
 ```json
-{"user": {"name": "Ada"}, "tags": ["admin", "staff"]}
+{"user": {"name": "Ada"}, "posts": [{"title": "First"}]}
 ```
-
-It prints:
-
-```html
-<h1>Hello Ada!</h1>
-<p>Nickname: none</p>
-<p>You are an admin.</p>
-<ul>
-  <li>admin</li>
-  <li>staff</li>
-</ul>
-```
-
-Attributes, classes and data for JavaScript work too:
-
-```html
-<a data-zt-bind:href="user.website?" data-zt-class="{ active: user.active }">Site</a>
-<div data-zt-bind:data-user="user | json"></div>
-<button onclick="follow({{ user.id | json }})">Follow</button>
-```
-
-If `user.website` is missing, the link has no `href`. The JSON is safe in both
-places, and works with any JavaScript library or none.
-
-Fragments are planned, not built yet:
-
-```html
-<li data-zt-for="post in posts" data-zt-fragment="post-row, post">
-  {{ post.title }}
-</li>
-```
-
-A server could then render `post-row` on its own, with only that post's data.
-
-## Try it
-
-You need [Go](https://go.dev/dl/) 1.27 or newer. Save the template above as
-`hello.html` and the data as `hello.json` in the `go/` folder, then run:
 
 ```sh
 cd go
 go run ./cmd/ztml hello.html hello.json
 ```
 
-Now misspell `user.name` as `user.nmae`. You get an error with the exact line
-and column instead of a silent blank. Add `-lax` before the file names to print
-nothing for missing values instead.
+```html
+<h1>Hello Ada</h1>
+<ul>
+  <li>FIRST</li>
+</ul>
+```
 
-## The problem
-
-**Templates are locked to one language.** Blade belongs to PHP, ERB to Ruby,
-templ to Go. Change your backend and you rewrite every view, although the HTML
-you want hasn't changed.
-
-**Portable template languages drift.** Liquid was ported to many languages, but
-for years its only definition was the Ruby implementation. The ports came to
-disagree on details, and shared test suites arrived later.
-
-**Templates need special tooling.** Custom syntax and file extensions need their
-own highlighters, formatters and editor plugins.
-
-**Rendering part of a page is an afterthought.** Tools like htmx ask the server
-for one piece of a page. Many engines need a separate file for it, or render the
-whole page to extract it.
-
-**Passing server data to JavaScript is easy to get wrong.** Printing values into
-a `<script>` risks injection and bugs.
-
-## The vision: zero drift
-
-> Same template, same JSON, same spec version: same output.
-> Any difference is a bug.
-
-Move from Go to Rust or PHP, and your templates come with you unchanged.
-
-**This is the goal, not yet a fact.** There is only one engine so far, so
-nothing has put the promise to the test.
-
-No test suite can prove that two programs always agree, so we treat zero drift
-as a rule to enforce, not a claim to make. This is how we get there:
-
-- **The spec is in charge.** If an engine disagrees with the spec, the engine is
-  wrong. That includes ours.
-- **Templates only see JSON-shaped data.** No objects with methods and no
-  language-specific types, so host languages have few ways to leak in.
-- **Errors are specified too.** Engines must agree on the error code, line and
-  column, not only on successful output.
-- **Versions are frozen.** A released spec version never changes, not even to fix a
-  mistake. Fixes get a new version, so "same version" always means the same rules.
-- **Every difference improves the spec.** When two engines disagree, we clarify
-  the rule and add a test, so that the same drift can't return.
-
-The promise covers the language itself. It doesn't cover custom filters or how
-each engine turns its own objects into JSON-shaped data.
-
-## Design principles
-
-- **Templates are HTML.** Plain `.html` files that existing editors understand.
-- **Mistakes are loud.** Misspelled names and missing values are errors by
-  default. Mark a value as optional with `?`.
-- **Files say what they need.** `@props` lists every name a template uses.
-- **Few exceptions.** We prefer one rule that always holds over several that
-  mostly do.
-- **Safe by default.** Printed values are escaped, and data can't add tags or
-  `javascript:` links. [SPEC.md §8](SPEC.md#8-escaping) lists the limits.
-- **Familiar where possible.** Filters and expressions follow Liquid, except
-  where its behavior is surprising.
-
-ztml doesn't run code from your backend language inside templates, doesn't render
-in the browser, and isn't a drop-in replacement for Liquid.
-
-## Versions
-
-The spec and its tests share one version number. Each engine has its own, and
-says which spec version it implements. To know if two engines should agree,
-compare their spec versions.
-
-| Stage | What you can rely on |
+| Option | Effect |
 |---|---|
-| **Draft** | Nothing yet. Any commit can change the rules. |
-| **0.x** *(now)* | Engines on the same version should agree. The next 0.x can break templates. |
-| **1.0 and later** | Templates keep their output until the next major version. The changelog lists the rare exceptions. |
+| `-block name` | Render only that fragment or snippet |
+| `-root folder` | Where paths such as `'ui/card'` start |
+| `-app app.json` | Values for `$app` |
+| `-lax` | Print nothing for missing values |
 
-Version 1.0 has to be earned: two engines, written independently in different
-languages, must pass every test and agree on randomly generated templates.
+From Go code (the module isn't published yet, so point your project at a clone with
+`go mod edit -require=ztml@v0.0.0 -replace=ztml=../ztml/go`):
 
-The exact rules are in [SPEC.md §2](SPEC.md#2-versions), and changes are listed in
-the [changelog](CHANGELOG.md).
+```go
+options := ztml.Options{Files: os.DirFS("views"), AppKeys: []string{"user"}}
+page, err := options.CompileFile("posts/index") // views/posts/index.html
+data, err := ztml.DecodeJSON([]byte(`{"posts": []}`))
 
-## What's here
+html, err := page.Render(data, app, ztml.Strict)              // the whole page
+html, err = page.RenderBlock("post-row", row, app, ztml.Strict) // one fragment
+```
 
-| Path | What it is |
+Compile once and render as often as you like, also at the same time. `data`, `row` and
+`app` are `*ztml.Map`; `app` can be `nil`.
+
+## Guide
+
+### Values
+
+Every file declares the names it uses. A name with a value has a default.
+
+```html
+<!-- @props user, size: "md" -->
+<!-- @assign full = user.first | append: " " | append: user.last -->
+<p class="{{ size }}">{{ full }}, {{ user.nick? | default: "no nickname" }}</p>
+```
+
+| Write | To get |
 |---|---|
-| [SPEC.md](SPEC.md) | The language definition. The final word on every question. |
-| [tests/](tests) | The conformance suite: a template, its data and the expected result |
-| [VERSION](VERSION), [CHANGELOG.md](CHANGELOG.md) | The current spec version, and what changed in each one |
-| [go/](go) | The first implementation, with a command-line tool |
-| [PORTING.md](PORTING.md) | How to implement ztml in another language |
+| `user.name`, `user["first name"]` | A key |
+| `posts[0]`, `posts[-1]`, `posts.first`, `posts.last` | An item |
+| `posts.size` | Number of items, keys or characters |
+| `user.nick?`, `user?.name` | `nil` instead of an error if it's missing |
+| `$app.user` | A global value from the host, without declaring it |
 
-## Roadmap
+- Types are `nil`, `bool`, `number`, `string`, `list` and `map`. Dates are ISO strings,
+  and large IDs should be strings too.
+- Only `nil` and `false` are falsy. `0`, `""` and `[]` are truthy: compare with `empty`.
+- `@assign` lasts until the end of the directive element around it. It can't change a
+  variable outside a loop, so use `sum` for totals.
 
-1. Values, lookups and errors *(done)*
-2. Expressions and filters *(done)*
-3. Conditions, loops, escaping and attribute directives *(done, release 0.1.0 is next)*
-4. Fragments, partials, slots and layouts
-5. Safe server data for JavaScript, through JSON scripts
-6. A second engine, in PHP, to test the zero-drift promise
-7. Version 1.0.0, once both engines agree
+### Expressions
+
+| | |
+|---|---|
+| Compare | `==` `!=` `<` `<=` `>` `>=` `contains` |
+| Combine | `and` `or` `not` |
+| Literals | `"text"` `'text'` `1.5` `true` `false` `nil` `[1, 2]` `{ key: value }` `(1..5)` |
+| Filters | `value \| filter: arg1, arg2 \| next` |
+
+- There is no `+` or `-`: use filters such as `plus`.
+- Types are never converted: `"1" == 1` is false, and `"1" | plus: 1` is an error.
+- Inside a list, map or arguments, put filters in parentheses: `[(x | size), y]`.
+- Write a space after `<` in `{{ a < b }}`, and between the braces in
+  `{ a: { b: 1 } }`.
+
+### Conditions and loops
+
+```html
+<p data-zt-if="user.admin">Admin</p>
+<p data-zt-elsif="user.editor">Editor</p>
+<p data-zt-else>Reader</p>
+<p data-zt-unless="user.verified">Please confirm your email.</p>
+
+<template data-zt-for="post in posts limit: 10 offset: 0 reversed">
+  <h2>{{ forloop.index }}. {{ post.title }}</h2>
+  <p>{{ post.text }}</p>
+</template>
+<p data-zt-else>No posts yet.</p>
+```
+
+- `<template>` with a directive outputs only its content.
+- Only whitespace can stand between an element and its `elsif` or `else`.
+- `forloop` has `index`, `index0`, `first`, `last` and `length`.
+- Looping over a map gives `[key, value]` pairs.
+- `for` and `if` on one element: the condition is checked for each item.
+- Elements with directives, and the elements inside them, need their end tags,
+  except void ones such as `<img>`.
+
+### Attributes and content
+
+```html
+<a href="/users/{{ user.id }}" title="{{ user.name }}">Profile</a>
+<input data-zt-bind:value="user.email?" data-zt-bind:disabled="user.locked">
+<li class="item" data-zt-class="{ active: user.active }">…</li>
+<article data-zt-html="post.html"></article>
+```
+
+- `data-zt-bind` leaves the attribute out for `nil` and `false`, and writes only its
+  name for `true`.
+- `data-zt-class` takes a map, and adds each class whose value is truthy.
+- `data-zt-html` isn't escaped. Never give it untrusted data.
+- `{{ }}` works in text and quoted attribute values, but not in directives, `<script>`
+  or `<style>`.
+
+### Fragments, snippets and files
+
+```html
+<!-- a fragment: output here, and can be rendered alone -->
+<li data-zt-for="post in posts" data-zt-fragment="post-row, post">{{ post.title }}</li>
+
+<!-- a snippet: output only where it is used -->
+<b data-zt-snippet="badge, text, color: 'gray'" class="{{ color }}">{{ text }}</b>
+
+<p data-zt-render="badge, text: 'New'"></p>
+<div data-zt-render="'ui/card', title: 'Hello'"></div>
+<ul data-zt-render="'posts/index#post-row', post: newest"></ul>
+```
+
+- All three see only their inputs and `$app`, so they work the same everywhere.
+- `post` alone is short for `post: post`.
+- A path is quoted and starts at the root folder. `#name` picks one block in that file.
+
+### Slots and layouts
+
+A slot is a place that the caller fills. The unnamed slot gets everything else.
+
+`layouts/app.html`:
+
+```html
+<!-- @props title -->
+<title>{{ title }}</title>
+<template data-zt-slot="head"></template>
+<main data-zt-slot>Nothing here.</main>
+```
+
+A page that uses it:
+
+```html
+<!-- @layout "layouts/app", title: "Posts" -->
+<link data-zt-fill="head" rel="stylesheet" href="/posts.css">
+<h1>Posts</h1>
+```
+
+Put `@props` first in a file and `@layout` right after it. Only `@assign` can stand
+between them: ordinary comments count as output.
+
+Fills also work inside a `data-zt-render` element. A slot can hand data back:
+`data-zt-slot="row, item: post"` is filled by `data-zt-fill="row, item"`.
+
+### Data for JavaScript
+
+```html
+<script id="user" type="application/json" data-zt-json="user"></script>
+
+<script type="application/json" data-zt-json-merge="{ series: sales, height: nil }">
+  { "type": "area", "height": 300 }
+</script>
+
+<div data-zt-bind:data-user="user | json"></div>
+<button onclick="follow({{ user.id | json }})">Follow</button>
+```
+
+- Read a JSON script with `JSON.parse(document.getElementById("user").textContent)`.
+- `data-zt-json-merge` changes the JSON written in the script. Maps are merged, `nil`
+  removes a key, and anything else replaces the old value.
+- In `on*` attributes, every `{{ }}` must end with `| json`.
+
+### Filters
+
+| For | Filters |
+|---|---|
+| Text | `append` `prepend` `capitalize` `upcase` `downcase` `strip` `lstrip` `rstrip` `remove` `replace` `split` `truncate` `truncatewords` `slice` `size` `url_encode` |
+| Numbers | `plus` `minus` `times` `divided_by` `modulo` `abs` `ceil` `floor` `round` |
+| Lists | `first` `last` `join` `map` `where` `sort` `sum` `uniq` `reverse` `concat` `compact` `slice` `size` |
+| Any value | `default` `json` `to_string` |
+| Dates | `date`, such as `"2026-12-23" \| date: "%-d %B %Y"` |
+
+`default` replaces only `nil`. Most others pass `nil` through. Arguments and edge cases
+are in [SPEC.md §5.5](SPEC.md#55-core-filters).
+
+### Escaping
+
+Printed values are escaped for the place they are in: text, attributes, URLs, `style`
+and `on*`. Data can't add tags or `javascript:` links. Keep untrusted data out of
+the three places that ztml can't check:
+
+- `data-zt-html`
+- `importmap` and `speculationrules` scripts
+- attributes that a JavaScript library runs as code, such as `x-data`
+
+The exact rules are in [SPEC.md §8](SPEC.md#8-escaping).
+
+## Engines
+
+| Engine | Spec version | Tests |
+|---|---|---|
+| [Go](go) | 0.2.0 | 837 of 837 |
+| PHP | in development | |
+
+To write one for your language, start with [PORTING.md](PORTING.md).
+
+The spec and its tests share one [version](VERSION). A released version never changes.
+Before 1.0, a minor version can change results, and the [changelog](CHANGELOG.md) says
+which.

@@ -10,6 +10,7 @@ import (
 const (
 	SyntaxError          = "syntax-error"
 	InvalidProps         = "invalid-props"
+	InvalidLayout        = "invalid-layout"
 	DuplicateDeclaration = "duplicate-declaration"
 	UnknownDirective     = "unknown-directive"
 	InvalidDirective     = "invalid-directive"
@@ -22,11 +23,16 @@ const (
 	ValueError           = "value-error"
 	LimitExceeded        = "limit-exceeded"
 	NotPrintable         = "not-printable"
+	UnknownBlock         = "unknown-block"
+	UnknownSlot          = "unknown-slot"
+	UnknownInput         = "unknown-input"
+	MissingInput         = "missing-input"
 )
 
 // Error is a compile or render error at a position in the original template.
 // Line and Column start at 1, and Column counts code points.
 type Error struct {
+	File    string // the path of the template, or "" for Compile
 	Code    string
 	Line    int
 	Column  int
@@ -36,7 +42,11 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("%d:%d: %s: %s", e.Line, e.Column, e.Code, e.Message)
+	file := ""
+	if e.File != "" {
+		file = e.File + ".html:"
+	}
+	return file + fmt.Sprintf("%d:%d: %s: %s", e.Line, e.Column, e.Code, e.Message)
 }
 
 // errorAt builds an Error from a byte offset in the template source.

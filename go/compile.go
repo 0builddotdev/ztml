@@ -1,15 +1,11 @@
 package ztml
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // Template is a compiled template. It is never modified after Compile, so it
 // can be rendered from several goroutines at once.
 type Template struct {
-	src   string
-	nodes []node
+	entry *file
 }
 
 // node is either literal text or, when expr is set, an {{ expression }}.
@@ -26,6 +22,12 @@ type node struct {
 	tag *startTag // the start tag of a directive element
 	raw bool      // data-zt-html: the value of expr is output unescaped
 
+	json *jsonScript
+
+	assign string // @assign: the variable that the value of expr is stored in
+	call   *call  // a fragment, data-zt-render or @layout
+	slot   *slot
+
 	// The first branch that applies is rendered: if/elsif/else or for/else.
 	branches []branch
 }
@@ -35,30 +37,34 @@ type compiler struct {
 	tokens    []token
 	pos       int // everything before this is compiled; the rest is copied later
 	nodes     []node
-	declared  map[string]bool
-	loops     []string // the variables of the loops around the current position
+	file      *file
+	appKeys   map[string]bool
+	scope     *names // what is declared at the current position
 	hasProps  bool
-	hasOutput bool // something other than whitespace and statements came before
+	hasAssign bool
+
+	owner     *block  // the block that a slot here belongs to
+	caller    *caller // what a data-zt-fill here belongs to, or nil
+	layout    *caller // the @layout of the file, or nil
+	prelude   []node  // the @assign before @layout
+	hasOutput bool    // something other than whitespace and statements came before
 }
 
-// Compile parses a template. It first splits the source into tokens, and then
-// compiles them from left to right until the first error.
-func Compile(src string) (*Template, error) {
-	c := &compiler{src: src, declared: map[string]bool{}}
-	scanErr := (&scanner{compiler: c}).scan()
-	err := c.block(0, len(c.tokens))
-	if err == nil || scanErr != nil && scanErr.(*Error).offset < err.(*Error).offset {
-		err = scanErr
-	}
-	if err != nil {
-		return nil, err
-	}
-	c.copyTo(len(src))
-	return &Template{src: src, nodes: c.nodes}, nil
+// names are the declared variables, from the last one back.
+type names struct {
+	outer *names
+	name  string
 }
+
+func (c *compiler) declare(name string) { c.scope = &names{c.scope, name} }
 
 func (c *compiler) isDeclared(name string) bool {
-	return c.declared[name] || slices.Contains(c.loops, name) || name == "forloop" && len(c.loops) > 0
+	for n := c.scope; n != nil; n = n.outer {
+		if n.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // block compiles tokens[from:to]. Tokens that are output unchanged need no code
@@ -70,7 +76,7 @@ func (c *compiler) block(from, to int) error {
 		case textToken:
 			err = c.text(t.start, t.end)
 		case contentToken:
-			err = c.content(t)
+			err = c.special(t)
 		case commentToken:
 			err = c.statement(t)
 		case startTagToken:
@@ -121,8 +127,8 @@ func (c *compiler) text(from, to int) error {
 	}
 }
 
-// content compiles the inside of an element such as <script> or <title>.
-func (c *compiler) content(t token) error {
+// special compiles the inside of an element such as <script> or <title>.
+func (c *compiler) special(t token) error {
 	name := t.tag.name
 	if textElements[name] != nil {
 		markup := c.nextMarkup(t.start, t.end)

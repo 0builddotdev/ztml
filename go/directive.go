@@ -80,14 +80,29 @@ func (c *compiler) chain(i int) (int, error) {
 	var branches []branch
 	for n, e := range elements {
 		c.nodes, c.pos = nil, e.unitStart
-		b, err := c.branch(e, n > 0)
+		b, d, err := c.branch(e, n > 0)
 		if err != nil {
 			return 0, err
 		}
 		b.nodes = c.nodes
+		if block := d.block; block != nil {
+			block.nodes = c.nodes
+			if d.isSnippet {
+				continue // nothing is output here
+			}
+			b.nodes = []node{{call: &call{target: block, args: d.args}}}
+		}
+		if d.fill != nil {
+			d.fill.nodes = c.nodes
+			c.caller.call.fills = append(c.caller.call.fills, d.fill)
+			continue
+		}
 		branches = append(branches, b)
 	}
-	c.nodes = append(outer, node{branches: branches})
+	c.nodes = outer
+	if branches != nil {
+		c.nodes = append(c.nodes, node{branches: branches})
+	}
 	c.pos = last.unitEnd
 	return last.endTag, nil
 }
@@ -133,20 +148,28 @@ func (c *compiler) chainElements(i int) []element {
 
 // branch compiles one element into c.nodes. follows is true when it comes after
 // another branch, as elsif and else have to.
-func (c *compiler) branch(e element, follows bool) (branch, error) {
+func (c *compiler) branch(e element, follows bool) (branch, *directives, error) {
 	if e.start > 0 && c.src[e.start-1] == '<' {
-		return branch{}, c.fail(e.start, SyntaxError, "write &lt; for the < before this tag")
+		return branch{}, nil, c.fail(e.start, SyntaxError, "write &lt; for the < before this tag")
 	}
 	b := branch{}
-	directives := &directives{branch: &b, follows: follows}
-	depth := len(c.loops)
-	// The loop variable is known in the whole tag, even before data-zt-for.
+	directives := &directives{branch: &b, follows: follows, canFill: c.caller != nil, outside: c.scope}
+	defer func() { c.scope = directives.outside }()
+	// The loop variable and the inputs of a block are known in the whole tag, even
+	// before the directives that declare them.
 	for _, a := range e.attributes {
 		if a.name == "data-zt-for" && a.quoted {
 			if name, ok := c.loopVariable(a); ok {
-				directives.loopName = name
-				c.loops = append(c.loops, name)
+				c.declare("forloop")
+				c.declare(name)
 			}
+			break
+		}
+	}
+	directives.inLoop = c.scope
+	for _, a := range e.attributes {
+		if a.name == "data-zt-fragment" || a.name == "data-zt-snippet" || a.name == "data-zt-fill" {
+			c.blockScope(a)
 			break
 		}
 	}
@@ -156,50 +179,101 @@ func (c *compiler) branch(e element, follows bool) (branch, error) {
 		tagStart, tagEnd, _ := wholeLines(c.src, e.start, e.end)
 		c.copyTo(max(tagStart, e.unitStart))
 		if _, err := c.startTag(e, directives); err != nil {
-			return b, err
+			return b, nil, err
 		}
 		c.pos = tagEnd // the tag itself isn't output
 	} else {
 		c.copyTo(e.start)
 		tag, err := c.startTag(e, directives)
 		if err != nil {
-			return b, err
+			return b, nil, err
 		}
 		c.nodes = append(c.nodes, node{tag: tag})
 		c.pos = e.end
 	}
 
-	if directives.html != nil {
-		if err := c.rawHTML(e, *directives.html); err != nil {
-			return b, err
-		}
-	} else if err := c.block(e.first+1, min(e.endTag, len(c.tokens))); err != nil {
-		return b, err
+	if err := c.content(e, directives); err != nil {
+		return b, nil, err
 	}
-	c.loops = c.loops[:depth]
 	if isTemplate && e.endTag < len(c.tokens) {
 		end := c.tokens[e.endTag]
-		if c.src[end.start-1] == '<' {
-			return b, c.fail(end.start, SyntaxError, "write &lt; for the < before this tag")
-		}
-		tagStart, tagEnd, _ := wholeLines(c.src, end.start, end.end)
-		c.copyTo(tagStart)
-		c.pos = tagEnd
+		_, c.pos, _ = wholeLines(c.src, end.start, end.end)
 	}
 	c.copyTo(e.unitEnd)
-	return b, nil
+	return b, directives, nil
+}
+
+// content compiles what is between the tags of e.
+func (c *compiler) content(e element, d *directives) error {
+	owner, outside := c.owner, c.caller
+	defer func() { c.owner, c.caller = owner, outside }()
+	if d.block != nil {
+		c.owner = d.block
+	}
+	c.caller = nil
+	if d.json != nil {
+		return c.jsonScript(e, d.json)
+	}
+	if d.html != nil {
+		return c.rawHTML(e, *d.html)
+	}
+	if d.render != nil {
+		c.caller = &caller{d.render, c.scope}
+	}
+
+	before := c.nodes
+	c.nodes = nil
+	if err := c.block(e.first+1, min(e.endTag, len(c.tokens))); err != nil {
+		return err
+	}
+	if e.endTag > e.first && e.endTag < len(c.tokens) {
+		end := c.tokens[e.endTag]
+		if e.name != "template" {
+			c.copyTo(end.start)
+		} else {
+			tagStart, _, _ := wholeLines(c.src, end.start, end.end)
+			c.copyTo(tagStart)
+		}
+		if (e.name == "template" || d.render != nil) && c.src[end.start-1] == '<' {
+			return c.fail(end.start, SyntaxError, "write &lt; for the < before this tag")
+		}
+	}
+	inside := c.nodes
+	switch {
+	case d.render != nil:
+		d.render.setContent(inside)
+		c.nodes = append(before, node{call: d.render})
+	case d.slot != nil:
+		d.slot.fallback = inside
+		c.owner.slots = append(c.owner.slots, d.slot)
+		c.nodes = append(before, node{slot: d.slot})
+	default:
+		c.nodes = append(before, inside...)
+	}
+	return nil
 }
 
 // directives collects what the directives of one start tag say.
 type directives struct {
 	*branch
-	follows  bool
-	loopName string   // "" if data-zt-for has no valid variable
-	seen     []string // the conditions and loops so far
+	follows bool
+	canFill bool     // data-zt-fill is allowed here
+	seen    []string // the conditions and loops so far
 
-	bind  *operand // the data-zt-bind that was compiled last
-	class *operand
-	html  *operand
+	outside *names // the scope around the element
+	inLoop  *names // the same with the loop variable
+
+	bind   *operand // the data-zt-bind that was compiled last
+	class  *operand
+	html   *operand
+	json   *jsonScript
+	render *call
+	slot   *slot
+	fill   *fill
+
+	block     *block // data-zt-fragment or data-zt-snippet
+	isSnippet bool
+	args      []input // the values of a fragment in this place
 }
 
 // directive checks one directive and compiles its value.
@@ -216,6 +290,9 @@ func (c *compiler) directive(a attribute, d *directives) error {
 		return nil
 	case a.broken:
 		return nil // scanTag has reported it
+	case a.name == "data-zt-slot" && a.equals < 0:
+		d.slot = &slot{}
+		return nil
 	case a.equals < 0:
 		return c.fail(a.start, SyntaxError, a.name+" needs a value")
 	case !a.quoted:
@@ -223,15 +300,39 @@ func (c *compiler) directive(a attribute, d *directives) error {
 	}
 
 	p := c.directiveParser(a)
-	if a.name == "data-zt-for" {
-		// The clause itself is outside the loop.
-		inside := c.loops
-		if d.loopName != "" {
-			c.loops = c.loops[:len(c.loops)-1]
-		}
+	inside := c.scope
+	defer func() { c.scope = inside }()
+	switch a.name {
+	case "data-zt-for":
+		c.scope = d.outside
 		var err error
 		d.loop, err = p.loop()
-		c.loops = inside
+		return p.finish(err)
+	case "data-zt-if", "data-zt-elsif", "data-zt-unless":
+		c.scope = d.inLoop
+	case "data-zt-fragment":
+		c.scope = d.inLoop
+		return c.define(p, d, false)
+	case "data-zt-snippet":
+		c.scope = nil
+		return c.define(p, d, true)
+	case "data-zt-render":
+		render, err := p.renderCall()
+		if err := p.finish(err); err != nil {
+			return err
+		}
+		c.file.calls = append(c.file.calls, render)
+		d.render = render
+		return nil
+	case "data-zt-slot":
+		var err error
+		d.slot, err = p.slot()
+		return p.finish(err)
+	case "data-zt-fill":
+		var err error
+		if d.fill, err = p.fill(); err == nil && c.caller.call.fill(d.fill.name) != nil {
+			err = errorAt(c.src, d.fill.offset, DuplicateDeclaration, d.fill.name+" is already filled")
+		}
 		return p.finish(err)
 	}
 
@@ -241,6 +342,8 @@ func (c *compiler) directive(a attribute, d *directives) error {
 		d.class = &value
 	case "data-zt-html":
 		d.html = &value
+	case "data-zt-json", "data-zt-json-merge":
+		d.json = &jsonScript{value: value, merge: a.name == "data-zt-json-merge"}
 	case "data-zt-if", "data-zt-elsif", "data-zt-unless":
 		d.cond = value.expr
 		d.negate = a.name == "data-zt-unless"
@@ -356,14 +459,6 @@ func (p *parser) operand(parse func() (expr, error)) (operand, error) {
 
 // ---- Rendering
 
-// iteration is one round of a loop.
-type iteration struct {
-	outer   *iteration
-	name    string
-	item    any
-	forloop *Map
-}
-
 // branches renders the first branch that applies.
 func (r *renderer) branches(branches []branch) error {
 	for _, b := range branches {
@@ -392,12 +487,15 @@ func (r *renderer) branch(b branch) (bool, error) {
 			return false, err
 		}
 	}
-	return true, r.nodes(b.nodes)
+	scope := r.scope
+	err := r.nodes(b.nodes)
+	r.scope = scope // drop what @assign added
+	return true, err
 }
 
 func (r *renderer) repeat(b branch, items []any) error {
-	outer := r.loop
-	defer func() { r.loop = outer }()
+	outer := r.scope
+	defer func() { r.scope = outer }()
 	for i, item := range items {
 		forloop := NewMap()
 		forloop.Set("index", float64(i+1))
@@ -405,7 +503,9 @@ func (r *renderer) repeat(b branch, items []any) error {
 		forloop.Set("first", i == 0)
 		forloop.Set("last", i == len(items)-1)
 		forloop.Set("length", float64(len(items)))
-		r.loop = &iteration{outer: outer, name: b.loop.name, item: item, forloop: forloop}
+		r.scope = outer
+		r.set("forloop", forloop)
+		r.set(b.loop.name, item)
 		if _, err := r.branch(b); err != nil {
 			return err
 		}

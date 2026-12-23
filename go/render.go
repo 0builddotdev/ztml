@@ -2,11 +2,14 @@
 // The rules are in ../SPEC.md; if this code disagrees with it, the code is wrong.
 package ztml
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // SpecVersion is the version of the ztml spec that this engine implements
 // (SPEC §2). It isn't the version of the engine itself.
-const SpecVersion = "0.1.0"
+const SpecVersion = "0.3.0-draft"
 
 // Mode decides what happens to missing values and printed lists and maps
 // (SPEC §4.6). The zero value is Strict.
@@ -17,22 +20,52 @@ const (
 	Lax
 )
 
-// Render runs the template with data. On error it returns no output.
-func (t *Template) Render(data *Map, mode Mode) (string, error) {
-	r := &renderer{src: t.src, data: data, mode: mode}
-	if err := r.nodes(t.nodes); err != nil {
+// Render runs the template with data. app holds the values of $app for this
+// render, and can be nil. On error it returns no output.
+func (t *Template) Render(data, app *Map, mode Mode) (string, error) {
+	return render(t.entry.body, data, app, mode)
+}
+
+// RenderBlock renders only the fragment or snippet with this name. inputs has
+// the values of its inputs.
+func (t *Template) RenderBlock(name string, inputs, app *Map, mode Mode) (string, error) {
+	b := t.entry.blocks[name]
+	if b == nil {
+		return "", errors.New("the template has no block " + name)
+	}
+	return render(b, inputs, app, mode)
+}
+
+func render(b *block, data, app *Map, mode Mode) (string, error) {
+	if data == nil {
+		data = NewMap()
+	}
+	if app == nil {
+		app = NewMap()
+	}
+	r := &renderer{app: app, mode: mode}
+	if err := r.block(b, data, nil); err != nil {
 		return "", err
 	}
 	return r.out.String(), nil
 }
 
 type renderer struct {
-	src  string
-	data *Map
-	mode Mode
-	loop *iteration // the innermost loop, or nil
-	out  strings.Builder
+	app   *Map
+	mode  Mode
+	depth int // how many data-zt-render and @layout are running
+	out   strings.Builder
+	environment
 }
+
+// binding is a variable with its value. Later ones hide earlier ones.
+type binding struct {
+	outer *binding
+	name  string
+	value any
+}
+
+func (r *renderer) set(name string, value any) { r.scope = &binding{r.scope, name, value} }
 
 func (r *renderer) nodes(nodes []node) error {
 	for _, n := range nodes {
@@ -41,8 +74,26 @@ func (r *renderer) nodes(nodes []node) error {
 			if err := r.branches(n.branches); err != nil {
 				return err
 			}
+		case n.call != nil:
+			if err := r.call(n.call); err != nil {
+				return err
+			}
+		case n.slot != nil:
+			if err := r.slot(n.slot); err != nil {
+				return err
+			}
+		case n.assign != "":
+			value, err := n.expr.eval(r)
+			if err != nil {
+				return err
+			}
+			r.set(n.assign, value)
 		case n.tag != nil:
 			if err := r.startTag(n.tag); err != nil {
+				return err
+			}
+		case n.json != nil:
+			if err := r.jsonScript(n.json); err != nil {
 				return err
 			}
 		case n.raw:
@@ -68,21 +119,17 @@ func (r *renderer) nodes(nodes []node) error {
 	return nil
 }
 
-// variable looks in the loops first, from the inside out, and then in the data.
 func (r *renderer) variable(name string) (any, bool) {
-	for l := r.loop; l != nil; l = l.outer {
-		switch name {
-		case l.name:
-			return l.item, true
-		case "forloop":
-			return l.forloop, true
+	for b := r.scope; b != nil; b = b.outer {
+		if b.name == name {
+			return b.value, true
 		}
 	}
-	return r.data.Get(name)
+	return nil, false
 }
 
 func (r *renderer) fail(offset int, code, message string) error {
-	return errorAt(r.src, offset, code, message)
+	return r.file.errorAt(offset, code, message)
 }
 
 type printed struct {

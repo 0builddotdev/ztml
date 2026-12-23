@@ -72,7 +72,11 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 		compiled := tagAttribute{gap: c.src[end:a.start]}
 		end = a.end
 		if a.isDirective() {
-			if problem := e.conflict(i, d); problem != "" {
+			problem := e.conflict(i, d)
+			if problem == "" && a.isJSON() && !c.isJSONScript(e.tag) {
+				problem = a.name + ` needs a <script> with a type such as "application/json"`
+			}
+			if problem != "" {
 				return nil, c.fail(a.start, InvalidDirective, problem)
 			}
 			if err := c.directive(a, d); err != nil {
@@ -130,16 +134,37 @@ func (e element) conflict(i int, d *directives) string {
 	before := e.attributes[:i]
 	switch target, isBind := strings.CutPrefix(a.name, bindPrefix); {
 	case a.isControlFlow():
+		if has(before, "data-zt-snippet") || has(before, "data-zt-fill") {
+			return "this element isn't output here, so " + a.name + " can't be used on it"
+		}
 		if !d.allows(a.name) {
 			return a.name + " can't be used here"
 		}
 		return ""
 	case has(before, a.name):
 		return a.name + " is already on this element"
-	case a.name == "data-zt-html":
+	case a.name == "data-zt-fragment":
+		if has(before, "data-zt-snippet") || has(before, "data-zt-fill") {
+			return "an element can be only one of fragment, snippet and fill"
+		}
+	case a.name == "data-zt-snippet" || a.name == "data-zt-fill":
+		if a.name == "data-zt-fill" && !d.canFill {
+			return "data-zt-fill has to be directly inside a data-zt-render or a file with @layout"
+		}
+		if has(before, "data-zt-fragment") || has(before, "data-zt-snippet") || has(before, "data-zt-fill") || len(d.seen) > 0 {
+			return "this element isn't output here, so it can't have conditions, loops or another block"
+		}
+	case a.name == "data-zt-html" || a.name == "data-zt-render" || a.name == "data-zt-slot":
+		if has(before, "data-zt-html") || has(before, "data-zt-render") || has(before, "data-zt-slot") {
+			return "use only one of data-zt-html, data-zt-render and data-zt-slot"
+		}
 		isSpecial := rawElements[e.name] != nil || textElements[e.name] != nil
 		if voidElements[e.name] || e.endTag == e.first || isSpecial {
-			return "this element can't have HTML content"
+			return "this element can't have other HTML content"
+		}
+	case a.isJSON():
+		if has(before, "data-zt-json") || has(before, "data-zt-json-merge") {
+			return "use either data-zt-json or data-zt-json-merge"
 		}
 	case e.name == "template":
 		return "a <template> with directives isn't output, so it can't have attributes"

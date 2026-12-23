@@ -58,6 +58,14 @@ func (e variable) eval(r *renderer) (any, error) {
 	return value, nil
 }
 
+// appValue is $app.key. It is nil if the host didn't supply it, and never missing.
+type appValue struct{ key string }
+
+func (e appValue) eval(r *renderer) (any, error) {
+	value, _ := r.app.Get(e.key)
+	return value, nil
+}
+
 // postfixExpr is a value followed by lookups, such as user.posts[0]?.title.
 type postfixExpr struct {
 	offset   int
