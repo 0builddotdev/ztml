@@ -310,8 +310,9 @@ not. Any other attribute name that starts with `data-zt-` is an
   Omitting `=` and the value is a `syntax-error` at the first character of the
   attribute name; an unquoted value (without `{{`, §6.3) is a `syntax-error` at
   the first character of the value. Target-name, element and combination rules
-  below that don't depend on the directive's expression are checked before the
-  directive's `=` and value.
+  below that don't depend on the directive's expression, and whether the element is
+  in the right place in a sibling chain, are checked before the directive's `=` and
+  value.
 - Character references inside directive values are decoded once before parsing
   (§6.4). Because a directive value is already an expression, `{{` outside a
   string literal in a directive value is an `invalid-interpolation` error at the
@@ -385,7 +386,8 @@ not. Any other attribute name that starts with `data-zt-` is an
     above, or a tag, comment, declaration or special element that can't be read
     to its end or breaks a rule for tokens or tags (§5.2, §6.1, §6.2, or `{{` in
     a tag outside a quoted attribute value in §6.3), because the tags after it
-    are unknown.
+    are unknown. It is still checked after an error inside a special element that has
+    its end tag, such as `<!--` in a `script`, and after an unclosed `{{` in text.
 - **Ordinary elements vs `<template>`:**
   - On an ordinary element, keeping or repeating it outputs the element itself.
     A directive that emits an attribute where it stands (`data-zt-bind:<name>`
@@ -605,8 +607,9 @@ section, whitespace means spaces, tabs, CR and LF. A form feed isn't whitespace 
 so a comment with one before the `@` is an ordinary comment.
 
 The `@` must be followed directly by the name of a statement defined in this
-section. Anything else is a `syntax-error` at the `@`, wherever the comment stands.
-Whitespace between the parts of a statement is ignored.
+section. The name is a whole `word` (§5.4), so `@props1` isn't `@props`. Anything
+else is a `syntax-error` at the `@`, wherever the comment stands. Whitespace between
+the parts of a statement is ignored.
 
 Any other HTML comment is output unchanged, and `{{ }}` inside it isn't
 evaluated.
@@ -823,8 +826,9 @@ Filters chain from left to right: `x | f | g` is `(x | f) | g`.
 
 - Naming a filter that isn't defined in §5.5 is an `unknown-filter` error.
 - Passing fewer or more arguments than the filter accepts is a `wrong-arity`
-  error. The arguments are counted only once all of them have been parsed, so a
-  `syntax-error` in an argument is reported instead.
+  error.
+- Both are checked only once all arguments have been parsed, so a `syntax-error` in
+  an argument is reported instead.
 - To evaluate `input | name: arg1, arg2`, evaluate `input`, then evaluate each
   argument from left to right, then apply the filter.
 

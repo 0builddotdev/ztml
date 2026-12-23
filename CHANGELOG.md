@@ -19,13 +19,21 @@ Settled:
   (§6.3): `interpolation-place/*-unclosed`, `interpolation-place/end-tag`
 - An unsupported character reference outside a string is a `syntax-error` at its `&`
   (§6.4): `reference/unsupported-outside-string`
+- A `syntax-error` in an argument is reported instead of `unknown-filter`, as it already
+  was for `wrong-arity` (§5.4): `syntax/unknown-filter-with-bad-argument`
+- `@props1` and `@props_x` are unknown statements (§5.3): `statement-comment/name-*`
+- An error inside a special element doesn't hide an unclosed directive element before it
+  (§5.2): `directive/unclosed-before-special-content-error`
+- An element in the wrong place in a chain is an `invalid-directive`, also if its value is
+  missing (§5.2): `directive/orphan-elsif-without-value`
 - Data that can't be read isn't a template error, and an engine may limit how deeply
   data is nested (§4.1). The suite doesn't cover this.
 
 The other changes are clearer wording, and more tests for rules that were already clear:
 units next to `{{ }}` and at the end of a file, `data-zt-else` after a loop without output,
-missing end tags, `nil` as a filter argument, `<!--` in `on*` attributes, and the order of
-errors.
+missing end tags, `nil` as a filter argument, `<!--` and a `\` before `{{` in `on*` attributes,
+the order of strings that look like numbers, markup inside `{{ }}` in a `title`, and the order
+of errors.
 
 ## 0.2.0 (2026-12-23)
 
