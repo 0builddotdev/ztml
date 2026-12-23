@@ -5,11 +5,12 @@ all 461 original cases pass, plus the beyond-suite engine tests. `main` (spec
 0.3.0-draft, 907 cases in 43 groups) has been merged into `php` with no conflicts.
 The 0.3.0-draft audit is written in `php/GAPS.md` ("Audit of 0.3.0-draft").
 
-Current suite: **580 passed, 327 failed (907 cases)**. Slice 7 part 1 is done:
-`$app` (§4.7), `@props` defaults and `@assign` (§5.3). The `assign` (18) and `props`
-(26) groups are fully green; `app` is 17/20 (its 3 remaining cases need
-fragments/render, part 2). Every case that fails now does so only for a missing
-block/JSON feature (slices 7 part 2, 8, 9). No slice 1–6 case regressed.
+Current suite: **696 passed, 212 failed (908 cases)**. Slices 1–7 are done:
+`$app` (§4.7), `@props` defaults and `@assign` (§5.3), and blocks — fragments,
+snippets, `data-zt-render` with files (§5.6). The `fragment` (36), `snippet` (15),
+`render` (60) and `app` (20) groups are fully green. Every case that fails now does
+so only for a missing slot/fill/@layout (slice 8) or JSON-script (slice 9) feature.
+No slice 1–6 case regressed.
 
 **Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
 suite run after each. H5 is applied with the merged spec (step 4).
@@ -284,14 +285,41 @@ and `(int)`/`(float)`/`intval`/`floatval`/`settype` casts:
   parsed numeric text (number literals, JSON, date fields, host int→float); the
   list-index cast is guarded by `is_float`. No string is silently coerced.
 
-## Next
+## Slice 7 — part 2 (blocks: fragments, snippets, `data-zt-render` with files)
 
-**Slice 7 part 2 — blocks: `data-zt-fragment`, `data-zt-snippet`, `data-zt-render`
-with files (§5.6).** Stopped here deliberately at the part-1 commit boundary
-(`$app`/defaults/`@assign` done); the blocks sub-step is large and was not started,
-so nothing is half-built. Test groups: `fragment` (36), `snippet` (15), `render`
-(60), plus the 3 remaining `app` cases (`as-input`, `in-blocks`,
-`unregistered-in-file`). Design notes from reading the cases and §5.6:
+**Done.** `data-zt-fragment`, `data-zt-snippet`, `data-zt-render` with files (§5.6).
+Test groups `fragment` (36), `snippet` (15), `render` (60) and the last 3 `app`
+cases all pass. Implementation notes (the design below was followed):
+
+- **Multi-file compile.** `Compiler::compile` compiles the entry, then loads the
+  files its renders name **breadth-first** (each once; files may render each other,
+  and the entry is reachable as the path `template`). `Compiler::compileFile`
+  compiles one file by itself. Two-phase error order (§5.6): step 1 each file's own
+  errors in file order; step 2 `unknown-block`/`missing-input`/`unknown-input`/
+  `unknown-slot` and the file-run-into checks, in the same order. `ZtmlError` and
+  `Source` carry the file path; the runner compares `toConformance()` (path suffix).
+- **Scope isolation.** A fragment/snippet's content and non-control-flow attributes
+  see only its inputs + `$app` + inside declarations (`Directives` returns
+  `blockDecls`; `TreeBuilder` uses it for the content and static attributes). The
+  for/if/elsif/unless and the fragment's own input values see the outer scope.
+  Snippet defaults see only earlier snippet inputs. The first fragment/snippet
+  decides the block scope; inputs before a syntax-error still count.
+- **Fragment inputs have no default** (the argument value is the in-place value
+  only): `data-zt-render` must pass them (`missing-input`), and a host render leaves
+  an unsupplied one missing. Snippet inputs use their defaults.
+- **Render.** A fragment renders in place (its unit) with its inputs; a snippet
+  outputs nothing where written; `data-zt-render` sets the content to the target's
+  output (template unwrapping applies), with only the passed inputs + `$app`. Depth
+  limit 100 active renders, checked at the target before its inputs.
+- **Path security.** `Blocks::splitPath` validates the path (relative, `/`-separated
+  names `[A-Za-z0-9_.-]+` not starting with `.`, optional `#block`) before any file
+  is read; the runner's loader also confines reads to the case folder (realpath).
+- **`block` meta** renders that fragment/snippet alone with the data as inputs,
+  ignoring its condition. **`unknown-slot`** for non-whitespace content with no slot
+  (slots themselves are slice 8). A file rendered as a whole may not end in an
+  unclosed comment or a `<` in text.
+
+Design notes from reading the cases and §5.6 (kept as the record):
 
 - **Compile model must become multi-file.** Compile the entry template, collect its
   fragments/snippets into a block registry (name → element + inputs + body), then
@@ -342,5 +370,33 @@ so nothing is half-built. Test groups: `fragment` (36), `snippet` (15), `render`
   (`render/file-ends-with-less-than`, `render/unclosed-comment-in-file`), except an
   open end is allowed after a block (`render/open-end-allowed-for-block`).
 
-After blocks: slice 8 (slot/fill/@layout), slice 9 (JSON scripts), then set
-`SPEC_VERSION` to `0.3.0-draft` + commit and extend the engine tests (step 5).
+## Next
+
+**Slice 8 — slots, fills and `@layout` (§5.3, §5.6).** Groups: `slot` (39), `fill`
+(32), `layout` (31). Read those cases and §5.6 Slots / §5.3 `@layout` first. Notes:
+- `data-zt-slot` (none/unnamed or `slot = block_name { "," argument }`) belongs to the
+  innermost fragment/snippet around it (or on its element), else the file. A block
+  may have several slots with one name. Filled → the fill's output replaces the
+  element content (slot values evaluated first, left to right); else the fallback
+  content renders and the values aren't evaluated. Slots are never filled for a host
+  render or an in-place fragment.
+- `data-zt-fill` (`fill = block_name { "," identifier }`) supplies an element for a
+  slot; the innermost directive element around it must be the `data-zt-render` one,
+  else the file must have `@layout`. Outputs once per slot render with its unit;
+  unit removed where written. Two fills for one slot → `duplicate-declaration`;
+  `unknown-slot` if the block lacks it; `unknown-input` if a slot doesn't pass a
+  declared fill input. Fills/content see the caller scope (not the block).
+- The unnamed slot gets the render element's content / after-`@layout` content minus
+  fill units; empty (whitespace/statements/snippets/fills) → fallback.
+- `@layout` (`layout = string { "," argument }`) renders a block around the file; at
+  most one, only whitespace/`@props`/`@assign` before it; arguments see names declared
+  before it; everything after is slot content. Applies whenever the whole file is
+  rendered (also by `data-zt-render`), not for a fragment/snippet of the file.
+- Keep the caller's variables + file + slots together while rendering a fill, and
+  restore all afterwards (PORTING.md step 13). The depth limit counts `@layout` too;
+  a slot render keeps its fill running.
+- The block registry already stores `slots => []`; fill it in `TreeBuilder` and use
+  it in `Compiler::resolveRender` (unknown-slot / unknown-input) and the Renderer.
+
+After slice 8: slice 9 (JSON scripts, §7.2), then set `SPEC_VERSION` to
+`0.3.0-draft` + commit and extend the engine tests (step 6).

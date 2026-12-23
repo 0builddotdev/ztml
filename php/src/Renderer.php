@@ -11,22 +11,32 @@ namespace Ztml;
  */
 final class Renderer
 {
+    private Source $src;
+    /** @var array the file currently being rendered (its blocks resolve local targets). */
+    private array $currentFile;
+    /** Number of data-zt-render/@layout calls running inside each other (§5.6). */
+    private int $depth = 0;
+
     public function __construct(
-        private readonly Source $src,
+        private readonly array $files,
         private readonly string $mode,
         private readonly ZtmlMap $app,
     ) {
+        $this->src = $this->files['template']['src'];
+        $this->currentFile = $this->files['template'];
     }
 
-    /** @param list<array> $ast */
-    public function render(array $ast, ZtmlMap $data, ?array $props): string
+    /** Render a whole file with data as its @props inputs (§5.3). */
+    public function renderFile(array $fd, ZtmlMap $data): string
     {
+        $this->src = $fd['src'];
+        $this->currentFile = $fd;
         $scope = [];
-        if ($props !== null) {
+        if ($fd['props'] !== null) {
             // Inputs are resolved in order (§5.3): a supplied value (even nil) is
             // used; otherwise the default is evaluated, seeing $app and the names
             // resolved before it; otherwise the input is missing.
-            foreach ($props['decls'] as $d) {
+            foreach ($fd['props']['decls'] as $d) {
                 $name = $d['name'];
                 if ($data->has($name)) {
                     $scope[$name] = $data->get($name);
@@ -35,7 +45,106 @@ final class Renderer
                 }
             }
         }
-        return $this->renderNodes($ast, $scope);
+        return $this->renderNodes($fd['ast'], $scope);
+    }
+
+    /**
+     * Render one fragment/snippet of a file from the host (§5.6). The data supplies
+     * the inputs; a fragment input has no default (missing when not supplied), a
+     * snippet input uses its default. Nothing outside the block is evaluated.
+     */
+    public function renderHostBlock(string $path, string $name, ZtmlMap $data): string
+    {
+        $fd = $this->files[$path];
+        $this->src = $fd['src'];
+        $this->currentFile = $fd;
+        if (!isset($fd['blocks'][$name])) {
+            throw new \InvalidArgumentException('no such block: ' . $name);
+        }
+        $block = $fd['blocks'][$name];
+        $scope = [];
+        foreach ($block['inputs'] as $in) {
+            if ($data->has($in['name'])) {
+                $scope[$in['name']] = $data->get($in['name']);
+            } elseif ($block['kind'] === 'snippet' && $in['expr'] !== null) {
+                $scope[$in['name']] = $this->eval($in['expr'], $scope);
+            }
+        }
+        return $this->elementUnit($block['node'], $scope);
+    }
+
+    /** Render a whole file with already-evaluated input values (data-zt-render). */
+    private function renderFileWithInputs(array $fd, array $inputVals): string
+    {
+        $scope = [];
+        if ($fd['props'] !== null) {
+            foreach ($fd['props']['decls'] as $d) {
+                $name = $d['name'];
+                if (array_key_exists($name, $inputVals)) {
+                    $scope[$name] = $inputVals[$name];
+                } elseif ($d['default'] !== null) {
+                    $scope[$name] = $this->eval($d['default'], $scope);
+                }
+            }
+        }
+        return $this->renderNodes($fd['ast'], $scope);
+    }
+
+    /** Resolve a block's inputs from passed values, applying snippet defaults. */
+    private function resolveBlockInputs(array $block, array $inputVals): array
+    {
+        $scope = [];
+        foreach ($block['inputs'] as $in) {
+            if (array_key_exists($in['name'], $inputVals)) {
+                $scope[$in['name']] = $inputVals[$in['name']];
+            } elseif ($block['kind'] === 'snippet' && $in['expr'] !== null) {
+                $scope[$in['name']] = $this->eval($in['expr'], $scope);
+            }
+        }
+        return $scope;
+    }
+
+    /**
+     * Render a data-zt-render target (§5.6): check the depth before the inputs,
+     * evaluate the inputs in the caller scope, then render the target block or
+     * file with only those inputs and $app. The output is placed as raw HTML.
+     */
+    private function renderTarget(array $node, array $scope): string
+    {
+        $rd = $node['renderDir'];
+        $target = $rd['target'];
+        // At most 100 renders may run inside each other; one more is a
+        // limit-exceeded at its target, before its inputs are evaluated (§5.6).
+        if ($this->depth >= 100) {
+            throw $this->src->error('limit-exceeded', $rd['targetOff'], 'too many nested block renders');
+        }
+        $inputVals = [];
+        foreach ($rd['inputs'] as $in) {
+            $inputVals[$in['name']] = $this->eval($in['expr'], $scope);
+        }
+        if ($target['kind'] === 'local') {
+            $file = $this->currentFile;
+            $block = $file['blocks'][$target['name']];
+        } else {
+            $file = $this->files[$target['path']];
+            $block = $target['block'] !== null ? $file['blocks'][$target['block']] : null;
+        }
+        $prevSrc = $this->src;
+        $prevFile = $this->currentFile;
+        $this->src = $file['src'];
+        $this->currentFile = $file;
+        $this->depth++;
+        try {
+            if ($block !== null) {
+                $blockScope = $this->resolveBlockInputs($block, $inputVals);
+                return $this->elementUnit($block['node'], $blockScope);
+            }
+            return $this->renderFileWithInputs($file, $inputVals);
+        } finally {
+            $this->depth--;
+            $this->src = $prevSrc;
+            $this->currentFile = $prevFile;
+        }
     }
 
     private function renderNodes(array $nodes, array &$scope): string
@@ -215,8 +324,21 @@ final class Renderer
      */
     private function renderElementBody(array $node, array $scope): string
     {
-        $unit = $this->elementUnit($node, $scope);
-        return $unit;
+        $bd = $node['blockDir'];
+        if ($bd !== null) {
+            // A snippet outputs nothing where it is written (§5.6).
+            if ($bd['kind'] === 'snippet') {
+                return '';
+            }
+            // A fragment renders in place: evaluate its inputs in the outer scope
+            // (step 3), then render the element in the isolated block scope (§5.6).
+            $blockScope = [];
+            foreach ($bd['inputs'] as $in) {
+                $blockScope[$in['name']] = $this->eval($in['expr'], $scope);
+            }
+            return $this->elementUnit($node, $blockScope);
+        }
+        return $this->elementUnit($node, $scope);
     }
 
     /** The element's unit rendered once, with template unwrapping if needed. */
@@ -524,7 +646,8 @@ final class Renderer
         return $base;
     }
 
-    /** The element content: data-zt-html raw string, or the rendered children. */
+    /** The element content: data-zt-html raw string, a data-zt-render target, or
+     *  the rendered children. */
     private function elementContent(array $node, array $scope): string
     {
         if ($node['htmlDir'] !== null) {
@@ -536,6 +659,9 @@ final class Renderer
                 throw $this->src->error('type-error', $node['htmlDir']['exprOff'], 'data-zt-html needs a string or nil');
             }
             return $v;
+        }
+        if ($node['renderDir'] !== null) {
+            return $this->renderTarget($node, $scope);
         }
         return $this->renderNodes($node['children'], $scope);
     }

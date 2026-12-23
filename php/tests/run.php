@@ -92,10 +92,27 @@ foreach ($groups as $group) {
             foreach ($app->entries() as [$k, $v]) {
                 $appKeys[] = $k;
             }
-            $compiled = Ztml::compile((string) $template, $appKeys);
-            $got = Ztml::render($compiled, $data, $mode, $app);
+            // The case folder is the file root (§5.6): path ui/table is the file
+            // ui/table.html here. The engine has already validated the path
+            // before calling the loader; the realpath check is defense in depth
+            // so a target can never read outside the case folder.
+            $loader = static function (string $path) use ($dir): ?string {
+                $f = $dir . '/' . $path . '.html';
+                if (!is_file($f)) {
+                    return null;
+                }
+                $real = realpath($f);
+                $root = realpath($dir);
+                if ($real === false || $root === false || !str_starts_with($real, $root . '/')) {
+                    return null;
+                }
+                return (string) file_get_contents($real);
+            };
+            $compiled = Ztml::compile((string) $template, $appKeys, $loader);
+            $block = $meta['block'] ?? null;
+            $got = Ztml::render($compiled, $data, $mode, $app, $block);
         } catch (ZtmlError $e) {
-            $gotError = $e->toCodeLineColumn() . "\n";
+            $gotError = $e->toConformance() . "\n";
         } catch (\Throwable $e) {
             $gotError = 'ENGINE-CRASH ' . get_class($e) . ': ' . $e->getMessage() . "\n";
         }

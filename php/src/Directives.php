@@ -38,13 +38,14 @@ final class Directives
                 continue;
             }
             $kind = substr($lower, strlen('data-zt-'));
-            if (!in_array($kind, ['if', 'elsif', 'else', 'unless', 'for', 'class', 'html'], true)) {
+            if (!in_array($kind, ['if', 'elsif', 'else', 'unless', 'for', 'class', 'html',
+                'fragment', 'snippet', 'render'], true)) {
                 continue; // unknown-directive already reported by the scanner (§6.2)
             }
             $raw[] = ['kind' => $kind, 'attr' => $attr, 'target' => null];
         }
         if ($raw === []) {
-            return ['dirs' => [], 'errors' => []];
+            return ['dirs' => [], 'errors' => [], 'block' => null, 'blockDecls' => null];
         }
 
         $isTemplate = $lname === 'template';
@@ -55,7 +56,8 @@ final class Directives
         $seenControl = [];
         $seenBind = [];
         $seenClass = false;
-        $seenHtml = false;
+        $seenContent = null; // at most one of html/render/slot (§5.2)
+        $seenBlock = null;   // at most one of fragment/snippet/fill (§5.2)
         $staticNames = [];
         $staticClassCount = 0;
         foreach ($attrs as $attr) {
@@ -82,7 +84,9 @@ final class Directives
                     || ($kind === 'unless' && isset($seenControl['if']))
                     || (($kind === 'elsif' || $kind === 'else') && $seenControl !== [])
                     || (in_array($kind, ['if', 'unless', 'for'], true)
-                        && (isset($seenControl['elsif']) || isset($seenControl['else'])));
+                        && (isset($seenControl['elsif']) || isset($seenControl['else'])))
+                    // snippet/fill may not combine with a control-flow directive (§5.2).
+                    || $seenBlock === 'snippet' || $seenBlock === 'fill';
                 if ($invalid) {
                     $errors[] = self::err('invalid-directive', $nameOff, 'conflicting control-flow directive');
                 }
@@ -115,14 +119,26 @@ final class Directives
                     $errors[] = self::err('invalid-directive', $nameOff, 'class with multiple static class attributes');
                 }
                 $seenClass = true;
-            } elseif ($kind === 'html') {
+            } elseif ($kind === 'html' || $kind === 'render' || $kind === 'slot') {
+                // Content-setting directives need an element with content, and at
+                // most one of html/render/slot may stand on a start tag (§5.2).
                 if ($noEndTag || Scanner::isSpecial($lname)) {
-                    $errors[] = self::err('invalid-directive', $nameOff, 'html on an element without content');
+                    $errors[] = self::err('invalid-directive', $nameOff, $kind . ' on an element without content');
                 }
-                if ($seenHtml) {
-                    $errors[] = self::err('invalid-directive', $nameOff, 'repeated html');
+                if ($seenContent !== null) {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'more than one of html/render/slot');
                 }
-                $seenHtml = true;
+                $seenContent = $kind;
+            } elseif ($kind === 'fragment' || $kind === 'snippet' || $kind === 'fill') {
+                // At most one of fragment/snippet/fill; snippet/fill may not
+                // combine with control-flow (§5.2). Reported at the later one.
+                if ($seenBlock !== null) {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'more than one of fragment/snippet/fill');
+                }
+                if (($kind === 'snippet' || $kind === 'fill') && $seenControl !== []) {
+                    $errors[] = self::err('invalid-directive', $nameOff, $kind . ' with a control-flow directive');
+                }
+                $seenBlock = $kind;
             }
         }
 
@@ -139,7 +155,7 @@ final class Directives
         // Pre-parse the for clause in the enclosing scope to learn the loop
         // variable, which is declared for the other directives (§5.2 Scope).
         $forClause = null;
-        $loopDecls = $decls;
+        $outerDecls = $decls;
         foreach ($raw as $d) {
             if ($d['kind'] !== 'for') {
                 continue;
@@ -151,10 +167,55 @@ final class Directives
                 // Declared once "<identifier> in" has been parsed, even when
                 // the collection expression then fails (§5.2 Scope).
                 if ($forClause['var'] !== null && $forClause['inSeen']) {
-                    $loopDecls[] = ['names' => [$forClause['var'], 'forloop'], 'from' => 0];
+                    $outerDecls[] = ['names' => [$forClause['var'], 'forloop'], 'from' => 0];
                 }
             }
             break;
+        }
+
+        // A fragment/snippet isolates a block (§5.6): its content and its non-
+        // control-flow attributes see only its inputs, $app and what is declared
+        // inside. The first fragment/snippet directive decides the block scope;
+        // inputs parsed before a syntax-error still count. Parse them here so the
+        // scope is known before the other attributes and the content are read.
+        $block = null;       // the first fragment/snippet: kind, name, nameOff, inputs
+        $blockDecls = null;  // the isolated scope, or null when not a block element
+        $blockParsed = [];   // attr nameStart => parsed value, to avoid parsing twice
+        foreach ($raw as $d) {
+            if ($d['kind'] !== 'fragment' && $d['kind'] !== 'snippet') {
+                continue;
+            }
+            $attr = $d['attr'];
+            $parsed = null;
+            $blockErrors = [];
+            if ($attr['hasEquals'] && $attr['quote'] !== '') {
+                [$chars, $offs, $decErrs, $braceOff] = self::decodeValue($src->text, $attr['valueStart'], $attr['valueEnd']);
+                foreach ($decErrs as $e) {
+                    $blockErrors[] = $e;
+                }
+                if ($braceOff !== null) {
+                    $blockErrors[] = self::err('invalid-interpolation', $braceOff, '{{ }} in a directive value');
+                }
+                $decodeErr = $decErrs[0]['offset'] ?? -1;
+                // Fragment input values see the outer scope; snippet defaults see
+                // only the earlier snippet inputs (Blocks/Expr handle the override).
+                $parsed = $d['kind'] === 'fragment'
+                    ? Blocks::parseFragment($chars, $offs, $attr['valueEnd'], $outerDecls, $decodeErr, $appKeys)
+                    : Blocks::parseSnippet($chars, $offs, $attr['valueEnd'], $outerDecls, $decodeErr, $appKeys);
+                foreach ($parsed['errors'] as $e) {
+                    $blockErrors[] = $e;
+                }
+            }
+            $blockParsed[$attr['nameStart']] = ['parsed' => $parsed, 'errors' => $blockErrors];
+            if ($block === null) {
+                $block = [
+                    'kind' => $d['kind'],
+                    'name' => $parsed['name'] ?? null,
+                    'nameOff' => $parsed['nameOff'] ?? $attr['nameStart'],
+                    'inputs' => $parsed['inputs'] ?? [],
+                ];
+                $blockDecls = [['names' => array_column($block['inputs'], 'name'), 'from' => 0]];
+            }
         }
 
         // Attribute syntax, then the expression (§5.2).
@@ -172,8 +233,7 @@ final class Directives
             }
             if (!$attr['hasEquals']) {
                 $errors[] = self::err('syntax-error', $nameOff, 'directive needs a value');
-                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
-                    'expr' => null, 'exprOff' => $nameOff, 'clause' => null];
+                $dirs[] = self::emptyDir($kind, $attr, $d, $nameOff);
                 continue;
             }
             if ($attr['quote'] === '') {
@@ -185,12 +245,24 @@ final class Directives
                 if (!isset($attr['interpOff'])) {
                     $errors[] = self::err('syntax-error', $attr['valueStart'], 'directive value must be quoted');
                 }
-                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
-                    'expr' => null, 'exprOff' => $nameOff, 'clause' => null];
+                $dirs[] = self::emptyDir($kind, $attr, $d, $nameOff);
                 continue;
             }
             $vs = $attr['valueStart'];
             $ve = $attr['valueEnd'];
+            // fragment/snippet were parsed in the block-detection pass above.
+            if ($kind === 'fragment' || $kind === 'snippet') {
+                $bp = $blockParsed[$nameOff];
+                foreach ($bp['errors'] as $e) {
+                    $errors[] = $e;
+                }
+                $parsed = $bp['parsed'];
+                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => null, 'expr' => null,
+                    'exprOff' => $nameOff, 'clause' => null,
+                    'blockName' => $parsed['name'] ?? null, 'blockNameOff' => $parsed['nameOff'] ?? $nameOff,
+                    'inputs' => $parsed['inputs'] ?? []];
+                continue;
+            }
             [$chars, $offs, $decodeErrors, $braceOff] = self::decodeValue($src->text, $vs, $ve);
             foreach ($decodeErrors as $e) {
                 $errors[] = $e;
@@ -209,7 +281,20 @@ final class Directives
                     'exprOff' => $vs, 'clause' => $clause];
                 continue;
             }
-            $expr = new Expr($chars, $offs, $ve, $loopDecls, $decodeErrors[0]['offset'] ?? -1, $appKeys);
+            // Control-flow sees the outer scope; the other directives of a block
+            // element see the isolated block scope (§5.6 Isolation).
+            $scope = in_array($kind, ['if', 'unless', 'elsif'], true) ? $outerDecls : ($blockDecls ?? $outerDecls);
+            if ($kind === 'render') {
+                $r = Blocks::parseRender($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
+                foreach ($r['errors'] as $e) {
+                    $errors[] = $e;
+                }
+                $dirs[] = ['kind' => 'render', 'attr' => $attr, 'target' => $r['target'],
+                    'targetOff' => $r['targetOff'], 'expr' => null, 'exprOff' => $nameOff,
+                    'clause' => null, 'inputs' => $r['inputs']];
+                continue;
+            }
+            $expr = new Expr($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
             $r = $expr->parse();
             foreach ($r['errors'] as $e) {
                 $errors[] = $e;
@@ -217,7 +302,7 @@ final class Directives
             $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
                 'expr' => $r['node'], 'exprOff' => $r['startOff']];
         }
-        return ['dirs' => $dirs, 'errors' => $errors];
+        return ['dirs' => $dirs, 'errors' => $errors, 'block' => $block, 'blockDecls' => $blockDecls];
     }
 
     /**
@@ -280,6 +365,25 @@ final class Directives
             $offs[] = $off;
         }
         return [$chars, $offs, $errors, $braceOff];
+    }
+
+    /** A directive whose value is absent or unquoted: no expression, but the
+     *  block/render fields are present so later passes can read them safely. */
+    private static function emptyDir(string $kind, array $attr, array $d, int $nameOff): array
+    {
+        $dir = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
+            'expr' => null, 'exprOff' => $nameOff, 'clause' => null];
+        if ($kind === 'fragment' || $kind === 'snippet') {
+            $dir['blockName'] = null;
+            $dir['blockNameOff'] = $nameOff;
+            $dir['inputs'] = [];
+        }
+        if ($kind === 'render') {
+            $dir['target'] = null;
+            $dir['targetOff'] = $nameOff;
+            $dir['inputs'] = [];
+        }
+        return $dir;
     }
 
     private static function err(string $code, int $offset, string $message): array

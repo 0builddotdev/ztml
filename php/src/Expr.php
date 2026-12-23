@@ -482,6 +482,69 @@ final class Expr
         return ['name' => $name, 'nameOff' => $nameOff, 'expr' => $expr, 'errors' => $this->errors];
     }
 
+    // ---- Block argument lists (§5.6) ---------------------------------------
+
+    /**
+     * Parse the `{ "," argument }` tail of a fragment/snippet/render value,
+     * after the target name has been consumed. argument = identifier
+     * [ ":" no_pipe_expr ]. For a snippet ($isSnippet) the value is a default
+     * that sees only the inputs before it (§5.3); otherwise it is an in-place
+     * value (fragment) or a passed input (render) compiled in this Expr's scope.
+     * A shorthand name (no ":") stands for the same-named variable in that
+     * scope for fragment/render, and is an input without a default for snippet.
+     *
+     * @return array{inputs: list<array>, names: list<string>, errors: list<array>}
+     */
+    public function parseBlockArgs(bool $isSnippet): array
+    {
+        $inputs = [];
+        $names = [];
+        $earlier = [];
+        try {
+            while ($this->isOp(',')) {
+                $this->advance();
+                $t = $this->peek();
+                if ($t['kind'] !== 'word') {
+                    $this->syntax($t['off'], 'expected an input name');
+                }
+                $name = $t['value'];
+                $nameOff = $t['off'];
+                if (Scanner::reserved($name)) {
+                    $this->syntax($nameOff, 'reserved word as input: ' . $name);
+                }
+                if (in_array($name, $names, true)) {
+                    $this->note('duplicate-declaration', $nameOff, 'duplicate input: ' . $name);
+                }
+                $names[] = $name;
+                $this->advance();
+                $expr = null;
+                if ($this->isOp(':')) {
+                    $this->advance();
+                    if ($isSnippet) {
+                        $this->scopeOverride = $earlier; // defaults see only earlier inputs
+                    }
+                    $expr = $this->parseNoPipe();
+                    $this->scopeOverride = null;
+                } elseif (!$isSnippet) {
+                    // Shorthand: the same-named variable in the caller/outer scope.
+                    if (!$this->declared($name, $nameOff)) {
+                        $this->note('undeclared-variable', $nameOff, 'undeclared variable: ' . $name);
+                    }
+                    $expr = ['kind' => 'var', 'name' => $name, 'off' => $nameOff];
+                }
+                $inputs[] = ['name' => $name, 'off' => $nameOff, 'expr' => $expr];
+                $earlier[] = $name;
+            }
+            if ($this->peek()['kind'] !== 'eof') {
+                $this->syntax($this->peek()['off'], 'unexpected token in block inputs');
+            }
+        } catch (ParseAbort) {
+            // errors already recorded
+        }
+        $this->scopeOverride = null;
+        return ['inputs' => $inputs, 'names' => $names, 'errors' => $this->errors];
+    }
+
     // ---- Grammar rules ----------------------------------------------------
 
     private function parsePipe(): array

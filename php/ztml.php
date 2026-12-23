@@ -37,10 +37,14 @@ final class Ztml
     public const SPEC_VERSION = '0.1.0';
 
     /** Compile a template string. Throws ZtmlError on any compile error (§3).
-     *  $appKeys are the registered keys of $app (§4.7), known before compile. */
-    public static function compile(string $template, array $appKeys = []): CompiledTemplate
+     *  $appKeys are the registered keys of $app (§4.7), known before compile.
+     *  $loader maps a file path used by data-zt-render to its template text, or
+     *  null when the file does not exist (§5.6). The entry itself is always
+     *  available as the path "template". Without a loader, no other file can be
+     *  read, so any file target is an unknown-block. */
+    public static function compile(string $template, array $appKeys = [], ?callable $loader = null): CompiledTemplate
     {
-        return Compiler::compile(new Source($template), $appKeys);
+        return Compiler::compile(new Source($template), $appKeys, $loader);
     }
 
     /**
@@ -49,8 +53,10 @@ final class Ztml
      * template is not modified. An empty array at the top level is an empty
      * map (so render($t) and render($t, []) work); nested [] still bind to lists.
      * $app holds the values of the registered $app keys for this render (§4.7).
+     * When $block is given, render only that fragment/snippet of the entry with
+     * the data as its inputs (§5.6).
      */
-    public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = []): string
+    public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = [], ?string $block = null): string
     {
         if (is_array($data) && $data === []) {
             $data = new ZtmlMap();
@@ -67,7 +73,7 @@ final class Ztml
             }
             $appBound = $b;
         }
-        return $template->render($bound, $mode, $appBound);
+        return $template->render($bound, $mode, $appBound, $block);
     }
 
     /** Decode a JSON data string with the ztml decoder (§4.1). */

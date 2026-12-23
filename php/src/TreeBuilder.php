@@ -30,6 +30,10 @@ final class TreeBuilder
     private array $isDir = [];
     /** @var ?array the parsed @props declarations (names + defaults) for render. */
     private ?array $propsInfo = null;
+    /** @var array<string, array> block name => fragment/snippet definition (§5.6). */
+    private array $blocks = [];
+    /** @var list<array> data-zt-render targets to resolve once all files are read. */
+    private array $renders = [];
 
     public function __construct(
         private readonly Source $src,
@@ -156,7 +160,9 @@ final class TreeBuilder
         $nodes = $this->buildChains($nodes);
         $this->applyCoverage($nodes);
         $this->eofCheck();
-        return ['nodes' => $nodes, 'errors' => $this->errors, 'props' => $this->propsInfo];
+        $this->collectBlocks($nodes);
+        return ['nodes' => $nodes, 'errors' => $this->errors, 'props' => $this->propsInfo,
+            'blocks' => $this->blocks, 'renders' => $this->renders];
     }
 
     private function err(string $code, int $off, string $msg): void
@@ -247,6 +253,7 @@ final class TreeBuilder
             $this->errors[] = $e;
         }
         $dirs = $dirsRes['dirs'];
+        $blockDecls = $dirsRes['blockDecls'];
         $isDirective = $dirs !== [];
         $isTemplate = $lname === 'template';
 
@@ -270,11 +277,17 @@ final class TreeBuilder
         // A directive element scopes @assign to its content (a copy of the scope);
         // an ordinary element does not, so assigns inside it leak to the enclosing
         // scope (§5.3). The loop variable is added only for a directive element.
+        // A fragment/snippet isolates its block: the content sees only the block
+        // inputs, not the outer scope or the loop variable (§5.6 Isolation).
         if ($isDirective) {
-            $innerDecls = $decls;
-            if ($forDir !== null && $forDir['clause'] !== null
-                && $forDir['clause']['var'] !== null && $forDir['clause']['inSeen']) {
-                $innerDecls[] = ['names' => [$forDir['clause']['var'], 'forloop'], 'from' => 0];
+            if ($blockDecls !== null) {
+                $innerDecls = $blockDecls;
+            } else {
+                $innerDecls = $decls;
+                if ($forDir !== null && $forDir['clause'] !== null
+                    && $forDir['clause']['var'] !== null && $forDir['clause']['inSeen']) {
+                    $innerDecls[] = ['names' => [$forDir['clause']['var'], 'forloop'], 'from' => 0];
+                }
             }
         } else {
             $innerDecls = &$decls;
@@ -327,9 +340,105 @@ final class TreeBuilder
             $this->err('syntax-error', $endTag['start'], '"<" directly before </template>');
         }
 
+        $blockDir = null;
+        $renderDir = null;
+        foreach ($dirs as $d) {
+            if (($d['kind'] === 'fragment' || $d['kind'] === 'snippet') && $blockDir === null) {
+                $blockDir = $d;
+            }
+            if ($d['kind'] === 'render' && $renderDir === null) {
+                $renderDir = $d;
+            }
+        }
+        // A '<' in text directly before a data-zt-render element's end tag (§5.6):
+        // the content moves to another place, so it could turn into a tag.
+        if ($renderDir !== null && $endTag !== null
+            && $endTag['start'] > 0 && $this->s[$endTag['start'] - 1] === '<') {
+            $this->err('syntax-error', $endTag['start'], '"<" directly before the end tag of a data-zt-render element');
+        }
+
         $this->parseStartInterps($t, $innerDecls);
-        return $this->buildElementNode($t, $dirs, $isDirective, $isTemplate,
+        $node = $this->buildElementNode($t, $dirs, $isDirective, $isTemplate,
             $children, $endTag, $innerDecls, $forDir, $htmlDir);
+        $node['blockDir'] = $blockDir;
+        $node['renderDir'] = $renderDir;
+        return $node;
+    }
+
+    /**
+     * Collect the blocks and render targets (§5.6) from the finished tree, after
+     * unit coverage is applied so a block's body renders exactly as it would in
+     * place. Block names belong to the whole file and are case-sensitive; two
+     * blocks with one name are a duplicate-declaration at the later name.
+     */
+    private function collectBlocks(array $nodes): void
+    {
+        foreach ($nodes as $node) {
+            if ($node['kind'] === 'element') {
+                $bd = $node['blockDir'];
+                if ($bd !== null && $bd['blockName'] !== null) {
+                    $name = $bd['blockName'];
+                    if (isset($this->blocks[$name])) {
+                        $this->err('duplicate-declaration', $bd['blockNameOff'], 'duplicate block name: ' . $name);
+                    } else {
+                        $this->blocks[$name] = [
+                            'kind' => $bd['kind'], 'inputs' => $bd['inputs'],
+                            'nameOff' => $bd['blockNameOff'], 'node' => $node, 'slots' => [],
+                        ];
+                    }
+                }
+                $rd = $node['renderDir'];
+                if ($rd !== null && $rd['target'] !== null) {
+                    $this->renders[] = [
+                        'target' => $rd['target'], 'targetOff' => $rd['targetOff'],
+                        'inputs' => $rd['inputs'], 'node' => $node,
+                        'contentEmpty' => $this->contentIsEmpty($node),
+                    ];
+                }
+                $this->collectBlocks($node['children']);
+            } elseif ($node['kind'] === 'chain') {
+                foreach ($node['branches'] as $b) {
+                    $this->collectBlocks([$b]);
+                }
+            } elseif ($node['kind'] === 'text') {
+                $this->collectBlocks($node['nodes']);
+            }
+        }
+    }
+
+    /** Whether a data-zt-render element's content counts as empty (§5.6): only
+     *  whitespace, statement comments, snippets and fills. */
+    private function contentIsEmpty(array $node): bool
+    {
+        foreach ($node['children'] as $c) {
+            if (!$this->emptyContentNode($c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function emptyContentNode(array $c): bool
+    {
+        if ($c['kind'] === 'raw') {
+            return $this->whitespaceBetween($c['start'], $c['end']);
+        }
+        if ($c['kind'] === 'text') {
+            foreach ($c['nodes'] as $sub) {
+                if (!$this->emptyContentNode($sub)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if ($c['kind'] === 'statement' || $c['kind'] === 'assign') {
+            return true;
+        }
+        if ($c['kind'] === 'element') {
+            $bd = $c['blockDir'];
+            return $bd !== null && $bd['kind'] === 'snippet';
+        }
+        return false;
     }
 
     /** Whether the raw bytes at $j start the end tag </$lname (ws, / or > after). */
@@ -1106,7 +1215,8 @@ final class TreeBuilder
                 return true;
             }
             if (in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
-                'data-zt-for', 'data-zt-class', 'data-zt-html'], true)) {
+                'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
+                'data-zt-render'], true)) {
                 return true;
             }
         }

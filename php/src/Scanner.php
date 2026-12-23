@@ -46,6 +46,8 @@ final class Scanner
     private bool $propsSeen = false;
     private bool $assignSeen = false;
     private ?array $props = null;
+    /** Offset of an ordinary comment that never closed (§5.6 file-run-into), or null. */
+    private ?int $unclosedCommentOff = null;
 
     public function __construct(private readonly Source $src)
     {
@@ -72,8 +74,18 @@ final class Scanner
                 $this->text();
             }
         }
+        // A '<' in text as the file's last character (§5.6 file-run-into). It is
+        // text only when the file did not break off inside a construct and the
+        // last token is text (a '<' at EOF is not a markup start, §6.1).
+        $trailingLessOff = null;
+        $nt = count($this->tokens);
+        if (!$this->aborted && $this->n > 0 && $this->s[$this->n - 1] === '<'
+            && $nt > 0 && $this->tokens[$nt - 1]['kind'] === 'text') {
+            $trailingLessOff = $this->n - 1;
+        }
         return ['tokens' => $this->tokens, 'errors' => $this->errors, 'props' => $this->props,
-            'aborted' => $this->aborted, 'breakOff' => $this->breakOff];
+            'aborted' => $this->aborted, 'breakOff' => $this->breakOff,
+            'unclosedCommentOff' => $this->unclosedCommentOff, 'trailingLessOff' => $trailingLessOff];
     }
 
     private function err(string $code, int $offset, string $message): void
@@ -401,6 +413,7 @@ final class Scanner
                 $this->abort('syntax-error', $start, 'unclosed statement comment');
                 return;
             }
+            $this->unclosedCommentOff = $start;
             $this->tokens[] = ['kind' => 'comment', 'start' => $start, 'end' => $this->n, 'statement' => false];
             $this->outputSeen = true;
             $this->i = $this->n;
@@ -786,7 +799,8 @@ final class Scanner
             return false;
         }
         return !in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
-            'data-zt-for', 'data-zt-class', 'data-zt-html'], true);
+            'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
+            'data-zt-render'], true);
     }
 
     /** Find {{ }} inside a quoted attribute value (§6.3 allows them there). */

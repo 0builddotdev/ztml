@@ -16,7 +16,7 @@ final class Source
     /** @var list<int> byte offset of the first character of each line */
     private readonly array $lineStarts;
 
-    public function __construct(public readonly string $text)
+    public function __construct(public readonly string $text, public readonly string $path = 'template')
     {
         $starts = [0];
         $n = strlen($text);
@@ -72,6 +72,6 @@ final class Source
     public function error(string $code, int $offset, string $message = ''): ZtmlError
     {
         [$line, $col] = $this->position($offset);
-        return new ZtmlError($code, $line, $col, $message);
+        return new ZtmlError($code, $line, $col, $message, $this->path);
     }
 }

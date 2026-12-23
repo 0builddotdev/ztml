@@ -5,54 +5,273 @@ declare(strict_types=1);
 namespace Ztml;
 
 /**
- * Compile (§3): scan the template (§6), build the directive tree (§5.2) and
- * parse every expression (§5.4), reporting the compile error with the earliest
- * position — all without any data. The result is a CompiledTemplate that holds
- * no data and can be rendered many times.
+ * Compile (§3, §5.6): scan each file (§6), build its directive tree (§5.2) and
+ * parse every expression (§5.4), all without any data. A template includes every
+ * file it renders, loaded breadth-first; files may render each other. Compile
+ * errors are ordered in two phases (§5.6): first each file's own errors in file
+ * order, then the block-target checks (unknown-block, missing-input,
+ * unknown-input, unknown-slot) and the file-run-into checks. The result holds no
+ * data and can be rendered many times.
  */
 final class Compiler
 {
-    public static function compile(Source $src, array $appKeys = []): CompiledTemplate
+    /** Rank of the §5.6 step-2 codes at one position (earlier wins). */
+    private const TARGET_RANK = [
+        'unknown-block' => 0, 'missing-input' => 1, 'unknown-input' => 2,
+        'unknown-slot' => 3, 'syntax-error' => 4,
+    ];
+
+    /**
+     * Compile the entry template and every file it renders. $loader maps a file
+     * path to its template text (or null when the file does not exist); the entry
+     * itself is always available as the path "template". Without a loader no
+     * other file can be read.
+     */
+    public static function compile(Source $entrySrc, array $appKeys = [], ?callable $loader = null): CompiledTemplate
+    {
+        $files = [];
+        $order = [];
+        $entry = self::compileFile($entrySrc, $appKeys);
+        $entry['path'] = 'template';
+        $files['template'] = $entry;
+        $order[] = 'template';
+
+        // Breadth-first: the template, then the files its renders name left to
+        // right, then the files those name, and so on. Each file counts once.
+        $queue = ['template'];
+        while ($queue !== []) {
+            $path = array_shift($queue);
+            foreach ($files[$path]['renders'] as $r) {
+                $t = $r['target'];
+                if ($t['kind'] !== 'file') {
+                    continue;
+                }
+                $fp = $t['path'];
+                if (array_key_exists($fp, $files)) {
+                    continue;
+                }
+                $text = $fp === 'template' ? $entrySrc->text : ($loader !== null ? $loader($fp) : null);
+                if ($text === null) {
+                    $files[$fp] = null; // missing file: skipped in step 1, unknown-block in step 2
+                    continue;
+                }
+                $fd = self::compileFile(new Source($text, $fp), $appKeys);
+                $fd['path'] = $fp;
+                $files[$fp] = $fd;
+                $order[] = $fp;
+                $queue[] = $fp;
+            }
+        }
+
+        // Step 1: each file's own errors, in file order. The first file with an
+        // error decides; within a file the earliest position wins (§3).
+        foreach ($order as $path) {
+            $fd = $files[$path];
+            if ($fd !== null && $fd['ownError'] !== null) {
+                throw self::fileError($fd, $fd['ownError']);
+            }
+        }
+
+        // Which files are rendered as a whole (by a data-zt-render without a
+        // #block): only those are checked for running into what follows them.
+        $renderedWhole = [];
+        foreach ($order as $path) {
+            $fd = $files[$path];
+            if ($fd === null) {
+                continue;
+            }
+            foreach ($fd['renders'] as $r) {
+                $t = $r['target'];
+                if ($t['kind'] === 'file' && $t['block'] === null
+                    && isset($files[$t['path']]) && $files[$t['path']] !== null) {
+                    $renderedWhole[$t['path']] = true;
+                }
+            }
+        }
+
+        // Step 2: block-target and file-run-into checks, in the same file order.
+        foreach ($order as $path) {
+            $fd = $files[$path];
+            if ($fd === null) {
+                continue;
+            }
+            $errs = [];
+            foreach ($fd['renders'] as $r) {
+                foreach (self::resolveRender($r, $files, $fd) as $e) {
+                    $errs[] = $e;
+                }
+            }
+            if (isset($renderedWhole[$path])) {
+                if ($fd['unclosedCommentOff'] !== null) {
+                    $errs[] = ['code' => 'syntax-error', 'offset' => $fd['unclosedCommentOff'],
+                        'message' => 'unclosed comment in a rendered file'];
+                }
+                if ($fd['trailingLessOff'] !== null) {
+                    $errs[] = ['code' => 'syntax-error', 'offset' => $fd['trailingLessOff'],
+                        'message' => 'file ends with "<" in text'];
+                }
+            }
+            if ($errs !== []) {
+                usort($errs, static function (array $a, array $b): int {
+                    $c = $a['offset'] <=> $b['offset'];
+                    if ($c !== 0) {
+                        return $c;
+                    }
+                    return (self::TARGET_RANK[$a['code']] ?? 9) <=> (self::TARGET_RANK[$b['code']] ?? 9);
+                });
+                throw self::fileError($fd, $errs[0]);
+            }
+        }
+
+        return new CompiledTemplate($files, $order, $appKeys);
+    }
+
+    /**
+     * Compile one file by itself (§5.6 step 1): scan, build the tree, parse every
+     * expression. Returns the file data with its earliest own error (or null).
+     */
+    public static function compileFile(Source $src, array $appKeys = []): array
     {
         $scanner = new Scanner($src);
         $res = $scanner->scan();
-
         $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff'], $appKeys);
         $tree = $builder->build();
 
         $errors = array_merge($res['errors'], $tree['errors']);
-        if ($errors !== []) {
-            usort($errors, static function (array $a, array $b): int {
-                $c = $a['offset'] <=> $b['offset'];
-                if ($c !== 0) {
-                    return $c;
+        usort($errors, [self::class, 'compareOwn']);
+        return [
+            'src' => $src, 'ast' => $tree['nodes'], 'props' => $tree['props'],
+            'blocks' => $tree['blocks'], 'renders' => $tree['renders'],
+            'ownError' => $errors[0] ?? null, 'appKeys' => $appKeys,
+            'unclosedCommentOff' => $res['unclosedCommentOff'], 'trailingLessOff' => $res['trailingLessOff'],
+        ];
+    }
+
+    /** Order own errors by position, then the §3/§6.3/§5.2 same-position rules. */
+    private static function compareOwn(array $a, array $b): int
+    {
+        $c = $a['offset'] <=> $b['offset'];
+        if ($c !== 0) {
+            return $c;
+        }
+        // At one {{ the place/safety check is decided before the content (§6.3,
+        // §8.5; review A2/F2), so invalid-interpolation beats syntax-error.
+        if ($a['code'] === 'invalid-interpolation' && $b['code'] === 'syntax-error') {
+            return -1;
+        }
+        if ($b['code'] === 'invalid-interpolation' && $a['code'] === 'syntax-error') {
+            return 1;
+        }
+        // Directive validity is checked before the directive's = and value
+        // (§5.2; review H5), so invalid-directive beats a value syntax-error.
+        if ($a['code'] === 'invalid-directive' && $b['code'] === 'syntax-error') {
+            return -1;
+        }
+        if ($b['code'] === 'invalid-directive' && $a['code'] === 'syntax-error') {
+            return 1;
+        }
+        return 0;
+    }
+
+
+    /**
+     * Resolve one data-zt-render target (§5.6 step 2) and check its inputs and
+     * content. Returns the target errors (unknown-block / missing-input /
+     * unknown-input / unknown-slot) with their positions.
+     */
+    private static function resolveRender(array $r, array $files, array $fd): array
+    {
+        $t = $r['target'];
+        $off = $r['targetOff'];
+        $inputs = null; // list of ['name', 'hasDefault']
+        $hasUnnamedSlot = false;
+        if ($t['kind'] === 'local') {
+            if (!isset($fd['blocks'][$t['name']])) {
+                return [self::terr('unknown-block', $off, 'unknown block: ' . $t['name'])];
+            }
+            $inputs = self::blockInputs($fd['blocks'][$t['name']]);
+        } else {
+            if (!isset($files[$t['path']]) || $files[$t['path']] === null) {
+                return [self::terr('unknown-block', $off, 'unknown file: ' . $t['path'])];
+            }
+            $tf = $files[$t['path']];
+            if ($t['block'] !== null) {
+                if (!isset($tf['blocks'][$t['block']])) {
+                    return [self::terr('unknown-block', $off, 'unknown block: ' . $t['block'])];
                 }
-                // At one {{ the place/safety check (invalid-interpolation) is
-                // decided before the content is parsed or whether it is closed,
-                // so it wins over a syntax-error at the same position (§6.3,
-                // §8.5; review A2/F2).
-                if ($a['code'] === 'invalid-interpolation' && $b['code'] === 'syntax-error') {
-                    return -1;
-                }
-                if ($b['code'] === 'invalid-interpolation' && $a['code'] === 'syntax-error') {
-                    return 1;
-                }
-                // Directive validity (combination and chain placement) is checked
-                // before the directive's = and value (§5.2), so an
-                // invalid-directive wins over a value syntax-error at the same
-                // attribute name (review H5: orphan elsif without a value).
-                if ($a['code'] === 'invalid-directive' && $b['code'] === 'syntax-error') {
-                    return -1;
-                }
-                if ($b['code'] === 'invalid-directive' && $a['code'] === 'syntax-error') {
-                    return 1;
-                }
-                return 0;
-            });
-            $first = $errors[0];
-            throw $src->error($first['code'], $first['offset'], $first['message']);
+                $inputs = self::blockInputs($tf['blocks'][$t['block']]);
+            } else {
+                $inputs = self::fileInputs($tf);
+            }
         }
 
-        return new CompiledTemplate($src, $tree['nodes'], $tree['props'], $appKeys);
+        $errs = [];
+        $declared = [];
+        $requiredMissing = false;
+        foreach ($inputs as $in) {
+            $declared[$in['name']] = true;
+            if (!$in['hasDefault']) {
+                $passed = false;
+                foreach ($r['inputs'] as $p) {
+                    if ($p['name'] === $in['name']) {
+                        $passed = true;
+                        break;
+                    }
+                }
+                if (!$passed) {
+                    $requiredMissing = true;
+                }
+            }
+        }
+        if ($requiredMissing) {
+            $errs[] = self::terr('missing-input', $off, 'a required input is not passed');
+        }
+        foreach ($r['inputs'] as $p) {
+            if (!isset($declared[$p['name']])) {
+                $errs[] = self::terr('unknown-input', $p['off'], 'unknown input: ' . $p['name']);
+            }
+        }
+        // Content is supplied to the unnamed slot; without one it is unknown-slot.
+        // (Slots themselves are slice 8; for now no block has a slot.)
+        if (!$r['contentEmpty'] && !$hasUnnamedSlot) {
+            $errs[] = self::terr('unknown-slot', $off, 'content supplied but the block has no slot');
+        }
+        return $errs;
+    }
+
+    /** The inputs of a fragment/snippet block: a fragment's in-place values are
+     *  not defaults, a snippet's values are (§5.6). */
+    private static function blockInputs(array $b): array
+    {
+        $out = [];
+        foreach ($b['inputs'] as $in) {
+            $out[] = ['name' => $in['name'],
+                'hasDefault' => $b['kind'] === 'snippet' && $in['expr'] !== null];
+        }
+        return $out;
+    }
+
+    /** The inputs of a whole file: its @props declarations (§5.3). */
+    private static function fileInputs(array $tf): array
+    {
+        $out = [];
+        if ($tf['props'] !== null) {
+            foreach ($tf['props']['decls'] as $d) {
+                $out[] = ['name' => $d['name'], 'hasDefault' => $d['default'] !== null];
+            }
+        }
+        return $out;
+    }
+
+    private static function terr(string $code, int $off, string $msg): array
+    {
+        return ['code' => $code, 'offset' => $off, 'message' => $msg];
+    }
+
+    /** Raise an error located in a file, carrying its path (§3). */
+    private static function fileError(array $fd, array $err): ZtmlError
+    {
+        return $fd['src']->error($err['code'], $err['offset'], $err['message']);
     }
 }
+
