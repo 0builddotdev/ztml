@@ -147,6 +147,17 @@ checkCase('E7c loop var declared before broken collection', '<b title="{{ i }}" 
 checkCase('E7d for without value', '<b data-zt-for>x</b>',
     $empty, 'strict', null, 'syntax-error 1:4');
 
+// ---- B1. URL/style values print left to right (§5.2, §3) -------------------
+
+checkCase('B1 href list before missing', '<!-- @props m, z --><a href="{{ m }}{{ z }}">',
+    ['m' => [1]], 'strict', null, 'not-printable 1:33');
+checkCase('B1 style list before missing', '<!-- @props m, z --><a style="{{ m }}{{ z }}">',
+    ['m' => [1]], 'strict', null, 'not-printable 1:34');
+checkCase('B1 href two values join into a scheme', '<!-- @props a, b --><a href="{{ a }}{{ b }}">x</a>',
+    ['a' => 'java', 'b' => 'script:alert(1)'], 'strict', '<a href="about:invalid#ztml">x</a>', null);
+checkCase('B1 href safe scheme still works', '<!-- @props phone --><a href="sms:{{ phone }}">x</a>',
+    ['phone' => '123'], 'strict', '<a href="sms:123">x</a>', null);
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";
