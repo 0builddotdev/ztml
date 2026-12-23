@@ -185,7 +185,7 @@ func (c *compiler) define(p *parser, d *directives, isSnippet bool) error {
 		list = p.declarations
 	}
 	name, offset, inputs, err := p.blockHeader(list)
-	if err == nil && c.file.blocks[name] != nil {
+	if c.file.blocks[name] != nil { // name is "" if it has a mistake itself
 		err = p.fail(offset, DuplicateDeclaration, "this file already has a block named "+name)
 	}
 	if err := p.finish(err); err != nil {

@@ -330,7 +330,7 @@ func (c *compiler) directive(a attribute, d *directives) error {
 		return p.finish(err)
 	case "data-zt-fill":
 		var err error
-		if d.fill, err = p.fill(); err == nil && c.caller.call.fill(d.fill.name) != nil {
+		if d.fill, err = p.fill(); c.caller.call.fill(d.fill.name) != nil { // the name is "" if it has a mistake itself
 			err = errorAt(c.src, d.fill.offset, DuplicateDeclaration, d.fill.name+" is already filled")
 		}
 		return p.finish(err)
