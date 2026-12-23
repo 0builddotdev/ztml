@@ -9,6 +9,7 @@ declare(strict_types=1);
  *   $t = Ztml\Ztml::compile($templateString);          // compile errors here, no data
  *   echo Ztml\Ztml::render($t, $hostData);             // strict by default
  *   echo Ztml\Ztml::render($t, $hostData, 'lax');
+ *   $t = Ztml\Ztml::compileFile('pages/home', $loader); // entry with a path (§5.6)
  *
  * Template errors are Ztml\ZtmlError with ->errorCode, ->errorLine,
  * ->errorColumn. Invalid host data or JSON throws Ztml\ZtmlDataError (a
@@ -43,13 +44,34 @@ final class Ztml
 
     /** Compile a template string. Throws ZtmlError on any compile error (§3).
      *  $appKeys are the registered keys of $app (§4.7), known before compile.
-     *  $loader maps a file path used by data-zt-render to its template text, or
-     *  null when the file does not exist (§5.6). The entry itself is always
-     *  available as the path "template". Without a loader, no other file can be
-     *  read, so any file target is an unknown-block. */
+     *  $loader maps a file path used by data-zt-render/@layout to its template
+     *  text, or null when the file does not exist (§5.6); it must return a
+     *  string or null, nothing else. The entry is a pathless string: no target
+     *  means it, so "template" goes to the loader like any other path (review
+     *  M3). Use compileFile to give the entry a path. Without a loader, no
+     *  other file can be read, so any file target is an unknown-block. */
     public static function compile(string $template, array $appKeys = [], ?callable $loader = null): CompiledTemplate
     {
         return Compiler::compile(new Source($template), $appKeys, $loader);
+    }
+
+    /** Compile the file at $path, taken from the loader, as the entry (§5.6,
+     *  review M3). The entry has that path: a target naming it renders the
+     *  entry, and errors in it carry it. $path must be a valid file path (the
+     *  §5.6 name rules, no #block). The loader must return a string or null;
+     *  null for the entry throws RuntimeException (the entry must exist), any
+     *  other non-string throws TypeError. $appKeys are the registered keys of
+     *  $app (§4.7). Throws ZtmlError on any compile error (§3). */
+    public static function compileFile(string $path, callable $loader, array $appKeys = []): CompiledTemplate
+    {
+        if (!Blocks::validFilePath($path)) {
+            throw new \InvalidArgumentException('the entry path must be a valid file path (§5.6), got: ' . $path);
+        }
+        $text = Compiler::load($loader, $path);
+        if ($text === null) {
+            throw new \RuntimeException('the entry file does not exist: ' . $path);
+        }
+        return Compiler::compile(new Source($text, $path), $appKeys, $loader, $path);
     }
 
     /**

@@ -22,11 +22,12 @@ final class Renderer
 
     public function __construct(
         private readonly array $files,
+        private readonly string $entryKey,
         private readonly string $mode,
         private readonly ZtmlMap $app,
     ) {
-        $this->src = $this->files['template']['src'];
-        $this->currentFile = $this->files['template'];
+        $this->src = $this->files[$this->entryKey]['src'];
+        $this->currentFile = $this->files[$this->entryKey];
     }
 
     /** Render a whole file with data as its @props inputs (§5.3). */

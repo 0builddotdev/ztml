@@ -74,7 +74,6 @@ foreach ($groups as $group) {
     foreach ($cases as $case) {
         $caseCount++;
         $dir = "$testsDir/$group/$case";
-        $template = file_get_contents("$dir/template.html");
         $dataJson = file_get_contents("$dir/data.json");
         $meta = json_decode((string) file_get_contents("$dir/meta.json"), true);
         $mode = $meta['mode'] ?? 'strict';
@@ -108,7 +107,9 @@ foreach ($groups as $group) {
                 }
                 return (string) file_get_contents($real);
             };
-            $compiled = Ztml::compile((string) $template, $appKeys, $loader);
+            // The case is compiled as the path "template" (§5.6): the entry
+            // comes from the loader like any other file (review M3).
+            $compiled = Ztml::compileFile('template', $loader, $appKeys);
             $block = $meta['block'] ?? null;
             $got = Ztml::render($compiled, $data, $mode, $app, $block);
         } catch (ZtmlError $e) {

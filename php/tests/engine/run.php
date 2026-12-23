@@ -322,6 +322,88 @@ try {
     check($e->errorPath === 'bad' && $e->errorCode === 'undeclared-variable', 'error in file carries path');
 }
 
+// ---- M3. The entry path (compileFile) and the loader contract (review 5) ---
+
+// compileFile takes the entry from the loader and gives it that path: a site
+// file named "template" is just a file, and the page renders it (not itself).
+$siteFiles = ['template' => 'I am the site file', 'pages/home' => '<i data-zt-render="\'template\'"></i>'];
+$siteCalls = [];
+$siteLoader = function (string $p) use ($siteFiles, &$siteCalls): ?string {
+    $siteCalls[] = $p;
+    return $siteFiles[$p] ?? null;
+};
+$page = Ztml::compileFile('pages/home', $siteLoader);
+check($page->render(new ZtmlMap()) === '<i>I am the site file</i>', 'M3 page renders site file named template');
+check($siteCalls === ['pages/home', 'template'], 'M3 entry comes from the loader');
+
+// One compiled page rendered twice with different data (no data stays in it).
+$pageT = Ztml::compileFile('pages/home', fn(string $p): ?string => [
+    'pages/home' => '<!-- @props who --><i data-zt-render="\'template\', who: who"></i>',
+    'template' => '<!-- @props who -->hello {{ who }}',
+][$p] ?? null);
+$pa = $pageT->render(Json::decode('{"who":"A"}'));
+$pb = $pageT->render(Json::decode('{"who":"B"}'));
+check($pa === '<i>hello A</i>' && $pb === '<i>hello B</i>', 'M3 compileFile re-render with different data');
+
+// A target naming the entry path renders the entry; the loader is asked once.
+$selfCalls = [];
+$selfT = Ztml::compileFile('template', function (string $p) use (&$selfCalls): ?string {
+    $selfCalls[] = $p;
+    return $p === 'template'
+        ? '<!-- @props n: 1 -->{{ n }}<template data-zt-if="n < 3"><template data-zt-render="\'template\', n: (n | plus: 1)"></template></template>'
+        : null;
+});
+check($selfT->render(new ZtmlMap()) === '123' && $selfCalls === ['template'], 'M3 entry path renders itself');
+
+// Errors in the entry carry the entry's path, not "template".
+try {
+    Ztml::compileFile('pages/home', fn($p) => $p === 'pages/home' ? '{{ x }}' : null);
+    check(false, 'M3 entry error carries the entry path');
+} catch (ZtmlError $e) {
+    check($e->errorPath === 'pages/home' && $e->errorCode === 'undeclared-variable', 'M3 entry error carries the entry path');
+}
+
+// A pathless string entry cannot be named: "template" goes to the loader.
+try {
+    Ztml::compile('<i data-zt-render="\'template\'"></i>', [], fn($p) => null);
+    check(false, 'M3 pathless entry is not a file');
+} catch (ZtmlError $e) {
+    check($e->errorCode === 'unknown-block', 'M3 pathless entry is not a file');
+}
+
+// The loader contract: string or null. false (as file_get_contents returns)
+// is a clear TypeError naming the path, for the entry and for other files.
+try {
+    Ztml::compileFile('pages/home', fn($p) => false);
+    check(false, 'M3 loader false rejected (entry)');
+} catch (\TypeError $e) {
+    check(str_contains($e->getMessage(), 'pages/home'), 'M3 loader false rejected (entry)');
+}
+try {
+    Ztml::compile('<i data-zt-render="\'other\'"></i>', [], fn($p) => false);
+    check(false, 'M3 loader false rejected (file)');
+} catch (\TypeError $e) {
+    check(str_contains($e->getMessage(), 'other'), 'M3 loader false rejected (file)');
+}
+
+// A missing entry file is a clear RuntimeException, not a template error.
+try {
+    Ztml::compileFile('no/such', fn($p) => null);
+    check(false, 'M3 missing entry rejected');
+} catch (\RuntimeException $e) {
+    check(!($e instanceof ZtmlError) && str_contains($e->getMessage(), 'no/such'), 'M3 missing entry rejected');
+}
+
+// The entry path must be a valid §5.6 file path (no #block).
+foreach (['', '../x', 'p#b', "p\n", '/abs', 'a//b', '.hidden'] as $badPath) {
+    try {
+        Ztml::compileFile($badPath, fn($p) => 'x');
+        check(false, 'M3 invalid entry path rejected: ' . var_export($badPath, true));
+    } catch (\InvalidArgumentException $e) {
+        check(true, 'M3 invalid entry path rejected: ' . var_export($badPath, true));
+    }
+}
+
 // ---- $app (§4.7): registered keys, per-render values, no leak -------------
 
 $appT = Ztml::compile('{{ $app.user.name }}', ['user']);
@@ -403,7 +485,18 @@ for ($i = 0; $i < 4000; $i++) {
     $data = $dataSets[mt_rand(0, count($dataSets) - 1)];
     $mode = mt_rand(0, 1) === 0 ? 'strict' : 'lax';
     try {
-        $compiled = Ztml::compile($template, ['tag'], $randFileLoader);
+        if (mt_rand(0, 3) === 0) {
+            // Also exercise compileFile: the entry is the path "template".
+            $entryLoader = function (string $p) use ($files, $template): ?string {
+                if ($p === 'template') {
+                    return $template;
+                }
+                return $files[$p] ?? ($p === 'ui/card' ? '<b data-zt-slot></b>' : null);
+            };
+            $compiled = Ztml::compileFile('template', $entryLoader, ['tag']);
+        } else {
+            $compiled = Ztml::compile($template, ['tag'], $randFileLoader);
+        }
         Ztml::render($compiled, $data, $mode, ['tag' => 't']);
     } catch (ZtmlError $e) {
         // expected

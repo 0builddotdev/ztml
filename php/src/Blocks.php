@@ -295,14 +295,31 @@ final class Blocks
         if ($s === '') {
             return [null, null, self::err('syntax-error', $off, 'empty file path')];
         }
+        if (!self::validFilePath($s)) {
+            return [null, null, self::err('syntax-error', $off, 'invalid file path')];
+        }
+        return [$s, $block, null];
+    }
+
+    /**
+     * Whether a string is a whole §5.6 file path: one or more names separated
+     * by '/', each [A-Za-z0-9_.-]+ not starting with '.' (no #block). Also
+     * validates the entry path of Ztml::compileFile, which lives in the same
+     * path namespace as render targets (review M3).
+     */
+    public static function validFilePath(string $s): bool
+    {
+        if ($s === '') {
+            return false;
+        }
         foreach (explode('/', $s) as $name) {
             // \z anchors absolutely: PCRE's $ also matches before a final LF,
             // which would accept a path ending in a line break (review M1).
             if ($name === '' || $name[0] === '.' || preg_match('/^[A-Za-z0-9_.-]+\z/', $name) !== 1) {
-                return [null, null, self::err('syntax-error', $off, 'invalid file path')];
+                return false;
             }
         }
-        return [$s, $block, null];
+        return true;
     }
 
     /** Whether a string is a whole block_name (§5.6). \z, not $: PCRE's $ also

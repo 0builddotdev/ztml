@@ -23,18 +23,24 @@ final class Compiler
 
     /**
      * Compile the entry template and every file it renders. $loader maps a file
-     * path to its template text (or null when the file does not exist); the entry
-     * itself is always available as the path "template". Without a loader no
-     * other file can be read.
+     * path to its template text (or null when the file does not exist). With
+     * $entryPath the entry is the file at that path (already loaded by the
+     * caller) and a target naming it means the entry; without it the entry is a
+     * pathless string that no target can name — "template" goes to the loader
+     * like any other path (review M3). Without a loader no other file can be
+     * read.
      */
-    public static function compile(Source $entrySrc, array $appKeys = [], ?callable $loader = null): CompiledTemplate
+    public static function compile(Source $entrySrc, array $appKeys = [], ?callable $loader = null, ?string $entryPath = null): CompiledTemplate
     {
         $files = [];
         $order = [];
         $entry = self::compileFile($entrySrc, $appKeys);
-        $entry['path'] = 'template';
-        $files['template'] = $entry;
-        $order[] = 'template';
+        // '' is not a valid path, so a pathless entry can never be named by a
+        // target; with a path, the entry is registered under it like any file.
+        $entryKey = $entryPath ?? '';
+        $entry['path'] = $entryPath ?? 'template';
+        $files[$entryKey] = $entry;
+        $order[] = $entryKey;
 
         // Breadth-first: the template, then the files its data-zt-renders and
         // @layout name from left to right (§5.6), then the files those name,
@@ -42,7 +48,7 @@ final class Compiler
         // output, so its file comes before the renders' files (review M2).
         // Ordering by the position where each target is named keeps the
         // left-to-right rule even when an @layout is misplaced after output.
-        $queue = ['template'];
+        $queue = [$entryKey];
         while ($queue !== []) {
             $path = array_shift($queue);
             $targets = [];
@@ -64,7 +70,9 @@ final class Compiler
                 if (array_key_exists($fp, $files)) {
                     continue;
                 }
-                $text = $fp === 'template' ? $entrySrc->text : ($loader !== null ? $loader($fp) : null);
+                // A target naming the entry is already in $files (checked
+                // above), so the loader is only asked for other files.
+                $text = self::load($loader, $fp);
                 if ($text === null) {
                     $files[$fp] = null; // missing file: skipped in step 1, unknown-block in step 2
                     continue;
@@ -151,7 +159,24 @@ final class Compiler
             }
         }
 
-        return new CompiledTemplate($files, $order, $appKeys);
+        return new CompiledTemplate($files, $order, $appKeys, $entryKey);
+    }
+
+    /**
+     * Ask the host loader for a file's text (§5.6). The contract is string or
+     * null; anything else (e.g. false from file_get_contents) is a TypeError
+     * naming the path, not an engine-internal error (review M3).
+     */
+    public static function load(?callable $loader, string $path): ?string
+    {
+        if ($loader === null) {
+            return null;
+        }
+        $text = $loader($path);
+        if ($text !== null && !is_string($text)) {
+            throw new \TypeError('the loader must return a string or null for path "' . $path . '", got ' . get_debug_type($text));
+        }
+        return $text;
     }
 
     /**

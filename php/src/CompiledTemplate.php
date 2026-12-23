@@ -16,11 +16,14 @@ final class CompiledTemplate
      * @param array<string, ?array> $files path => file data (null for a missing file)
      * @param list<string> $order the breadth-first file order (§5.6)
      * @param list<string> $appKeys the registered keys of $app (§4.7)
+     * @param string $entryKey the entry's key in $files: its path for
+     *        Ztml::compileFile, '' for a pathless string (review M3)
      */
     public function __construct(
         private readonly array $files,
         private readonly array $order,
         private readonly array $appKeys = [],
+        private readonly string $entryKey = '',
     ) {
     }
 
@@ -44,10 +47,10 @@ final class CompiledTemplate
                 }
             }
         }
-        $renderer = new Renderer($this->files, $mode, $appMap);
+        $renderer = new Renderer($this->files, $this->entryKey, $mode, $appMap);
         if ($block !== null) {
-            return $renderer->renderHostBlock('template', $block, $data);
+            return $renderer->renderHostBlock($this->entryKey, $block, $data);
         }
-        return $renderer->renderFile($this->files['template'], $data);
+        return $renderer->renderFile($this->files[$this->entryKey], $data);
     }
 }

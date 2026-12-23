@@ -432,6 +432,24 @@ checkFiles('M2 nested render: outer named first', '<i data-zt-render="\'b\'"><i 
 checkFiles('M2 layout after output is invalid-layout', '<p data-zt-render="\'b\'"></p><!-- @layout \'a\' -->',
     ['a' => '{{ x }}', 'b' => '{{ y }}'], null, 'invalid-layout 1:34');
 
+// ---- M3. The entry path (review 5, public API) ------------------------------
+// A site can have its own file named "template". With compileFile the entry
+// has the host's path; a pathless string entry cannot be named by any target,
+// so "template" goes to the loader like any other path.
+
+checkFiles('M3 page renders a site file named template', '<i data-zt-render="\'template\'"></i>',
+    ['template' => 'I am the site file'], '<i>I am the site file</i>', null, 'pages/home', ['pages/home', 'template']);
+checkFiles('M3 pathless entry: template goes to the loader', '<i data-zt-render="\'template\'"></i>',
+    ['template' => 'I am the site file'], '<i>I am the site file</i>', null, null, ['template']);
+checkFiles('M3 pathless entry is not a file', '<i data-zt-render="\'template\'"></i>',
+    [], null, 'unknown-block 1:20', null, ['template']);
+checkFiles('M3 entry path renders itself', '<!-- @props n: 1 -->{{ n }}<template data-zt-if="n < 3"><template data-zt-render="\'template\', n: (n | plus: 1)"></template></template>',
+    [], '123', null, 'template', ['template']);
+checkFiles('M3 unconditional self-render hits the depth limit', '<p data-zt-render="\'template\'"></p>',
+    [], null, 'limit-exceeded 1:20', 'template', ['template']);
+checkFiles('M3 error in the page carries the page path', '{{ x }}',
+    [], null, 'undeclared-variable 1:4 pages/home', 'pages/home', ['pages/home']);
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";
