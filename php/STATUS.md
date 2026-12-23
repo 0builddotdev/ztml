@@ -5,12 +5,12 @@ all 461 original cases pass, plus the beyond-suite engine tests. `main` (spec
 0.3.0-draft, 907 cases in 43 groups) has been merged into `php` with no conflicts.
 The 0.3.0-draft audit is written in `php/GAPS.md` ("Audit of 0.3.0-draft").
 
-Current suite: **696 passed, 212 failed (908 cases)**. Slices 1–7 are done:
-`$app` (§4.7), `@props` defaults and `@assign` (§5.3), and blocks — fragments,
-snippets, `data-zt-render` with files (§5.6). The `fragment` (36), `snippet` (15),
-`render` (60) and `app` (20) groups are fully green. Every case that fails now does
-so only for a missing slot/fill/@layout (slice 8) or JSON-script (slice 9) feature.
-No slice 1–6 case regressed.
+Current suite: **796 passed, 112 failed (908 cases)**. Slices 1–8 are done:
+`$app`, `@props` defaults, `@assign`, blocks (fragments/snippets/`data-zt-render`
+with files), and slots/fills/`@layout` (§5.3, §5.6). The `fragment`, `snippet`,
+`render`, `app`, `slot` (39), `fill` (32) and `layout` (31) groups are fully green.
+Every case that fails now does so only for a missing JSON-script feature (slice 9).
+No slice 1–7 case regressed.
 
 **Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
 suite run after each. H5 is applied with the merged spec (step 4).
@@ -370,10 +370,30 @@ Design notes from reading the cases and §5.6 (kept as the record):
   (`render/file-ends-with-less-than`, `render/unclosed-comment-in-file`), except an
   open end is allowed after a block (`render/open-end-allowed-for-block`).
 
-## Next
+## Slice 8 — slots, fills and `@layout` (done)
 
-**Slice 8 — slots, fills and `@layout` (§5.3, §5.6).** Groups: `slot` (39), `fill`
-(32), `layout` (31). Read those cases and §5.6 Slots / §5.3 `@layout` first. Notes:
+**Done.** Groups `slot` (39), `fill` (32), `layout` (31) all pass. Implementation:
+- **Caller context.** The Renderer carries a `caller` (fills, content, scope, file,
+  outer). `renderWithCaller` sets it while rendering a target; a slot looks up the
+  caller's fill by name (or the unnamed content). Fills/content are rendered in the
+  caller's scope/file with `caller.outer` active, so a block can pass on its own
+  slots (forwarded) and a fill can itself be a slot. In-place fragments and host
+  renders clear the caller (slots not filled).
+- **Slot ownership / fill placement.** `TreeBuilder` keeps a block stack (slot
+  owner = innermost fragment/snippet or the file) and a directive stack (a fill's
+  innermost directive ancestor must be the render, else the file needs `@layout`).
+- **Fill scope.** A fill sees the scope around its render element (or the `@layout`),
+  not the running content scope — content `@assign`s and the fill's own loop are
+  invisible to it. The first of fragment/snippet/fill decides the tag's scope.
+- **Checks.** `unknown-slot` at the fill name / at the target for content;
+  `unknown-input` when a slot doesn't pass a fill input (every slot with the name);
+  `duplicate-declaration` for two fills of one slot. Slot values evaluate only when
+  filled, all left to right; the fallback renders without them.
+- **`@layout`** wraps the whole file (also via `data-zt-render`), not a host block;
+  whitespace before it is dropped; it counts toward the depth limit and the
+  file-run-into check.
+
+Design notes (kept as the record):
 - `data-zt-slot` (none/unnamed or `slot = block_name { "," argument }`) belongs to the
   innermost fragment/snippet around it (or on its element), else the file. A block
   may have several slots with one name. Filled → the fill's output replaces the
@@ -398,5 +418,25 @@ Design notes from reading the cases and §5.6 (kept as the record):
 - The block registry already stores `slots => []`; fill it in `TreeBuilder` and use
   it in `Compiler::resolveRender` (unknown-slot / unknown-input) and the Renderer.
 
-After slice 8: slice 9 (JSON scripts, §7.2), then set `SPEC_VERSION` to
-`0.3.0-draft` + commit and extend the engine tests (step 6).
+## Next
+
+**Slice 9 — JSON scripts (§7.2).** Groups: `json-script` (44), `json-merge` (70).
+Read those cases and §7.2 first. Notes:
+- `data-zt-json` / `data-zt-json-merge` on a `<script>` with exactly one `type`
+  attribute whose value (before reference decoding, ASCII-case-insensitive) is
+  `application/json`, `application/ld+json`, `importmap` or `speculationrules`;
+  otherwise `invalid-directive` at the directive. Both are content-setting (at most
+  one of html/render/slot/json/json-merge; not on void/special).
+- `data-zt-json`: any value, `nil` → `null`; body must be empty/whitespace (else
+  `syntax-error`, `{{` → `invalid-interpolation`). Output §7.1 JSON, not HTML-escaped.
+- `data-zt-json-merge`: value must be map/nil (else `type-error`); body is one JSON
+  object parsed at compile with the §4.1 decoder (positions per §7.2); apply an
+  RFC 7396 merge patch (nil removes, map recurses, lists replace, keys keep position).
+  The body decoder must report `syntax-error` at the offending token / opening quote /
+  end-tag `<`; `<!--` and `{{` are errors even in strings.
+- Reuse the §4.1 JSON decoder for the body; the merge must not mutate its input
+  (a loop starts from the same body each time).
+
+After slice 9: set `SPEC_VERSION` to `0.3.0-draft` (+ the suite commit) per
+PORTING.md, and extend the engine tests (files, `$app`, blocks, slots, JSON scripts;
+random input without PHP errors/warnings; rendering twice with different data).

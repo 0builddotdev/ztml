@@ -45,6 +45,7 @@ final class Scanner
     private bool $outputSeen = false;
     private bool $propsSeen = false;
     private bool $assignSeen = false;
+    private bool $layoutSeen = false;
     private ?array $props = null;
     /** Offset of an ordinary comment that never closed (§5.6 file-run-into), or null. */
     private ?int $unclosedCommentOff = null;
@@ -523,6 +524,14 @@ final class Scanner
         } elseif ($name === 'assign') {
             $this->assignSeen = true;
             $info['stmt'] = 'assign';
+        } elseif ($name === 'layout') {
+            // @layout is invalid after output or repeated (§5.3). @props/@assign
+            // before it are allowed (they produce no output).
+            if ($this->layoutSeen || $this->outputSeen) {
+                $this->err('invalid-layout', $atOffset, '@layout after output or repeated');
+            }
+            $this->layoutSeen = true;
+            $info['stmt'] = 'layout';
         } else {
             $this->err('syntax-error', $atOffset, 'unknown statement @' . $name);
         }
@@ -800,7 +809,7 @@ final class Scanner
         }
         return !in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
             'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
-            'data-zt-render'], true);
+            'data-zt-render', 'data-zt-slot', 'data-zt-fill'], true);
     }
 
     /** Find {{ }} inside a quoted attribute value (§6.3 allows them there). */

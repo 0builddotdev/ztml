@@ -34,6 +34,21 @@ final class TreeBuilder
     private array $blocks = [];
     /** @var list<array> data-zt-render targets to resolve once all files are read. */
     private array $renders = [];
+    /** @var list<string> stack of enclosing fragment/snippet names (slot ownership). */
+    private array $blockStack = [];
+    /** @var list<array{start: int, isRender: bool}> stack of enclosing directive elements. */
+    private array $dirStack = [];
+    /** @var ?array the file's @layout (target, inputs, content offset), or null. */
+    private ?array $layout = null;
+    private bool $layoutSeen = false;
+    /** @var ?array the running scope at the @layout (what layout fills see). */
+    private ?array $layoutDecls = null;
+    /** @var list<array> slot descriptors: owner (block name or null=file), name, node, inputs. */
+    private array $slots = [];
+    /** @var list<array> fill descriptors: target (render start or null=layout), name, node, inputs. */
+    private array $fills = [];
+    /** @var array<string, array<string, bool>> fills seen per render/layout (duplicate check). */
+    private array $seenFills = [];
 
     public function __construct(
         private readonly Source $src,
@@ -161,8 +176,25 @@ final class TreeBuilder
         $this->applyCoverage($nodes);
         $this->eofCheck();
         $this->collectBlocks($nodes);
+        if ($this->layout !== null) {
+            // Whether the content after @layout counts as empty (§5.6 unnamed slot).
+            foreach ($nodes as $i => $n) {
+                if ($n['kind'] === 'layout') {
+                    $empty = true;
+                    foreach (array_slice($nodes, $i + 1) as $c) {
+                        if (!$this->emptyContentNode($c)) {
+                            $empty = false;
+                            break;
+                        }
+                    }
+                    $this->layout['contentEmpty'] = $empty;
+                    break;
+                }
+            }
+        }
         return ['nodes' => $nodes, 'errors' => $this->errors, 'props' => $this->propsInfo,
-            'blocks' => $this->blocks, 'renders' => $this->renders];
+            'blocks' => $this->blocks, 'renders' => $this->renders,
+            'slots' => $this->slots, 'fills' => $this->fills, 'layout' => $this->layout];
     }
 
     private function err(string $code, int $off, string $msg): void
@@ -248,12 +280,31 @@ final class TreeBuilder
         $lname = $t['lname'];
         $selfCloseEff = $this->scEff[$idx];
 
-        $dirsRes = Directives::parse($t['attrs'], $lname, $selfCloseEff, $decls, $this->src, $this->appKeys);
+        // A fill sees the scope around its data-zt-render element (or the @layout),
+        // not the running content scope (§5.6): content @assigns and the fill's own
+        // loop variable are not visible to it.
+        $baseDecls = $decls;
+        foreach ($t['attrs'] as $a) {
+            if (strtolower($a['name']) === 'data-zt-fill') {
+                for ($k = count($this->dirStack) - 1; $k >= 0; $k--) {
+                    if ($this->dirStack[$k]['isRender']) {
+                        $baseDecls = $this->dirStack[$k]['decls'];
+                        break 2;
+                    }
+                }
+                if ($this->layoutDecls !== null) {
+                    $baseDecls = $this->layoutDecls;
+                }
+                break;
+            }
+        }
+
+        $dirsRes = Directives::parse($t['attrs'], $lname, $selfCloseEff, $baseDecls, $this->src, $this->appKeys);
         foreach ($dirsRes['errors'] as $e) {
             $this->errors[] = $e;
         }
         $dirs = $dirsRes['dirs'];
-        $blockDecls = $dirsRes['blockDecls'];
+        $attrDecls = $dirsRes['attrDecls'];
         $isDirective = $dirs !== [];
         $isTemplate = $lname === 'template';
 
@@ -275,20 +326,11 @@ final class TreeBuilder
             }
         }
         // A directive element scopes @assign to its content (a copy of the scope);
-        // an ordinary element does not, so assigns inside it leak to the enclosing
-        // scope (§5.3). The loop variable is added only for a directive element.
-        // A fragment/snippet isolates its block: the content sees only the block
-        // inputs, not the outer scope or the loop variable (§5.6 Isolation).
+        // an ordinary element does not, so assigns inside it leak out (§5.3). The
+        // attribute scope from Directives already carries the loop variable, the
+        // isolated block inputs (§5.6) or the fill inputs as appropriate.
         if ($isDirective) {
-            if ($blockDecls !== null) {
-                $innerDecls = $blockDecls;
-            } else {
-                $innerDecls = $decls;
-                if ($forDir !== null && $forDir['clause'] !== null
-                    && $forDir['clause']['var'] !== null && $forDir['clause']['inSeen']) {
-                    $innerDecls[] = ['names' => [$forDir['clause']['var'], 'forloop'], 'from' => 0];
-                }
-            }
+            $innerDecls = $attrDecls;
         } else {
             $innerDecls = &$decls;
         }
@@ -317,6 +359,61 @@ final class TreeBuilder
             }
         }
 
+        // Identify this element's block/render/slot/fill directives (§5.6).
+        $blockDir = null;
+        $renderDir = null;
+        $slotDir = null;
+        $fillDir = null;
+        foreach ($dirs as $d) {
+            if (($d['kind'] === 'fragment' || $d['kind'] === 'snippet') && $blockDir === null) {
+                $blockDir = $d;
+            }
+            if ($d['kind'] === 'render' && $renderDir === null) {
+                $renderDir = $d;
+            }
+            if ($d['kind'] === 'slot' && $slotDir === null) {
+                $slotDir = $d;
+            }
+            if ($d['kind'] === 'fill' && $fillDir === null) {
+                $fillDir = $d;
+            }
+        }
+
+        // Slot ownership: the innermost fragment/snippet around it (or on its
+        // element), else the file (§5.6). Push this block before reading children.
+        $pushedBlock = false;
+        if ($blockDir !== null && $blockDir['blockName'] !== null) {
+            $this->blockStack[] = $blockDir['blockName'];
+            $pushedBlock = true;
+        }
+        $slotOwner = $this->blockStack !== [] ? $this->blockStack[count($this->blockStack) - 1] : null;
+
+        // Fill placement (§5.6): the innermost directive element around it must be
+        // the data-zt-render one; with none around it, the file must have @layout.
+        $fillTarget = null;
+        $fillOk = true;
+        if ($fillDir !== null) {
+            if ($this->dirStack !== []) {
+                $top = $this->dirStack[count($this->dirStack) - 1];
+                if ($top['isRender']) {
+                    $fillTarget = $top['start'];
+                } else {
+                    $fillOk = false;
+                }
+            } elseif (!$this->layoutSeen) {
+                $fillOk = false;
+            }
+            if (!$fillOk) {
+                $this->err('invalid-directive', $fillDir['attr']['nameStart'], 'data-zt-fill in an invalid place');
+            }
+        }
+        // Push this directive element so nested fills see it as their ancestor.
+        $pushedDir = false;
+        if ($isDirective) {
+            $this->dirStack[] = ['start' => $t['start'], 'isRender' => $renderDir !== null, 'decls' => $innerDecls];
+            $pushedDir = true;
+        }
+
         $children = [];
         $endTag = null;
         if (!$noContent) {
@@ -329,6 +426,12 @@ final class TreeBuilder
                 $pos++;
             }
         }
+        if ($pushedDir) {
+            array_pop($this->dirStack);
+        }
+        if ($pushedBlock) {
+            array_pop($this->blockStack);
+        }
 
         // A directive element's start tag directly after a '<' in text (§5.2).
         if ($isDirective && $t['start'] > 0 && $this->s[$t['start'] - 1] === '<') {
@@ -340,16 +443,6 @@ final class TreeBuilder
             $this->err('syntax-error', $endTag['start'], '"<" directly before </template>');
         }
 
-        $blockDir = null;
-        $renderDir = null;
-        foreach ($dirs as $d) {
-            if (($d['kind'] === 'fragment' || $d['kind'] === 'snippet') && $blockDir === null) {
-                $blockDir = $d;
-            }
-            if ($d['kind'] === 'render' && $renderDir === null) {
-                $renderDir = $d;
-            }
-        }
         // A '<' in text directly before a data-zt-render element's end tag (§5.6):
         // the content moves to another place, so it could turn into a tag.
         if ($renderDir !== null && $endTag !== null
@@ -362,6 +455,11 @@ final class TreeBuilder
             $children, $endTag, $innerDecls, $forDir, $htmlDir);
         $node['blockDir'] = $blockDir;
         $node['renderDir'] = $renderDir;
+        $node['slotDir'] = $slotDir;
+        $node['slotOwner'] = $slotOwner;
+        $node['fillDir'] = $fillDir;
+        $node['fillTarget'] = $fillTarget;
+        $node['fillOk'] = $fillOk;
         return $node;
     }
 
@@ -391,9 +489,24 @@ final class TreeBuilder
                 if ($rd !== null && $rd['target'] !== null) {
                     $this->renders[] = [
                         'target' => $rd['target'], 'targetOff' => $rd['targetOff'],
-                        'inputs' => $rd['inputs'], 'node' => $node,
+                        'inputs' => $rd['inputs'], 'node' => $node, 'start' => $node['start'],
                         'contentEmpty' => $this->contentIsEmpty($node),
                     ];
+                }
+                $sd = $node['slotDir'];
+                if ($sd !== null) {
+                    $this->slots[] = ['owner' => $node['slotOwner'], 'name' => $sd['slotName'],
+                        'nameOff' => $sd['slotNameOff'], 'node' => $node, 'inputs' => $sd['inputs']];
+                }
+                $fd = $node['fillDir'];
+                if ($fd !== null && $node['fillOk'] && $fd['fillName'] !== null) {
+                    $key = $node['fillTarget'] === null ? 'layout' : (string) $node['fillTarget'];
+                    if (isset($this->seenFills[$key][$fd['fillName']])) {
+                        $this->err('duplicate-declaration', $fd['fillNameOff'], 'duplicate fill: ' . $fd['fillName']);
+                    }
+                    $this->seenFills[$key][$fd['fillName']] = true;
+                    $this->fills[] = ['target' => $node['fillTarget'], 'name' => $fd['fillName'],
+                        'nameOff' => $fd['fillNameOff'], 'node' => $node, 'inputs' => $fd['inputs']];
                 }
                 $this->collectBlocks($node['children']);
             } elseif ($node['kind'] === 'chain') {
@@ -435,6 +548,9 @@ final class TreeBuilder
             return true;
         }
         if ($c['kind'] === 'element') {
+            if ($c['fillDir'] !== null) {
+                return true; // a fill's unit is removed from the content (§5.6)
+            }
             $bd = $c['blockDir'];
             return $bd !== null && $bd['kind'] === 'snippet';
         }
@@ -1146,6 +1262,23 @@ final class TreeBuilder
      */
     private function statementNode(array $t, array &$decls): array
     {
+        if ($t['stmt'] === 'layout') {
+            // @layout (§5.3): a string target and arguments seeing the names
+            // declared before it. Everything after it is the layout's slot content.
+            [$chars, $offs] = $this->rawChars($t['stmtContentStart'], $t['stmtContentEnd']);
+            $r = Blocks::parseLayout($chars, $offs, $t['stmtContentEnd'], $decls, -1, $this->appKeys);
+            foreach ($r['errors'] as $e) {
+                $this->errors[] = $e;
+            }
+            $this->layoutSeen = true;
+            if ($this->layout === null && $r['target'] !== null) {
+                $this->layoutDecls = $decls; // what layout fills see (§5.6)
+                $this->layout = ['target' => $r['target'], 'targetOff' => $r['targetOff'],
+                    'inputs' => $r['inputs'], 'atOffset' => $t['atOffset']];
+                return ['kind' => 'layout', 'layout' => $this->layout];
+            }
+            return ['kind' => 'statement'];
+        }
         if ($t['stmt'] === 'assign') {
             [$chars, $offs] = $this->rawChars($t['stmtContentStart'], $t['stmtContentEnd']);
             // The expression does not see the name being assigned (§5.3).
@@ -1216,7 +1349,7 @@ final class TreeBuilder
             }
             if (in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
                 'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
-                'data-zt-render'], true)) {
+                'data-zt-render', 'data-zt-slot', 'data-zt-fill'], true)) {
                 return true;
             }
         }

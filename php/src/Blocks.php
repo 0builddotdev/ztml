@@ -115,6 +115,93 @@ final class Blocks
     }
 
     /**
+     * Parse a data-zt-slot value (§5.6): block_name then arguments (the values the
+     * slot passes), compiled in the scope where the slot is written. Same shape
+     * as a fragment.
+     *
+     * @return array{name: ?string, nameOff: int, inputs: list<array>, errors: list<array>}
+     */
+    public static function parseSlot(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    {
+        [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
+        $errors = $err !== null ? [$err] : [];
+        $inputs = [];
+        if ($err === null) {
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $r = $expr->parseBlockArgs(false);
+            $inputs = $r['inputs'];
+            foreach ($r['errors'] as $e) {
+                $errors[] = $e;
+            }
+        }
+        return ['name' => $name, 'nameOff' => $nameOff, 'inputs' => $inputs, 'errors' => $errors];
+    }
+
+    /**
+     * Parse a data-zt-fill value (§5.6): block_name then identifiers (the inputs
+     * the fill uses from the slot). No values are allowed.
+     *
+     * @return array{name: ?string, nameOff: int, inputs: list<array>, errors: list<array>}
+     */
+    public static function parseFill(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    {
+        [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
+        $errors = $err !== null ? [$err] : [];
+        $inputs = [];
+        if ($err === null) {
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $r = $expr->parseFillIdents();
+            $inputs = $r['inputs'];
+            foreach ($r['errors'] as $e) {
+                $errors[] = $e;
+            }
+        }
+        return ['name' => $name, 'nameOff' => $nameOff, 'inputs' => $inputs, 'errors' => $errors];
+    }
+
+    /**
+     * Parse an @layout value (§5.3): a string target (path, optionally path#block)
+     * then arguments. A name without quotes is a syntax-error. The arguments see
+     * the names declared before the @layout.
+     *
+     * @return array{target: ?array, targetOff: int, inputs: list<array>, errors: list<array>}
+     */
+    public static function parseLayout(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    {
+        $n = count($chars);
+        $i = self::skipWs($chars, 0);
+        $errors = [];
+        $target = null;
+        $targetOff = $i < $n ? $offs[$i] : $valueEnd;
+        if ($i >= $n || ($chars[$i] !== '"' && $chars[$i] !== "'")) {
+            $errors[] = self::err('syntax-error', $targetOff, 'expected a quoted layout path');
+        } else {
+            [$str, $next, $strErr] = self::readString($chars, $offs, $i);
+            if ($strErr !== null) {
+                $errors[] = $strErr;
+            } else {
+                [$path, $block, $pathErr] = self::splitPath($str, $targetOff);
+                if ($pathErr !== null) {
+                    $errors[] = $pathErr;
+                } else {
+                    $target = ['kind' => 'file', 'name' => null, 'path' => $path, 'block' => $block];
+                }
+            }
+            $i = $next;
+        }
+        $inputs = [];
+        if ($errors === []) {
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $r = $expr->parseBlockArgs(false);
+            $inputs = $r['inputs'];
+            foreach ($r['errors'] as $e) {
+                $errors[] = $e;
+            }
+        }
+        return ['target' => $target, 'targetOff' => $targetOff, 'inputs' => $inputs, 'errors' => $errors];
+    }
+
+    /**
      * Read a block_name (§5.6) at the first non-whitespace code point. Returns
      * [name, nameOff, nextIndex, error]. A missing or invalid name is a
      * syntax-error at its first character (or the value end when empty).

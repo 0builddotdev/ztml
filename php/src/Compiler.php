@@ -41,8 +41,14 @@ final class Compiler
         $queue = ['template'];
         while ($queue !== []) {
             $path = array_shift($queue);
+            $targets = [];
             foreach ($files[$path]['renders'] as $r) {
-                $t = $r['target'];
+                $targets[] = $r['target'];
+            }
+            if ($files[$path]['layout'] !== null) {
+                $targets[] = $files[$path]['layout']['target'];
+            }
+            foreach ($targets as $t) {
                 if ($t['kind'] !== 'file') {
                     continue;
                 }
@@ -72,16 +78,25 @@ final class Compiler
             }
         }
 
-        // Which files are rendered as a whole (by a data-zt-render without a
-        // #block): only those are checked for running into what follows them.
+        // Which files run into what follows them (§5.6): a file rendered as a whole
+        // by a data-zt-render/@layout without a #block, or a file that has @layout.
         $renderedWhole = [];
         foreach ($order as $path) {
             $fd = $files[$path];
             if ($fd === null) {
                 continue;
             }
+            if ($fd['layout'] !== null) {
+                $renderedWhole[$path] = true;
+            }
+            $targets = [];
             foreach ($fd['renders'] as $r) {
-                $t = $r['target'];
+                $targets[] = $r['target'];
+            }
+            if ($fd['layout'] !== null) {
+                $targets[] = $fd['layout']['target'];
+            }
+            foreach ($targets as $t) {
                 if ($t['kind'] === 'file' && $t['block'] === null
                     && isset($files[$t['path']]) && $files[$t['path']] !== null) {
                     $renderedWhole[$t['path']] = true;
@@ -98,6 +113,11 @@ final class Compiler
             $errs = [];
             foreach ($fd['renders'] as $r) {
                 foreach (self::resolveRender($r, $files, $fd) as $e) {
+                    $errs[] = $e;
+                }
+            }
+            if ($fd['layout'] !== null) {
+                foreach (self::resolveLayout($fd, $files) as $e) {
                     $errs[] = $e;
                 }
             }
@@ -139,9 +159,30 @@ final class Compiler
 
         $errors = array_merge($res['errors'], $tree['errors']);
         usort($errors, [self::class, 'compareOwn']);
+
+        // Organize slots by owner (block name, '' for the file) and fills by their
+        // render/layout target, so the checks and the renderer can look them up.
+        $slotsByOwner = [];
+        foreach ($tree['slots'] as $s) {
+            $owner = $s['owner'] ?? '';
+            $sname = $s['name'] ?? '';
+            $slotsByOwner[$owner][$sname][] = $s;
+        }
+        $blocks = $tree['blocks'];
+        foreach ($blocks as $name => &$b) {
+            $b['slots'] = $slotsByOwner[$name] ?? [];
+        }
+        unset($b);
+        $fillsByTarget = [];
+        foreach ($tree['fills'] as $f) {
+            $key = $f['target'] === null ? 'layout' : (string) $f['target'];
+            $fillsByTarget[$key][$f['name']] = $f;
+        }
         return [
             'src' => $src, 'ast' => $tree['nodes'], 'props' => $tree['props'],
-            'blocks' => $tree['blocks'], 'renders' => $tree['renders'],
+            'blocks' => $blocks, 'renders' => $tree['renders'],
+            'slotsByOwner' => $slotsByOwner, 'fillsByTarget' => $fillsByTarget,
+            'layout' => $tree['layout'],
             'ownError' => $errors[0] ?? null, 'appKeys' => $appKeys,
             'unclosedCommentOff' => $res['unclosedCommentOff'], 'trailingLessOff' => $res['trailingLessOff'],
         ];
@@ -175,50 +216,84 @@ final class Compiler
 
 
     /**
-     * Resolve one data-zt-render target (§5.6 step 2) and check its inputs and
-     * content. Returns the target errors (unknown-block / missing-input /
+     * Resolve one data-zt-render target (§5.6 step 2) and check its inputs, fills
+     * and content. Returns the target errors (unknown-block / missing-input /
      * unknown-input / unknown-slot) with their positions.
      */
     private static function resolveRender(array $r, array $files, array $fd): array
     {
-        $t = $r['target'];
-        $off = $r['targetOff'];
-        $inputs = null; // list of ['name', 'hasDefault']
-        $hasUnnamedSlot = false;
+        $resolved = self::resolveTarget($r['target'], $files, $fd, $r['targetOff']);
+        if (isset($resolved['error'])) {
+            return [$resolved['error']];
+        }
+        $errs = self::checkInputs($r['inputs'], $resolved['inputs'], $r['targetOff']);
+        $fills = $fd['fillsByTarget'][(string) $r['start']] ?? [];
+        foreach (self::checkSlotsFills($fills, $resolved['slots'], $r['targetOff'], $r['contentEmpty']) as $e) {
+            $errs[] = $e;
+        }
+        return $errs;
+    }
+
+    /** Resolve a file's @layout target and check its inputs, fills and content. */
+    private static function resolveLayout(array $fd, array $files): array
+    {
+        $layout = $fd['layout'];
+        $resolved = self::resolveTarget($layout['target'], $files, $fd, $layout['targetOff']);
+        if (isset($resolved['error'])) {
+            return [$resolved['error']];
+        }
+        $errs = self::checkInputs($layout['inputs'], $resolved['inputs'], $layout['targetOff']);
+        $fills = $fd['fillsByTarget']['layout'] ?? [];
+        foreach (self::checkSlotsFills($fills, $resolved['slots'], $layout['targetOff'], $layout['contentEmpty']) as $e) {
+            $errs[] = $e;
+        }
+        return $errs;
+    }
+
+    /**
+     * Resolve a target to its inputs and slots, or an unknown-block error. A local
+     * name is a block in the same file; a path is a file, optionally #block.
+     */
+    private static function resolveTarget(array $t, array $files, array $fd, int $off): array
+    {
         if ($t['kind'] === 'local') {
             if (!isset($fd['blocks'][$t['name']])) {
-                return [self::terr('unknown-block', $off, 'unknown block: ' . $t['name'])];
+                return ['error' => self::terr('unknown-block', $off, 'unknown block: ' . $t['name'])];
             }
-            $inputs = self::blockInputs($fd['blocks'][$t['name']]);
-        } else {
-            if (!isset($files[$t['path']]) || $files[$t['path']] === null) {
-                return [self::terr('unknown-block', $off, 'unknown file: ' . $t['path'])];
-            }
-            $tf = $files[$t['path']];
-            if ($t['block'] !== null) {
-                if (!isset($tf['blocks'][$t['block']])) {
-                    return [self::terr('unknown-block', $off, 'unknown block: ' . $t['block'])];
-                }
-                $inputs = self::blockInputs($tf['blocks'][$t['block']]);
-            } else {
-                $inputs = self::fileInputs($tf);
-            }
+            $b = $fd['blocks'][$t['name']];
+            return ['inputs' => self::blockInputs($b), 'slots' => $b['slots']];
         }
+        if (!isset($files[$t['path']]) || $files[$t['path']] === null) {
+            return ['error' => self::terr('unknown-block', $off, 'unknown file: ' . $t['path'])];
+        }
+        $tf = $files[$t['path']];
+        if ($t['block'] !== null) {
+            if (!isset($tf['blocks'][$t['block']])) {
+                return ['error' => self::terr('unknown-block', $off, 'unknown block: ' . $t['block'])];
+            }
+            $b = $tf['blocks'][$t['block']];
+            return ['inputs' => self::blockInputs($b), 'slots' => $b['slots']];
+        }
+        return ['inputs' => self::fileInputs($tf), 'slots' => $tf['slotsByOwner'][''] ?? []];
+    }
 
+    /** missing-input / unknown-input for the inputs passed to a target (§5.6). */
+    private static function checkInputs(array $passed, array $inputs, int $off): array
+    {
         $errs = [];
         $declared = [];
         $requiredMissing = false;
         foreach ($inputs as $in) {
             $declared[$in['name']] = true;
             if (!$in['hasDefault']) {
-                $passed = false;
-                foreach ($r['inputs'] as $p) {
+                $found = false;
+                foreach ($passed as $p) {
                     if ($p['name'] === $in['name']) {
-                        $passed = true;
+                        $found = true;
                         break;
                     }
                 }
-                if (!$passed) {
+                if (!$found) {
                     $requiredMissing = true;
                 }
             }
@@ -226,15 +301,46 @@ final class Compiler
         if ($requiredMissing) {
             $errs[] = self::terr('missing-input', $off, 'a required input is not passed');
         }
-        foreach ($r['inputs'] as $p) {
+        foreach ($passed as $p) {
             if (!isset($declared[$p['name']])) {
                 $errs[] = self::terr('unknown-input', $p['off'], 'unknown input: ' . $p['name']);
             }
         }
-        // Content is supplied to the unnamed slot; without one it is unknown-slot.
-        // (Slots themselves are slice 8; for now no block has a slot.)
-        if (!$r['contentEmpty'] && !$hasUnnamedSlot) {
-            $errs[] = self::terr('unknown-slot', $off, 'content supplied but the block has no slot');
+        return $errs;
+    }
+
+    /**
+     * Check the fills and content against the target's slots (§5.6): a fill must
+     * name a slot the block has (unknown-slot at the fill name), every slot with
+     * that name must pass each input the fill declares (unknown-input), and
+     * non-empty content needs an unnamed slot (unknown-slot at the target).
+     */
+    private static function checkSlotsFills(array $fills, array $slots, int $targetOff, bool $contentEmpty): array
+    {
+        $errs = [];
+        foreach ($fills as $name => $f) {
+            if (!isset($slots[$name])) {
+                $errs[] = self::terr('unknown-slot', $f['nameOff'], 'unknown slot: ' . $name);
+                continue;
+            }
+            foreach ($f['inputs'] as $in) {
+                foreach ($slots[$name] as $slot) {
+                    $passes = false;
+                    foreach ($slot['inputs'] as $si) {
+                        if ($si['name'] === $in['name']) {
+                            $passes = true;
+                            break;
+                        }
+                    }
+                    if (!$passes) {
+                        $errs[] = self::terr('unknown-input', $in['off'], 'slot does not pass input: ' . $in['name']);
+                        break;
+                    }
+                }
+            }
+        }
+        if (!$contentEmpty && !isset($slots[''])) {
+            $errs[] = self::terr('unknown-slot', $targetOff, 'content supplied but the block has no unnamed slot');
         }
         return $errs;
     }

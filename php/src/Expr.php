@@ -485,6 +485,47 @@ final class Expr
     // ---- Block argument lists (§5.6) ---------------------------------------
 
     /**
+     * Parse the `{ "," identifier }` tail of a data-zt-fill value (§5.6). Fill
+     * inputs are identifiers only — a ":" value is a syntax-error at the ":".
+     *
+     * @return array{inputs: list<array>, names: list<string>, errors: list<array>}
+     */
+    public function parseFillIdents(): array
+    {
+        $inputs = [];
+        $names = [];
+        try {
+            while ($this->isOp(',')) {
+                $this->advance();
+                $t = $this->peek();
+                if ($t['kind'] !== 'word') {
+                    $this->syntax($t['off'], 'expected an input name');
+                }
+                $name = $t['value'];
+                $nameOff = $t['off'];
+                if (Scanner::reserved($name)) {
+                    $this->syntax($nameOff, 'reserved word as input: ' . $name);
+                }
+                if (in_array($name, $names, true)) {
+                    $this->note('duplicate-declaration', $nameOff, 'duplicate input: ' . $name);
+                }
+                $names[] = $name;
+                $this->advance();
+                if ($this->isOp(':')) {
+                    $this->syntax($this->peek()['off'], 'a fill input takes no value');
+                }
+                $inputs[] = ['name' => $name, 'off' => $nameOff];
+            }
+            if ($this->peek()['kind'] !== 'eof') {
+                $this->syntax($this->peek()['off'], 'unexpected token in fill inputs');
+            }
+        } catch (ParseAbort) {
+            // errors already recorded
+        }
+        return ['inputs' => $inputs, 'names' => $names, 'errors' => $this->errors];
+    }
+
+    /**
      * Parse the `{ "," argument }` tail of a fragment/snippet/render value,
      * after the target name has been consumed. argument = identifier
      * [ ":" no_pipe_expr ]. For a snippet ($isSnippet) the value is a default

@@ -39,13 +39,13 @@ final class Directives
             }
             $kind = substr($lower, strlen('data-zt-'));
             if (!in_array($kind, ['if', 'elsif', 'else', 'unless', 'for', 'class', 'html',
-                'fragment', 'snippet', 'render'], true)) {
+                'fragment', 'snippet', 'render', 'slot', 'fill'], true)) {
                 continue; // unknown-directive already reported by the scanner (§6.2)
             }
             $raw[] = ['kind' => $kind, 'attr' => $attr, 'target' => null];
         }
         if ($raw === []) {
-            return ['dirs' => [], 'errors' => [], 'block' => null, 'blockDecls' => null];
+            return ['dirs' => [], 'errors' => [], 'block' => null, 'blockDecls' => null, 'attrDecls' => null];
         }
 
         $isTemplate = $lname === 'template';
@@ -218,6 +218,56 @@ final class Directives
             }
         }
 
+        // A fill declares inputs that its content and non-control-flow attributes
+        // see on top of the caller scope (§5.6); they hide caller variables of the
+        // same name. Conditions/loops on the tag don't see them (and are invalid).
+        $fillNames = null;
+        $fillParsed = [];
+        foreach ($raw as $d) {
+            if ($d['kind'] !== 'fill') {
+                continue;
+            }
+            $attr = $d['attr'];
+            $parsed = null;
+            $fillErrors = [];
+            if ($attr['hasEquals'] && $attr['quote'] !== '') {
+                [$chars, $offs, $decErrs, $braceOff] = self::decodeValue($src->text, $attr['valueStart'], $attr['valueEnd']);
+                foreach ($decErrs as $e) {
+                    $fillErrors[] = $e;
+                }
+                if ($braceOff !== null) {
+                    $fillErrors[] = self::err('invalid-interpolation', $braceOff, '{{ }} in a directive value');
+                }
+                $parsed = Blocks::parseFill($chars, $offs, $attr['valueEnd'], $outerDecls, $decErrs[0]['offset'] ?? -1, $appKeys);
+                foreach ($parsed['errors'] as $e) {
+                    $fillErrors[] = $e;
+                }
+            }
+            $fillParsed[$attr['nameStart']] = ['parsed' => $parsed, 'errors' => $fillErrors];
+            if ($fillNames === null) {
+                $fillNames = $parsed !== null ? array_column($parsed['inputs'], 'name') : [];
+            }
+        }
+        // The scope for non-control-flow attributes and the content (§5.6). The
+        // first of fragment/snippet/fill on the tag decides: a fragment/snippet
+        // isolates its block inputs; a fill adds its inputs to the caller scope
+        // (the scope passed in, without the fill's own loop variable).
+        $firstScopeKind = null;
+        foreach ($raw as $d) {
+            if (in_array($d['kind'], ['fragment', 'snippet', 'fill'], true)) {
+                $firstScopeKind = $d['kind'];
+                break;
+            }
+        }
+        if ($firstScopeKind === 'fragment' || $firstScopeKind === 'snippet') {
+            $attrDecls = $blockDecls;
+        } elseif ($firstScopeKind === 'fill') {
+            $attrDecls = $decls;
+            $attrDecls[] = ['names' => $fillNames ?? [], 'from' => 0];
+        } else {
+            $attrDecls = $outerDecls;
+        }
+
         // Attribute syntax, then the expression (§5.2).
         $dirs = [];
         foreach ($raw as $d) {
@@ -232,6 +282,13 @@ final class Directives
                 continue;
             }
             if (!$attr['hasEquals']) {
+                if ($kind === 'slot') {
+                    // The unnamed slot: data-zt-slot may have no = and value (§5.6).
+                    $dirs[] = ['kind' => 'slot', 'attr' => $attr, 'target' => null, 'expr' => null,
+                        'exprOff' => $nameOff, 'clause' => null,
+                        'slotName' => null, 'slotNameOff' => $nameOff, 'inputs' => []];
+                    continue;
+                }
                 $errors[] = self::err('syntax-error', $nameOff, 'directive needs a value');
                 $dirs[] = self::emptyDir($kind, $attr, $d, $nameOff);
                 continue;
@@ -281,9 +338,9 @@ final class Directives
                     'exprOff' => $vs, 'clause' => $clause];
                 continue;
             }
-            // Control-flow sees the outer scope; the other directives of a block
-            // element see the isolated block scope (§5.6 Isolation).
-            $scope = in_array($kind, ['if', 'unless', 'elsif'], true) ? $outerDecls : ($blockDecls ?? $outerDecls);
+            // Control-flow sees the outer scope; the other directives see the
+            // element's attribute scope (block isolation / fill inputs / outer).
+            $scope = in_array($kind, ['if', 'unless', 'elsif'], true) ? $outerDecls : $attrDecls;
             if ($kind === 'render') {
                 $r = Blocks::parseRender($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
                 foreach ($r['errors'] as $e) {
@@ -294,6 +351,28 @@ final class Directives
                     'clause' => null, 'inputs' => $r['inputs']];
                 continue;
             }
+            if ($kind === 'slot') {
+                $r = Blocks::parseSlot($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
+                foreach ($r['errors'] as $e) {
+                    $errors[] = $e;
+                }
+                $dirs[] = ['kind' => 'slot', 'attr' => $attr, 'target' => null, 'expr' => null,
+                    'exprOff' => $nameOff, 'clause' => null,
+                    'slotName' => $r['name'], 'slotNameOff' => $r['nameOff'], 'inputs' => $r['inputs']];
+                continue;
+            }
+            if ($kind === 'fill') {
+                $fp = $fillParsed[$nameOff];
+                foreach ($fp['errors'] as $e) {
+                    $errors[] = $e;
+                }
+                $parsed = $fp['parsed'];
+                $dirs[] = ['kind' => 'fill', 'attr' => $attr, 'target' => null, 'expr' => null,
+                    'exprOff' => $nameOff, 'clause' => null,
+                    'fillName' => $parsed['name'] ?? null, 'fillNameOff' => $parsed['nameOff'] ?? $nameOff,
+                    'inputs' => $parsed['inputs'] ?? []];
+                continue;
+            }
             $expr = new Expr($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
             $r = $expr->parse();
             foreach ($r['errors'] as $e) {
@@ -302,7 +381,8 @@ final class Directives
             $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
                 'expr' => $r['node'], 'exprOff' => $r['startOff']];
         }
-        return ['dirs' => $dirs, 'errors' => $errors, 'block' => $block, 'blockDecls' => $blockDecls];
+        return ['dirs' => $dirs, 'errors' => $errors, 'block' => $block,
+            'blockDecls' => $blockDecls, 'attrDecls' => $attrDecls];
     }
 
     /**
@@ -381,6 +461,16 @@ final class Directives
         if ($kind === 'render') {
             $dir['target'] = null;
             $dir['targetOff'] = $nameOff;
+            $dir['inputs'] = [];
+        }
+        if ($kind === 'slot') {
+            $dir['slotName'] = null;
+            $dir['slotNameOff'] = $nameOff;
+            $dir['inputs'] = [];
+        }
+        if ($kind === 'fill') {
+            $dir['fillName'] = null;
+            $dir['fillNameOff'] = $nameOff;
             $dir['inputs'] = [];
         }
         return $dir;

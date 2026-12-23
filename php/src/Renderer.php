@@ -16,6 +16,9 @@ final class Renderer
     private array $currentFile;
     /** Number of data-zt-render/@layout calls running inside each other (§5.6). */
     private int $depth = 0;
+    /** The caller of the block/file being rendered: its fills, content and scope
+     *  (§5.6 Slots). Null for a host render or an in-place fragment. */
+    private ?array $caller = null;
 
     public function __construct(
         private readonly array $files,
@@ -112,7 +115,6 @@ final class Renderer
     private function renderTarget(array $node, array $scope): string
     {
         $rd = $node['renderDir'];
-        $target = $rd['target'];
         // At most 100 renders may run inside each other; one more is a
         // limit-exceeded at its target, before its inputs are evaluated (§5.6).
         if ($this->depth >= 100) {
@@ -122,6 +124,47 @@ final class Renderer
         foreach ($rd['inputs'] as $in) {
             $inputVals[$in['name']] = $this->eval($in['expr'], $scope);
         }
+        $caller = [
+            'fills' => $this->currentFile['fillsByTarget'][(string) $node['start']] ?? [],
+            'content' => $node['children'],
+            'scope' => $scope,
+            'file' => $this->currentFile,
+            'outer' => $this->caller,
+        ];
+        return $this->renderWithCaller($rd['target'], $inputVals, $caller);
+    }
+
+    /**
+     * Render a whole file's @layout (§5.3): the rest of the file is the content for
+     * the layout's slots. The layout sees only its arguments and $app.
+     */
+    private function renderLayout(array $node, array $content, array $scope): string
+    {
+        $layout = $node['layout'];
+        if ($this->depth >= 100) {
+            throw $this->src->error('limit-exceeded', $layout['targetOff'], 'too many nested block renders');
+        }
+        $inputVals = [];
+        foreach ($layout['inputs'] as $in) {
+            $inputVals[$in['name']] = $this->eval($in['expr'], $scope);
+        }
+        $caller = [
+            'fills' => $this->currentFile['fillsByTarget']['layout'] ?? [],
+            'content' => $content,
+            'scope' => $scope,
+            'file' => $this->currentFile,
+            'outer' => $this->caller,
+        ];
+        return $this->renderWithCaller($layout['target'], $inputVals, $caller);
+    }
+
+    /**
+     * Resolve a target and render it with the given inputs and caller (§5.6). The
+     * caller's fills/content fill the target's slots; they are rendered in the
+     * caller's own scope/file, with the caller's caller active for their slots.
+     */
+    private function renderWithCaller(array $target, array $inputVals, array $caller): string
+    {
         if ($target['kind'] === 'local') {
             $file = $this->currentFile;
             $block = $file['blocks'][$target['name']];
@@ -131,8 +174,10 @@ final class Renderer
         }
         $prevSrc = $this->src;
         $prevFile = $this->currentFile;
+        $prevCaller = $this->caller;
         $this->src = $file['src'];
         $this->currentFile = $file;
+        $this->caller = $caller;
         $this->depth++;
         try {
             if ($block !== null) {
@@ -144,13 +189,129 @@ final class Renderer
             $this->depth--;
             $this->src = $prevSrc;
             $this->currentFile = $prevFile;
+            $this->caller = $prevCaller;
         }
+    }
+
+    /**
+     * The content of a slot element (§5.6): the fill supplied by the caller, or the
+     * fallback (the element's own content) when not filled. Slot values are
+     * evaluated only when filled, all of them left to right; the fallback renders
+     * without evaluating them.
+     */
+    private function renderSlotContent(array $node, array $scope): string
+    {
+        $sd = $node['slotDir'];
+        $caller = $this->caller;
+        $name = $sd['slotName'];
+        $fill = null;
+        $isContent = false;
+        if ($caller !== null) {
+            if ($name === null) {
+                if ($caller['content'] !== null && !$this->contentNodesEmpty($caller['content'], $caller['file']['src'])) {
+                    $isContent = true;
+                }
+            } elseif (isset($caller['fills'][$name])) {
+                $fill = $caller['fills'][$name];
+            }
+        }
+        if ($fill === null && !$isContent) {
+            return $this->renderNodes($node['children'], $scope); // fallback
+        }
+        $slotVals = [];
+        foreach ($sd['inputs'] as $in) {
+            $slotVals[$in['name']] = $this->eval($in['expr'], $scope);
+        }
+        if ($isContent) {
+            return $this->renderCallerNodes($caller['content'], $caller['scope'], $caller);
+        }
+        $fillScope = $caller['scope'];
+        foreach ($fill['inputs'] as $in) {
+            $fillScope[$in['name']] = $slotVals[$in['name']];
+        }
+        return $this->renderCallerFill($fill['node'], $fillScope, $caller);
+    }
+
+    /** Render caller-supplied content nodes in the caller's scope/file (§5.6). */
+    private function renderCallerNodes(array $nodes, array $scope, array $caller): string
+    {
+        $prevSrc = $this->src;
+        $prevFile = $this->currentFile;
+        $prevCaller = $this->caller;
+        $this->src = $caller['file']['src'];
+        $this->currentFile = $caller['file'];
+        $this->caller = $caller['outer'];
+        try {
+            return $this->renderNodes($nodes, $scope);
+        } finally {
+            $this->src = $prevSrc;
+            $this->currentFile = $prevFile;
+            $this->caller = $prevCaller;
+        }
+    }
+
+    /** Render a fill element for a slot, in the caller's scope/file (§5.6). */
+    private function renderCallerFill(array $fillNode, array $fillScope, array $caller): string
+    {
+        $prevSrc = $this->src;
+        $prevFile = $this->currentFile;
+        $prevCaller = $this->caller;
+        $this->src = $caller['file']['src'];
+        $this->currentFile = $caller['file'];
+        $this->caller = $caller['outer'];
+        try {
+            return $this->elementUnit($fillNode, $fillScope);
+        } finally {
+            $this->src = $prevSrc;
+            $this->currentFile = $prevFile;
+            $this->caller = $prevCaller;
+        }
+    }
+
+    /** Whether content nodes count as empty (§5.6): only whitespace, statement
+     *  comments, snippets and fills. */
+    private function contentNodesEmpty(array $nodes, Source $src): bool
+    {
+        foreach ($nodes as $c) {
+            if (!$this->emptyContentNode($c, $src)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function emptyContentNode(array $c, Source $src): bool
+    {
+        if ($c['kind'] === 'raw') {
+            for ($j = $c['start']; $j < $c['end']; $j++) {
+                if (!Scanner::ws($src->text[$j])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if ($c['kind'] === 'text') {
+            return $this->contentNodesEmpty($c['nodes'], $src);
+        }
+        if ($c['kind'] === 'statement' || $c['kind'] === 'assign' || $c['kind'] === 'layout') {
+            return true;
+        }
+        if ($c['kind'] === 'element') {
+            if ($c['fillDir'] !== null) {
+                return true;
+            }
+            $bd = $c['blockDir'];
+            return $bd !== null && $bd['kind'] === 'snippet';
+        }
+        return false;
     }
 
     private function renderNodes(array $nodes, array &$scope): string
     {
         $out = '';
-        foreach ($nodes as $node) {
+        $count = count($nodes);
+        for ($i = 0; $i < $count; $i++) {
+            $node = $nodes[$i];
             if ($node['kind'] === 'assign') {
                 // @assign evaluates where it stands and stores the value for the
                 // rest of this scope (§5.3). Ordinary elements share this scope;
@@ -160,6 +321,13 @@ final class Renderer
             }
             if ($node['kind'] === 'statement') {
                 continue; // a statement comment outputs nothing
+            }
+            if ($node['kind'] === 'layout') {
+                // @layout wraps the rest of the file, which is its slot content
+                // (§5.3). Only whitespace/statements may precede it, and the
+                // whitespace before it isn't output, so drop what came before.
+                $content = array_slice($nodes, $i + 1);
+                return $this->renderLayout($node, $content, $scope);
             }
             if ($node['kind'] === 'text') {
                 // Inline: an ordinary element's content shares the running scope,
@@ -331,12 +499,23 @@ final class Renderer
                 return '';
             }
             // A fragment renders in place: evaluate its inputs in the outer scope
-            // (step 3), then render the element in the isolated block scope (§5.6).
+            // (step 3), then render the element in the isolated block scope. Its
+            // slots are not filled in place (§5.6), so the caller is cleared.
             $blockScope = [];
             foreach ($bd['inputs'] as $in) {
                 $blockScope[$in['name']] = $this->eval($in['expr'], $scope);
             }
-            return $this->elementUnit($node, $blockScope);
+            $prevCaller = $this->caller;
+            $this->caller = null;
+            try {
+                return $this->elementUnit($node, $blockScope);
+            } finally {
+                $this->caller = $prevCaller;
+            }
+        }
+        // A fill outputs nothing where it is written; it is rendered for its slot.
+        if ($node['fillDir'] !== null) {
+            return '';
         }
         return $this->elementUnit($node, $scope);
     }
@@ -662,6 +841,9 @@ final class Renderer
         }
         if ($node['renderDir'] !== null) {
             return $this->renderTarget($node, $scope);
+        }
+        if ($node['slotDir'] !== null) {
+            return $this->renderSlotContent($node, $scope);
         }
         return $this->renderNodes($node['children'], $scope);
     }
