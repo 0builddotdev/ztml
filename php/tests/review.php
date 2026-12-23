@@ -55,6 +55,56 @@ function checkCase(string $name, string $template, mixed $data, string $mode, ?s
     }
 }
 
+/**
+ * One case with files (§5.6): the entry text, a map of path => file text, and
+ * the expected output bytes or the "code line:column [path]" error. With
+ * $entryPath the entry is compiled as that path (Ztml::compileFile, the loader
+ * serves it); without, the entry is a pathless string and no target means the
+ * entry. $wantCalls, when given, is the exact list of paths the loader must be
+ * asked for (an invalid path never reaches the loader).
+ */
+function checkFiles(string $name, string $entry, array $files, ?string $wantOut, ?string $wantErr, ?string $entryPath = null, ?array $wantCalls = null): void
+{
+    global $passed, $failed, $failures;
+    $calls = [];
+    $all = $files;
+    if ($entryPath !== null) {
+        $all[$entryPath] = $entry;
+    }
+    $loader = function (string $p) use ($all, &$calls): ?string {
+        $calls[] = $p;
+        return $all[$p] ?? null;
+    };
+    $gotOut = null;
+    $gotErr = null;
+    try {
+        $t = $entryPath === null ? Ztml::compile($entry, [], $loader) : Ztml::compileFile($entryPath, $loader);
+        $gotOut = Ztml::render($t, new stdClass());
+    } catch (ZtmlError $e) {
+        $gotErr = $e->toConformance();
+    } catch (Throwable $e) {
+        $gotErr = 'CRASH ' . get_class($e) . ': ' . $e->getMessage();
+    }
+    if ($wantErr !== null) {
+        $ok = $gotErr === $wantErr;
+        $detail = "want error $wantErr, got " . ($gotErr ?? 'output ' . json_encode($gotOut));
+    } else {
+        $ok = $gotErr === null && $gotOut === $wantOut;
+        $detail = "want output " . json_encode($wantOut) . ", got "
+            . ($gotErr !== null ? "error $gotErr" : json_encode($gotOut));
+    }
+    if ($ok && $wantCalls !== null && $calls !== $wantCalls) {
+        $ok = false;
+        $detail = 'loader calls ' . json_encode($calls) . ', want ' . json_encode($wantCalls);
+    }
+    if ($ok) {
+        $passed++;
+    } else {
+        $failed++;
+        $failures[] = "$name: $detail";
+    }
+}
+
 $empty = new stdClass(); // an empty map (C1)
 
 // ---- F1. `<!--` in an on* attribute (§8.5) --------------------------------
@@ -345,6 +395,27 @@ checkCase('L2 elsif+else after a loop reports at elsif', '<br data-zt-for="i in 
     $empty, 'strict', null, 'invalid-directive 1:31');
 checkCase('L2 elsif+else after a plain if reports at else', '<b data-zt-if="false">a</b><b data-zt-elsif="true" data-zt-else>x</b>',
     $empty, 'strict', null, 'invalid-directive 1:52');
+
+// ---- M1. A line break at the end of a path is rejected (§5.6, review 5) ----
+// PCRE's $ also matches before a final LF, so the path/block-name patterns
+// must anchor with \z. The error is a syntax-error at the opening quote,
+// before the loader is called (wantCalls = []).
+
+checkFiles('M1 path ends with line break', '<b data-zt-render="\'p\n\'"></b>',
+    ['p' => 'x'], null, 'syntax-error 1:20', null, []);
+checkFiles('M1 path name ends with line break', '<b data-zt-render="\'p\n/q\'"></b>',
+    ['p/q' => 'x'], null, 'syntax-error 1:20', null, []);
+checkFiles('M1 path with line break before block', '<b data-zt-render="\'p\n#b\'"></b>',
+    ['p' => '<i data-zt-fragment="b">x</i>'], null, 'syntax-error 1:20', null, []);
+checkFiles('M1 block name ends with line break', '<b data-zt-render="\'p#b\n\'"></b>',
+    ['p' => '<i data-zt-fragment="b">x</i>'], null, 'syntax-error 1:20', null, []);
+checkFiles('M1 layout path ends with line break', '<!-- @layout \'p\n\' -->',
+    ['p' => '<b data-zt-slot></b>'], null, 'syntax-error 1:14', null, []);
+// Valid paths still load (the fix must not over-reject).
+checkFiles('M1 valid path still loads', '<b data-zt-render="\'p\'"></b>',
+    ['p' => 'x'], '<b>x</b>', null, null, ['p']);
+checkFiles('M1 valid path#block still loads', '<b data-zt-render="\'p#b\'"></b>',
+    ['p' => '<i data-zt-fragment="b">x</i>'], '<b><i>x</i></b>', null, null, ['p']);
 
 // ---- Report ---------------------------------------------------------------
 

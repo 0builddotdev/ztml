@@ -296,17 +296,20 @@ final class Blocks
             return [null, null, self::err('syntax-error', $off, 'empty file path')];
         }
         foreach (explode('/', $s) as $name) {
-            if ($name === '' || $name[0] === '.' || preg_match('/^[A-Za-z0-9_.-]+$/', $name) !== 1) {
+            // \z anchors absolutely: PCRE's $ also matches before a final LF,
+            // which would accept a path ending in a line break (review M1).
+            if ($name === '' || $name[0] === '.' || preg_match('/^[A-Za-z0-9_.-]+\z/', $name) !== 1) {
                 return [null, null, self::err('syntax-error', $off, 'invalid file path')];
             }
         }
         return [$s, $block, null];
     }
 
-    /** Whether a string is a whole block_name (§5.6). */
+    /** Whether a string is a whole block_name (§5.6). \z, not $: PCRE's $ also
+     *  matches before a final LF (review M1). */
     public static function validBlockName(string $s): bool
     {
-        return preg_match('/^[A-Za-z_][A-Za-z0-9_-]*$/', $s) === 1;
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_-]*\z/', $s) === 1;
     }
 
     private static function nameStart(string $c): bool

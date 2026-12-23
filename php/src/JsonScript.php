@@ -269,7 +269,9 @@ final class JsonScript
             $this->fail($open, 'incomplete \\u escape');
         }
         $hex = substr($this->s, $this->pos, 4);
-        if (preg_match('/^[0-9a-fA-F]{4}$/', $hex) !== 1) {
+        // \z anchors absolutely (PCRE's $ also matches before a final LF;
+        // review M1). Safe today: $hex is always exactly 4 characters.
+        if (preg_match('/^[0-9a-fA-F]{4}\z/', $hex) !== 1) {
             $this->fail($open, 'invalid \\u escape');
         }
         $this->pos += 4;
@@ -296,7 +298,9 @@ final class JsonScript
         if ($tok === 'null') {
             return null;
         }
-        if (preg_match('/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/', $tok) === 1) {
+        // \z anchors absolutely (PCRE's $ also matches before a final LF;
+        // review M1). Safe today: a token is only [A-Za-z0-9_.+-] characters.
+        if (preg_match('/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?\z/', $tok) === 1) {
             $v = (float) $tok;
             if (is_finite($v)) {
                 return $v;

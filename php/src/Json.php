@@ -197,7 +197,9 @@ final class Json
             $this->fail('incomplete \\u escape');
         }
         $hex = substr($this->s, $this->pos, 4);
-        if (preg_match('/^[0-9a-fA-F]{4}$/', $hex) !== 1) {
+        // \z anchors absolutely (PCRE's $ also matches before a final LF;
+        // review M1). Safe today: $hex is always exactly 4 characters.
+        if (preg_match('/^[0-9a-fA-F]{4}\z/', $hex) !== 1) {
             $this->fail('invalid \\u escape');
         }
         $this->pos += 4;
