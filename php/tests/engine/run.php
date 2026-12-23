@@ -634,6 +634,10 @@ $blockFrags = [
     '<script type="application/json" data-zt-json-merge="x">{"a":1}</script>',
     '<script type="application/json" data-zt-json="x"></script>',
     "<!-- @layout 'ui/card' -->", "<!-- @assign a = 1 -->",
+    ' data-zt-once="a"', ' data-zt-once="b"', ' data-zt-push="s"', ' data-zt-stack="s"',
+    '<template data-zt-push="s">{{ x }}</template>', '<template data-zt-stack="s"></template>',
+    '<template data-zt-push="s" data-zt-once="a"><i>1</i></template>',
+    '<template data-zt-push="s"><template data-zt-push="t">2</template>3</template>',
 ];
 $allFrags = array_merge($fragments, $blockFrags);
 $randFileLoader = fn($p) => $files[$p] ?? ($p === 'ui/card' ? '<b data-zt-slot></b>' : null);
@@ -659,7 +663,7 @@ for ($i = 0; $i < 4000; $i++) {
         } else {
             $compiled = Ztml::compile($template, ['tag'], $randFileLoader);
         }
-        Ztml::render($compiled, $data, $mode, ['tag' => 't']);
+        Ztml::renderResult($compiled, $data, $mode, ['tag' => 't']);
     } catch (ZtmlError $e) {
         // expected
     } catch (Throwable $e) {
@@ -670,7 +674,25 @@ for ($i = 0; $i < 4000; $i++) {
         }
     }
 }
-check($blockCrashes === 0, 'random blocks/slots/JSON never crash', "$blockCrashes crashes in 4000 runs");
+check($blockCrashes === 0, 'random blocks/slots/JSON/once/push/stack never crash', "$blockCrashes crashes in 4000 runs");
+
+// ---- Re-render one compiled template with once + stacks (nothing stays) ------
+
+// One compiled template (files + $app + once + push/stack) rendered twice with
+// different data: once keys and stack content must not stay in the template.
+$comboStackFiles = ['part' => '<template data-zt-push="s" data-zt-once="p">{{ $app.tag }}</template>'];
+$comboStack = Ztml::compile(
+    '<!-- @props n --><template data-zt-stack="s"></template>|<b data-zt-once="k">{{ n }}</b><b data-zt-once="k">skip</b><template data-zt-render="\'part\'"></template><template data-zt-render="\'part\'"></template>',
+    ['tag'],
+    fn($p) => $comboStackFiles[$p] ?? null
+);
+$cs1 = $comboStack->renderResult(Json::decode('{"n":1}'), 'strict', Json::decode('{"tag":"A"}'));
+$cs2 = $comboStack->renderResult(Json::decode('{"n":2}'), 'strict', Json::decode('{"tag":"B"}'));
+$cs1b = $comboStack->renderResult(Json::decode('{"n":1}'), 'strict', Json::decode('{"tag":"A"}'));
+check($cs1->output === 'A|<b>1</b>' && $cs1->stacks->count() === 0, 'once+stacks render 1', var_export([$cs1->output, $cs1->stacks->entries()], true));
+check($cs2->output === 'B|<b>2</b>' && $cs2->stacks->count() === 0, 'once+stacks render 2 (fresh)', var_export([$cs2->output, $cs2->stacks->entries()], true));
+check($cs1b->output === $cs1->output && $cs1b->stacks->count() === 0, 'once+stacks render 1 again unchanged');
+
 
 // ---- Report ---------------------------------------------------------------
 

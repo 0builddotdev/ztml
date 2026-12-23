@@ -2,7 +2,7 @@
 
 A PHP engine for the [ztml](../README.md) template language, written from
 [SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
-`4a88624`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 913
+`f56beae`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1053
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -54,8 +54,16 @@ echo Ztml::render($t, $hostData, 'strict', ['user' => $currentUser]);
 // Render one fragment/snippet of the entry with the data as its inputs (§5.6).
 echo Ztml::render($t, $hostData, 'strict', [], 'post-row');
 
+// Stacks (§5.7): render() returns the output string. If a data-zt-push left a
+// stack that no data-zt-stack rendered, render() throws LogicException rather
+// than drop it silently — use renderResult() to get the output and those stacks:
+$result = Ztml::renderResult($t, $hostData);   // Ztml\RenderResult
+echo $result->output;                          // the output bytes
+$result->stacks;                               // ZtmlMap name => content, in order
+// (CompiledTemplate::renderResult is the already-bound-data equivalent.)
+
 Ztml::SPEC_VERSION;                   // "0.3.0-draft"
-Ztml::SPEC_COMMIT;                    // "4a88624" (the suite commit for a draft)
+Ztml::SPEC_COMMIT;                    // "f56beae" (the suite commit for a draft)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 
@@ -127,6 +135,29 @@ Details worth knowing:
 
 The conformance suite does not cover host binding; `php/tests/engine` tests it.
 
+## Once, push and stack (§5.7)
+
+- **`data-zt-once="key"`** renders an element only the first time its key is used
+  in a host render; later elements with that key have their unit removed and
+  nothing on them or in them is evaluated. It comes after the loop and condition
+  (§5.2): a false condition does not use the key, and a skipped element's branch
+  still counts as taken (a following `elsif`/`else` is not rendered). Keys are
+  `block_name`s, case-sensitive, shared by all files, and fresh per host render.
+- **`data-zt-push="name"`** (on a `<template>`) renders its content with the
+  variables of its place and adds it to the stack instead of the output; a nested
+  push is added first. **`data-zt-stack="name"`** (on a `<template>`, body must be
+  whitespace) outputs everything pushed to that name in the whole render — also
+  pushes after it, in other files and in slots — replacing its unit; the first
+  rendered one wins, later ones output nothing. A stack reached inside a running
+  push is a render `invalid-directive`. Both are `invalid-directive` inside an open
+  `<noscript>` or where the innermost svg/math/foreignObject is svg/math.
+- **Left-over stacks.** Something pushed to a stack that is never rendered (a host
+  block render, or a misspelled name) is returned next to the output by
+  `renderResult()`, by name in the order they first got non-empty content
+  (empty-only stacks left out). `render()` throws `LogicException` rather than drop
+  them silently; when none are left over it returns the plain output string. On a
+  render error there is no output and no stacks.
+
 ## Custom filters
 
 Core ztml does not define `asset`, `route` or `t` (§5.5); calling them without
@@ -144,15 +175,18 @@ The runner reads files as raw bytes, decodes `data.json` with `Ztml\Json` (the
 decoder users get), compiles each case as the path `template` with
 `Ztml::compileFile` (the entry comes from the case-folder loader, confined by a
 realpath check), reads `app.json` for `$app` and `meta.json` for the mode and an
-optional `block`, compares output bytes or the `"code line:column"` error form
-(with a file path when the error is in another file), fails if it finds no cases,
-prints passed/failed counts per group, and exits non-zero if any case fails.
+optional `block`, renders with `Ztml::renderResult`, compares output bytes or the
+`"code line:column"` error form (with a file path when the error is in another
+file), and compares the left-over stacks with `expected-stacks.json` — failing if
+stacks are left without that file. It fails if it finds no cases, prints
+passed/failed counts per group, and exits non-zero if any case fails.
 
-Beyond the suite, engine tests cover host binding, files, the entry path and the
-loader contract (`compileFile`, a site file named `template`, loader returning
-`false`, missing entry, invalid entry paths), `$app`, blocks, slots and JSON
-scripts, re-rendering one compiled template with different data, and random
-input that must never raise a PHP error or warning:
+Beyond the suite, engine tests cover host binding (§4.2), files, the entry path
+and the loader contract, `$app`, blocks, slots, JSON scripts, `data-zt-once`,
+`data-zt-push`/`data-zt-stack` and the `renderResult` API, re-rendering one
+compiled template with different data (including once and stacks, so nothing stays
+in the template), and random input with all directives that must never raise a PHP
+error or warning:
 
 ```sh
 php php/tests/engine/run.php

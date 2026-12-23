@@ -1,9 +1,25 @@
 # PHP engine status
 
-> **In transition to the current 0.3.0-draft.** The suite grew to **1053 cases**
-> (new rules: host binding §4.2, browser-different markup §6.2, `data-zt-once`,
-> `data-zt-push`/`data-zt-stack` §5.7). The record below describes the earlier
-> 913-case state; it is kept as history. Current pass counts are logged per step.
+**Complete for the current spec 0.3.0-draft at commit `f56beae`.** Every
+conformance case passes: **1053 passed, 0 failed (1053 cases)** — no case is
+skipped. Beyond the suite: engine tests **135 passed, 0 failed**, review
+regression tests **128 passed, 0 failed**. `SPEC_VERSION` is `0.3.0-draft` with
+`SPEC_COMMIT = f56beae` (the last commit that changed SPEC.md or tests/); it
+matches the worktree's `VERSION`. Steps 1–5 below brought the engine from the
+earlier 913-case state up to the current draft; the older record is kept as history.
+
+## Step 5 — finish (done)
+
+- Engine tests: one compiled template (files + `$app` + once + push/stack) rendered
+  twice with different data gives independent results — once keys and stack content
+  do not stay in the template. The random-template test now includes
+  once/push/stack fragments and renders with `renderResult`, never raising a PHP
+  error or warning.
+- `SPEC_COMMIT` set to `f56beae` (the last commit that changed SPEC.md or tests/).
+- `php/README.md` updated: 1053 cases, the `renderResult`/`RenderResult` API, a
+  §5.7 once/push/stack section, and the runner's `expected-stacks.json` check.
+
+After step 5: suite **1053/1053**, engine **135/135**, review **128/128**.
 
 ## Step 1 — host binding §4.2 (done)
 
