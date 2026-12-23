@@ -1,11 +1,18 @@
 # PHP engine status
 
-Implements ztml spec **0.1.0**. Suite: 461 cases in 34 groups.
+**In transition from 0.1.0 to 0.3.0-draft.** Slices 1–6 (spec 0.1.0) are complete:
+all 461 original cases pass, plus the beyond-suite engine tests. `main` (spec
+0.3.0-draft, 907 cases in 43 groups) has been merged into `php` with no conflicts.
+The 0.3.0-draft audit is written in `php/GAPS.md` ("Audit of 0.3.0-draft").
 
-**All 461 conformance cases pass. Slices 1–6 are complete and committed.** The
-beyond-suite engine tests (host binding, re-render, random input) also pass.
-Blocks, slots, layouts and JSON script directives are version 0.2.0 and are
-deliberately not implemented.
+Current suite: **533 passed, 374 failed (907 cases)**. The failures are the
+0.2.0/0.3.0 features not yet implemented (app, assign, fill, fragment, json-merge,
+json-script, layout, render, slot, snippet — slices 7–9) plus a few settled-rule
+fixes in groups the engine already supports (statement-comment, directive, and the
+non-default props cases), which are step 4.
+
+**Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
+suite run after each. H5 is handled with the merged spec (step 4).
 
 **The slice 1–6 review (`ztml-php-review.md`) has been applied in full**, in the
 order it gave: F1 (security) first, then E, B, C, the rest of F, A, and the

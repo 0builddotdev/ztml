@@ -149,3 +149,82 @@ For now (review A3): Reading A. Outside a string literal the unsupported
 reference is kept as a character the expression lexer rejects at the `&`
 position, so neighbors never join. Inside a string it stays a `syntax-error` at
 the opening quote.
+
+## Audit of 0.3.0-draft
+
+Second-reader audit of `git diff v0.2.0 main -- SPEC.md CHANGELOG.md` (the
+0.3.0-draft changes), as SPEC.md §2 asks. Verdict on each "Settled" rule: is it
+the best reading or merely one that is easy for an engine, is it clear enough to
+build from, and does it close what I reported? I agree with all nine; notes and
+one observation follow. None of my reported gaps is left open.
+
+1. **Form feed isn't whitespace in a statement comment (§5.3).** Best reading.
+   §5.3 used "whitespace" three times; the "only whitespace may precede @props"
+   rule already named a set without FF, so excluding FF everywhere in §5.3 makes
+   the section self-consistent. Clear: "a comment with one before the `@` is an
+   ordinary comment" is directly buildable. Closes **G3** (Reading B). Observation,
+   not disagreement: this is a deliberate narrowing relative to §6 (whose HTML
+   whitespace includes FF); the spec now says so explicitly, which is what was
+   missing. The PHP engine must switch its §5.3 whitespace set to space/tab/CR/LF.
+
+2. **An unclosed string doesn't hide an earlier error (§4.5).** Best reading — it
+   is just §3's earliest-position rule applied inside an unclosed interpolation.
+   Clear, with a worked example (`{{ usr" }}` → `undeclared-variable`). Closes
+   **A1** (Reading A). The engine already does this.
+
+3. **`{{` where it isn't allowed is always `invalid-interpolation` (§6.3).** Best
+   reading: place is decided before content, so what follows the `{{` is
+   irrelevant. Clear ("even if the interpolation is unclosed or has a mistake in
+   it"). Closes **A2** (Reading A). The engine already does this, and it does not
+   conflict with H3 (an *allowed* place with a broken/unclosed expression is a
+   `syntax-error`, not a place error).
+
+4. **Unsupported reference outside a string is `syntax-error` at its `&` (§6.4).**
+   Best reading: consistent with "a decoded character has the position of its
+   `&`" and with the reference being a token that doesn't fit rather than
+   vanishing. Clear. Closes **A3** (Reading A). The engine already does this.
+
+5. **`syntax-error` in an argument beats `unknown-filter` (§5.4).** Best reading —
+   it generalizes the existing `wrong-arity` rule and follows §3. Clear ("Both are
+   checked only once all arguments have been parsed"). Extends **H4** to
+   `unknown-filter`. The engine already does this (per-filter argument span).
+
+6. **`@props1` / `@props_x` are unknown statements (§5.3).** Best reading: the
+   name is a whole `word` (§5.4), consistent with tokenization everywhere else;
+   reading only letters would misread `@props1` as `@props`. Clear. New fix needed
+   in the PHP engine (it currently reads letters only). No earlier gap — this is a
+   newly settled ambiguity.
+
+7. **Error inside a special element doesn't hide an unclosed directive (§5.2).**
+   Best reading — §3 earliest-position; the directive's `<` always precedes the
+   special element inside it. The qualifier "that has its end tag" is the load-
+   bearing part and is clear enough: a special element *without* its end tag is a
+   break-off and still suppresses the check. Closes **H2b**. The engine already
+   does this (`breakOff`).
+
+8. **Wrong place in a chain is `invalid-directive` even with a missing value
+   (§5.2).** Best reading: placement doesn't depend on the expression, so it is
+   checked before `=`/value, like the combination rules. Clear. New fix needed in
+   the PHP engine (`<b data-zt-elsif></b>` must be `invalid-directive`, not
+   `syntax-error`). No earlier gap.
+
+9. **Rejected data isn't a template error; depth may be limited (§4.1).** Best
+   reading: data is outside the §3 template-error surface. Clear ("How it is
+   reported is up to the implementation", "must document its limit"). Closes
+   **G1** and **G2**. The added "also in keys" for unpaired surrogates is clear;
+   the engine's decoder/host binding must reject them in keys too (to verify).
+
+**Other wording changes (not "Settled").** §5.3 `@props` now says "only whitespace
+and `@layout` may precede it" and "Whether something else before it has any output
+doesn't matter: `{{ nil }}` isn't allowed either" — this confirms **G5** (Reading
+A, compile-time, data-independent). §6.1 now writes `<![CDATA[` "in upper case
+only, as in HTML", which explicitly settles **G4** (Reading A). Both match what the
+engine already does.
+
+**Still open:** none of G1–G5 or A1–A3. G4, previously left as a reading because
+0.1.0 was frozen, is now explicit in the spec text.
+
+**Disagreements:** none. Every settled rule is the reading I would choose, and each
+is now stated clearly enough to implement without guessing. The only judgment call
+is #1 (excluding FF), which is a reasonable policy choice now made explicit rather
+than a forced consequence of §6; I note it but do not object.
