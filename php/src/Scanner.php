@@ -49,6 +49,14 @@ final class Scanner
     private ?array $props = null;
     /** Offset of an ordinary comment that never closed (§5.6 file-run-into), or null. */
     private ?int $unclosedCommentOff = null;
+    /**
+     * Open elements as written in the file (§5.2), for the §6.2 rules about
+     * markup browsers read differently. A start tag pushes (unless void or
+     * self-closing); an end tag pops to the nearest matching name. This is the
+     * raw tag stack, not the directive tree: the rules look only at the file.
+     * @var list<string>
+     */
+    private array $openStack = [];
 
     public function __construct(private readonly Source $src)
     {
@@ -136,6 +144,72 @@ final class Scanner
             }
         }
         return $this->n;
+    }
+
+    // ---- Markup browsers read differently (§6.2) ---------------------------
+
+    /** Push an open element (a readable, non-void, non-self-closing start tag). */
+    private function pushOpen(string $lname): void
+    {
+        $this->openStack[] = $lname;
+    }
+
+    /** Pop to the nearest matching open element; a stray end tag pops nothing. */
+    private function popTo(string $lname): void
+    {
+        for ($k = count($this->openStack) - 1; $k >= 0; $k--) {
+            if ($this->openStack[$k] === $lname) {
+                while (count($this->openStack) > $k) {
+                    array_pop($this->openStack);
+                }
+                return;
+            }
+        }
+    }
+
+    private function noscriptOpen(): bool
+    {
+        return in_array('noscript', $this->openStack, true);
+    }
+
+    /** The innermost open svg/math/foreignObject is svg or math (foreignObject
+     *  resets to the HTML content model, so the rule does not apply inside it). */
+    private function inSvgMath(): bool
+    {
+        for ($k = count($this->openStack) - 1; $k >= 0; $k--) {
+            $e = $this->openStack[$k];
+            if ($e === 'svg' || $e === 'math') {
+                return true;
+            }
+            if ($e === 'foreignobject') {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * First `</noscript` (ASCII case-insensitive) followed by whitespace, / or >
+     * in [$from, $end), or -1. The following character may sit just past $end
+     * (the `>` that ends an unquoted value or a declaration), so it is bounded
+     * by the file, not by $end. With JavaScript on a browser ends <noscript>
+     * there, so markup that looks like text here could run (§6.2).
+     */
+    private function findNoscriptEnd(int $from, int $end): int
+    {
+        for ($j = $from; $j < $end; $j++) {
+            if ($this->s[$j] !== '<' || $j + 10 >= $this->n || $this->s[$j + 1] !== '/') {
+                continue;
+            }
+            if (strtolower(substr($this->s, $j, 10)) !== '</noscript') {
+                continue;
+            }
+            $c = $this->s[$j + 10];
+            if (self::ws($c) || $c === '/' || $c === '>') {
+                return $j;
+            }
+        }
+        return -1;
     }
 
     // ---- Text and interpolations -----------------------------------------
@@ -359,6 +433,12 @@ final class Scanner
             $this->abort('syntax-error', $start, 'declaration without ">"');
             return;
         }
+        if ($this->noscriptOpen()) {
+            $off = $this->findNoscriptEnd($start, $j);
+            if ($off >= 0) {
+                $this->err('syntax-error', $off, '</noscript inside a declaration in <noscript>');
+            }
+        }
         $this->tokens[] = ['kind' => 'decl', 'start' => $start, 'end' => $j + 1];
         $this->outputSeen = true;
         $this->i = $j + 1;
@@ -403,6 +483,15 @@ final class Scanner
         }
 
         $isStatement = $this->firstNonWs($content) === '@';
+
+        // §6.2: </noscript in an ordinary comment inside an open <noscript>.
+        // Statement comments are not output, so they are exempt.
+        if (!$isStatement && $this->noscriptOpen()) {
+            $off = $this->findNoscriptEnd($after, $delimStart);
+            if ($off >= 0) {
+                $this->err('syntax-error', $off, '</noscript inside a comment in <noscript>');
+            }
+        }
 
         // A statement comment directly after a "<" could turn it into a tag (§5.3).
         if ($isStatement && $start > 0 && $this->s[$start - 1] === '<') {
@@ -600,6 +689,7 @@ final class Scanner
         $this->i++;
         $this->tokens[] = ['kind' => 'end', 'name' => $name, 'start' => $start, 'end' => $this->i];
         $this->outputSeen = true;
+        $this->popTo(strtolower($name));
     }
 
     private function startTag(): void
@@ -757,6 +847,16 @@ final class Scanner
                     'valueStart' => $valueStart, 'valueEnd' => $valueEnd,
                     'quote' => $quote,
                 ];
+                // §6.2: </noscript in a non-directive attribute value inside an
+                // open <noscript> would end the element in a browser. Directive
+                // values are not output, so they are exempt.
+                if ($hasEquals && $valueStart >= 0 && $valueEnd > $valueStart
+                    && !str_starts_with(strtolower($aName), 'data-zt-') && $this->noscriptOpen()) {
+                    $off = $this->findNoscriptEnd($valueStart, $valueEnd);
+                    if ($off >= 0) {
+                        $this->err('syntax-error', $off, '</noscript inside an attribute value in <noscript>');
+                    }
+                }
                 // Collect after the attribute is recorded, so a broken value
                 // still leaves its metadata for the §8 checks (review F2/A2).
                 // A broken interpolation does not abort the tag itself (A1e).
@@ -791,6 +891,9 @@ final class Scanner
             'slashOff' => $lastSlash,
         ];
         $this->outputSeen = true;
+        if ($readable && !$selfClose && !in_array($lname, self::VOID, true)) {
+            $this->pushOpen($lname);
+        }
 
         if ($special !== null && !$this->aborted) {
             $jsonScript = false;
@@ -857,21 +960,39 @@ final class Scanner
             $this->abort('syntax-error', $tagStart, 'special element without a matching end tag');
             return -1;
         }
+        // §6.2: </noscript in special content inside an open <noscript> would end
+        // the element in a browser (with JavaScript on its content is raw text).
+        if ($this->noscriptOpen()) {
+            $off = $this->findNoscriptEnd($contentStart, $endTagStart);
+            if ($off >= 0) {
+                $this->err('syntax-error', $off, '</noscript inside special content in <noscript>');
+            }
+        }
         if ($kind === 'raw') {
             $bad = false;
-            // A JSON script's body is checked by the §7.2 parser instead, which
-            // finds the earliest of the JSON mistakes and the {{ / <!-- errors.
-            if (!$jsonScript) {
+            // §6.2: in <svg>/<math> the raw text elements are not special, so a
+            // browser reads their content as real tags: any markup start is an
+            // error. A JSON script's body is otherwise checked by the §7.2 parser,
+            // which finds the earliest of the JSON mistakes and the {{ / <!-- errors.
+            $svgMath = $this->inSvgMath();
+            if ($svgMath || !$jsonScript) {
                 for ($j = $contentStart; $j < $endTagStart; $j++) {
-                    if (substr($this->s, $j, 4) === '<!--') {
-                        $this->err('syntax-error', $j, '<!-- inside raw text');
+                    if ($svgMath && $this->markupStart($j)) {
+                        $this->err('syntax-error', $j, 'markup inside raw text in <svg>/<math>');
                         $bad = true;
                         break;
                     }
-                    if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
-                        $this->err('invalid-interpolation', $j, '{{ }} inside raw text');
-                        $bad = true;
-                        break;
+                    if (!$jsonScript) {
+                        if (substr($this->s, $j, 4) === '<!--') {
+                            $this->err('syntax-error', $j, '<!-- inside raw text');
+                            $bad = true;
+                            break;
+                        }
+                        if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
+                            $this->err('invalid-interpolation', $j, '{{ }} inside raw text');
+                            $bad = true;
+                            break;
+                        }
                     }
                 }
             }

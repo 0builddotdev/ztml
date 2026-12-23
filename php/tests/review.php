@@ -450,6 +450,40 @@ checkFiles('M3 unconditional self-render hits the depth limit', '<p data-zt-rend
 checkFiles('M3 error in the page carries the page path', '{{ x }}',
     [], null, 'undeclared-variable 1:4 pages/home', 'pages/home', ['pages/home']);
 
+// ---- §6.2 markup browsers read differently (0.3.0-draft, security) ---------
+
+// The two examples from §6.2: markup that looks like text here runs in a browser.
+checkCase('6.2 noscript style end', '<noscript><style>a::after { content: "</noscript><script>" }</style></noscript>',
+    [], 'strict', null, 'syntax-error 1:39');
+checkCase('6.2 svg style markup', '<svg><style>a::after { content: "<img src=x onerror=run()>" }</style></svg>',
+    [], 'strict', null, 'syntax-error 1:34');
+// Special content of both kinds counts inside <noscript>.
+checkCase('6.2 noscript title content', '<noscript><title></noscript></title>',
+    [], 'strict', null, 'syntax-error 1:18');
+// noscript's own start-tag attribute is not inside an open noscript yet.
+checkCase('6.2 noscript own attribute is safe', '<noscript title="</noscript>">x</noscript>',
+    [], 'strict', '<noscript title="</noscript>">x</noscript>', null);
+// Case-insensitive; a directive value is exempt (not output).
+checkCase('6.2 noscript case-insensitive', '<noscript><p title="</NOSCRIPT>">x</p></noscript>',
+    [], 'strict', null, 'syntax-error 1:21');
+checkCase('6.2 noscript directive value exempt', '<noscript><p data-zt-if="\'</noscript>\' != nil">x</p></noscript>',
+    [], 'strict', '<noscript><p>x</p></noscript>', null);
+// </noscript must be followed by whitespace, / or >; a letter is a different name.
+checkCase('6.2 noscript plural is safe', '<noscript><style>"</noscripts>"</style></noscript>',
+    [], 'strict', '<noscript><style>"</noscripts>"</style></noscript>', null);
+// Once noscript is closed the rule no longer applies.
+checkCase('6.2 after noscript closes', '<noscript>x</noscript><style>"</noscript>"</style>',
+    [], 'strict', '<noscript>x</noscript><style>"</noscript>"</style>', null);
+// foreignObject resets the svg/math context; a nested svg re-applies it.
+checkCase('6.2 foreignObject resets svg', '<svg><foreignObject><style>"<b>"</style></foreignObject></svg>',
+    [], 'strict', '<svg><foreignObject><style>"<b>"</style></foreignObject></svg>', null);
+checkCase('6.2 svg inside foreignObject', '<svg><foreignObject><svg><style>"<b>"</style></svg></foreignObject></svg>',
+    [], 'strict', null, 'syntax-error 1:34');
+// In svg/math raw content, < followed by space or a quote is not markup.
+checkCase('6.2 svg less-than space/quote safe', '<svg><style>a < b { c: "< 1" }</style></svg>',
+    [], 'strict', '<svg><style>a < b { c: "< 1" }</style></svg>', null);
+
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

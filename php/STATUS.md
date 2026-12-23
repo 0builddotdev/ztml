@@ -33,6 +33,35 @@ After step 1: suite **920 passed, 133 failed (1053)** — no previously passing 
 changed; engine **121/121**; review **117/117**. The 133 failures are the new
 §6.2 / once / push / stack rules (steps 2–4).
 
+## Step 2 — markup browsers read differently §6.2 (done)
+
+The scanner now keeps the file's open-element stack (`openStack`: a readable,
+non-void, non-self-closing start tag pushes; an end tag pops to the nearest match)
+and applies the two §6.2 security rules, which look only at the file itself:
+
+- **`<noscript>`:** `</noscript` (ASCII case-insensitive) followed by whitespace,
+  `/` or `>` is a `syntax-error` at its `<` when it stands in a non-directive
+  attribute value (quoted or unquoted), the content of a special element (raw text
+  *and* text-only), or an ordinary comment or declaration — while a `noscript` is
+  open. Directive values and statement comments are exempt (not output). Applies
+  to the text as written, also inside `{{ }}`. noscript's own start-tag attributes
+  are not "inside an open noscript" yet, so they are safe.
+- **`<svg>`/`<math>`:** in a raw text element whose innermost open
+  svg/math/foreignObject is svg or math (foreignObject resets to HTML), any markup
+  start (`<` + letter, `/`, `!` or `?`) in its content is a `syntax-error` at the
+  `<`. Coexists with the raw-text `{{`/`<!--` checks; earliest position wins.
+
+Groups `noscript` 13/13 and `html` 36/36. The §6.2 examples and edge cases
+(text-only content, own attribute, case, directive exemption, plural name, closed
+noscript, foreignObject reset, nested svg, `<`+space/quote) are regression tests in
+`php/tests/review.php` (117 → **128**).
+
+After step 2: suite **932 passed, 121 failed (1053)** — no previously passing case
+changed; engine **121/121**; review **128/128**. The 121 failures are the new
+once / push / stack rules (steps 3–4).
+
+
+
 
 
 **Complete for spec 0.3.0-draft at commit `4a88624`.** Slices 1–9 are done and
