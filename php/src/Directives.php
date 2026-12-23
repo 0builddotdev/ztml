@@ -39,7 +39,7 @@ final class Directives
             }
             $kind = substr($lower, strlen('data-zt-'));
             if (!in_array($kind, ['if', 'elsif', 'else', 'unless', 'for', 'class', 'html',
-                'fragment', 'snippet', 'render', 'slot', 'fill', 'json', 'json-merge'], true)) {
+                'fragment', 'snippet', 'render', 'slot', 'fill', 'json', 'json-merge', 'once'], true)) {
                 continue; // unknown-directive already reported by the scanner (§6.2)
             }
             $raw[] = ['kind' => $kind, 'attr' => $attr, 'target' => null];
@@ -58,6 +58,7 @@ final class Directives
         $seenClass = false;
         $seenContent = null; // at most one of html/render/slot (§5.2)
         $seenBlock = null;   // at most one of fragment/snippet/fill (§5.2)
+        $seenOnce = false;   // data-zt-once (§5.7)
         $staticNames = [];
         $staticClassCount = 0;
         foreach ($attrs as $attr) {
@@ -128,6 +129,9 @@ final class Directives
                 if ($seenContent !== null) {
                     $errors[] = self::err('invalid-directive', $nameOff, 'more than one content directive');
                 }
+                if ($kind === 'slot' && $seenOnce) {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'once with slot');
+                }
                 $seenContent = $kind;
             } elseif ($kind === 'json' || $kind === 'json-merge') {
                 // A JSON script must be a <script> with exactly one allowed type
@@ -148,7 +152,18 @@ final class Directives
                 if (($kind === 'snippet' || $kind === 'fill') && $seenControl !== []) {
                     $errors[] = self::err('invalid-directive', $nameOff, $kind . ' with a control-flow directive');
                 }
+                if ($seenOnce) {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'once with ' . $kind);
+                }
                 $seenBlock = $kind;
+            } elseif ($kind === 'once') {
+                // once conflicts with fragment/snippet/fill/slot and a repeated
+                // once (§5.2, §5.7); it may combine with control-flow, class,
+                // bind, html, render and json. Reported at the later directive.
+                if ($seenOnce || $seenBlock !== null || $seenContent === 'slot') {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'conflicting once directive');
+                }
+                $seenOnce = true;
             }
         }
 
@@ -383,6 +398,17 @@ final class Directives
                     'inputs' => $parsed['inputs'] ?? []];
                 continue;
             }
+            if ($kind === 'once') {
+                // A once key is a single block_name (§5.7); no expression, no scope.
+                $r = Blocks::parseOnce($chars, $offs, $ve);
+                foreach ($r['errors'] as $e) {
+                    $errors[] = $e;
+                }
+                $dirs[] = ['kind' => 'once', 'attr' => $attr, 'target' => null, 'expr' => null,
+                    'exprOff' => $nameOff, 'clause' => null,
+                    'onceKey' => $r['name'], 'onceKeyOff' => $r['nameOff']];
+                continue;
+            }
             $expr = new Expr($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
             $r = $expr->parse();
             foreach ($r['errors'] as $e) {
@@ -482,6 +508,10 @@ final class Directives
             $dir['fillName'] = null;
             $dir['fillNameOff'] = $nameOff;
             $dir['inputs'] = [];
+        }
+        if ($kind === 'once') {
+            $dir['onceKey'] = null;
+            $dir['onceKeyOff'] = $nameOff;
         }
         return $dir;
     }

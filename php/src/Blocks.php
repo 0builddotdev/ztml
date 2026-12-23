@@ -160,6 +160,26 @@ final class Blocks
     }
 
     /**
+     * Parse a data-zt-once value (§5.7): a single block_name, nothing else. The
+     * key is case-sensitive and shared by all files; surrounding whitespace is
+     * skipped. A missing/invalid name or anything after it is a syntax-error.
+     *
+     * @return array{name: ?string, nameOff: int, errors: list<array>}
+     */
+    public static function parseOnce(array $chars, array $offs, int $valueEnd): array
+    {
+        [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
+        $errors = $err !== null ? [$err] : [];
+        if ($err === null) {
+            $i = self::skipWs($chars, $i);
+            if ($i < count($chars)) {
+                $errors[] = self::err('syntax-error', $offs[$i], 'a once key is a single block name');
+            }
+        }
+        return ['name' => $name, 'nameOff' => $nameOff, 'errors' => $errors];
+    }
+
+    /**
      * Parse an @layout value (§5.3): a string target (path, optionally path#block)
      * then arguments. A name without quotes is a syntax-error. The arguments see
      * the names declared before the @layout.

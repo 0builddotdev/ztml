@@ -924,7 +924,8 @@ final class Scanner
         }
         return !in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
             'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
-            'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge'], true);
+            'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge',
+            'data-zt-once'], true);
     }
 
     /** Find {{ }} inside a quoted attribute value (§6.3 allows them there). */

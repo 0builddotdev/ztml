@@ -60,6 +60,34 @@ After step 2: suite **932 passed, 121 failed (1053)** — no previously passing 
 changed; engine **121/121**; review **128/128**. The 121 failures are the new
 once / push / stack rules (steps 3–4).
 
+## Step 3 — `data-zt-once` §5.7 / §5.2 (done)
+
+Registered `data-zt-once` (Scanner, TreeBuilder `isDirectiveToken`, Directives).
+Its value is a single `block_name` (`Blocks::parseOnce`, trimmed, case-sensitive);
+empty/invalid/unquoted/no-value/`{{`/more-than-a-key errors mirror the other
+name directives. Combination checks (§5.2): once conflicts with
+fragment/snippet/fill/slot and a repeated once (reported at the later directive);
+it combines with control-flow, class, bind, html, render and json.
+
+Rendering (§5.2 evaluation step 3, after the loop and condition): the Renderer
+keeps a per-render `onceUsed` key set (a new Renderer is made for each host render
+of a template or block, so nothing stays in the template). In `renderElementBody`,
+a used key removes the element's unit and evaluates nothing on it or in it; the
+first render marks the key (even with empty output). Because the check sits after
+the condition/loop and inside the branch body, a skipped element's branch still
+counts as taken, so a following `elsif`/`else` is not rendered; in a loop only the
+first passing iteration renders. Compile errors in a repeated element are still
+reported (compile is data-independent).
+
+Group `once` 38/38. Engine tests added for per-render freshness (re-render), marking
+on empty output, skipped evaluation, and across-files sharing (121 → **125**).
+
+After step 3: suite **970 passed, 83 failed (1053)** — no previously passing case
+changed; engine **125/125**; review **128/128**. The 83 failures are the new
+push / stack rules (step 4).
+
+
+
 
 
 

@@ -556,6 +556,29 @@ $mergeT = Ztml::compile('<!-- @props xs --><script data-zt-for="x in xs" type="a
 $mergeOut = $mergeT->render(Json::decode('{"xs":[{"a":{"b":1}},{"a":{"c":2,"k":null}}]}'));
 check($mergeOut === '<script type="application/json">{"a":{"k":0,"b":1}}</script><script type="application/json">{"a":{"c":2}}</script>', 'merge loop starts fresh');
 
+// ---- data-zt-once (§5.7): per-render freshness, marking ---------------------
+
+// "Once" is once per host render: a second render of the same compiled template
+// starts with no keys used (nothing stays in the template).
+$onceT = Ztml::compile('<!-- @props x --><b data-zt-once="a">{{ x }}</b><b data-zt-once="a">skip</b>');
+$o1 = $onceT->render(Json::decode('{"x":1}'));
+$o2 = $onceT->render(Json::decode('{"x":2}'));
+$o1b = $onceT->render(Json::decode('{"x":1}'));
+check($o1 === '<b>1</b>' && $o2 === '<b>2</b>' && $o1b === '<b>1</b>', 'once resets each render', var_export([$o1, $o2, $o1b], true));
+// The first render marks the key even when the element outputs nothing.
+$onceEmpty = Ztml::compile('<b data-zt-once="a"></b><b data-zt-once="a">x</b>');
+check($onceEmpty->render(new ZtmlMap()) === '<b></b>', 'once marks on empty output');
+// A skipped once element evaluates nothing on it or in it (no missing-value).
+$onceSkip = Ztml::compile('<!-- @props m --><b data-zt-once="a">1</b><b data-zt-once="a" title="{{ m.x }}">{{ m.y }}</b>');
+check($onceSkip->render(Json::decode('{"m":{}}')) === '<b>1</b>', 'once skipped evaluates nothing');
+// The key is shared by all files in one render; a second render starts fresh.
+$onceFiles = ['part' => '<b data-zt-once="a">p</b>'];
+$onceFileT = Ztml::compile('<b data-zt-once="a">e</b><template data-zt-render="\'part\'"></template>', [], fn($p) => $onceFiles[$p] ?? null);
+$of1 = $onceFileT->render(new ZtmlMap());
+$of2 = $onceFileT->render(new ZtmlMap());
+check($of1 === '<b>e</b>' && $of2 === '<b>e</b>', 'once across files, fresh per render', var_export([$of1, $of2], true));
+
+
 // ---- Re-render one compiled template (blocks + files + $app) twice --------
 
 $comboFiles = ['row' => '<!-- @props n --><li>{{ n }}:{{ $app.tag }}</li>'];

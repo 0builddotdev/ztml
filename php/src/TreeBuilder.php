@@ -366,6 +366,7 @@ final class TreeBuilder
         $fillDir = null;
         $jsonDir = null;
         $mergeDir = null;
+        $onceDir = null;
         foreach ($dirs as $d) {
             if (($d['kind'] === 'fragment' || $d['kind'] === 'snippet') && $blockDir === null) {
                 $blockDir = $d;
@@ -384,6 +385,9 @@ final class TreeBuilder
             }
             if ($d['kind'] === 'json-merge' && $mergeDir === null) {
                 $mergeDir = $d;
+            }
+            if ($d['kind'] === 'once' && $onceDir === null) {
+                $onceDir = $d;
             }
         }
 
@@ -503,6 +507,7 @@ final class TreeBuilder
         $node['jsonDir'] = $jsonDir;
         $node['mergeDir'] = $mergeDir;
         $node['mergeBody'] = $mergeBody;
+        $node['onceKey'] = $onceDir !== null ? $onceDir['onceKey'] : null;
         return $node;
     }
 
@@ -1392,7 +1397,8 @@ final class TreeBuilder
             }
             if (in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
                 'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
-                'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge'], true)) {
+                'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge',
+                'data-zt-once'], true)) {
                 return true;
             }
         }

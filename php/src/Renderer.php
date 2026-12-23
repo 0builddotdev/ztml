@@ -16,6 +16,9 @@ final class Renderer
     private array $currentFile;
     /** Number of data-zt-render/@layout calls running inside each other (§5.6). */
     private int $depth = 0;
+    /** data-zt-once keys already rendered in this host render (§5.7). Fresh per
+     *  render: a new Renderer is made for each render of a template or block. */
+    private array $onceUsed = [];
     /** The caller of the block/file being rendered: its fills, content and scope
      *  (§5.6 Slots). Null for a host render or an in-place fragment. */
     private ?array $caller = null;
@@ -493,6 +496,16 @@ final class Renderer
      */
     private function renderElementBody(array $node, array $scope): string
     {
+        // §5.7 once (evaluation step 3, after the loop and condition): a key used
+        // before removes this element's unit and evaluates nothing on it or in it.
+        // Its branch still counts as taken, so a following elsif/else is skipped.
+        $onceKey = $node['onceKey'] ?? null;
+        if ($onceKey !== null) {
+            if (isset($this->onceUsed[$onceKey])) {
+                return '';
+            }
+            $this->onceUsed[$onceKey] = true;
+        }
         $bd = $node['blockDir'];
         if ($bd !== null) {
             // A snippet outputs nothing where it is written (§5.6).
