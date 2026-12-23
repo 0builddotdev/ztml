@@ -35,7 +35,7 @@ func (c *compiler) jsonScript(e element, script *jsonScript) error {
 	t := c.tokens[content]
 	var mistake *jsonError
 	if script.merge {
-		script.body, mistake = parseJSONObject(c.src[t.start:t.end])
+		script.body, mistake = parseJSONObject(c.src[t.start:t.end], maxNesting)
 	} else if pos := c.skip(t.start, htmlSpace); pos < t.end {
 		mistake = &jsonError{pos - t.start, "a script with data-zt-json has to be empty"}
 	}

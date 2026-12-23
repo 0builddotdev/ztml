@@ -62,7 +62,7 @@ the data. Compile errors are reported before any rendering starts.
 | `syntax-error` | compile | First character of the offending token (including a closing `-->`, `}}`, quote, `)`, `]` or `}` encountered where another token was expected; for an invalid or unclosed string, number, comment or interpolation, its opening quote, first character, `<!--` or `{{`). For directives, HTML and JSON scripts, the position given in §5.2, §6 and §7.2. | A directive, statement comment, expression, HTML tag or JSON script violates the syntax (§5.2, §5.3, §5.4, §6, §7.2) |
 | `invalid-interpolation` | compile | The `{{` | `{{ }}` is used where it isn't allowed or where its value can't be written safely (§5.2, §6, §8) |
 | `unknown-directive` | compile | First character of the attribute name | An attribute name starts with `data-zt-` but isn't a directive (§5.2, §6.2) |
-| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §5.7, §7.2, §8). A `data-zt-stack` inside a running `data-zt-push` is a render error with this code. |
+| `invalid-directive` | compile | First character of the offending attribute name | A directive is repeated, conflicts with another attribute or directive on the same element, or isn't valid on its element or in its position (§5.2, §5.7, §6.2, §7.2, §8). A `data-zt-stack` inside a running `data-zt-push` is a render error with this code. |
 | `invalid-props` | compile | The `@` of the offending `@props` | `@props` appears after output or `@assign`, or a file has more than one `@props` (§5.3) |
 | `invalid-layout` | compile | The `@` of the offending `@layout` | `@layout` appears after output, or a file has more than one `@layout` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | A list of inputs has the same name more than once (§5.3, §5.6), a file has two blocks with the same name, or a slot is filled twice (§5.6) |
@@ -127,7 +127,8 @@ In a conformance test, `data.json` is the render context.
   surrogate escapes (`\uD800`..`\uDFFF`), also in keys.
 - Data that is rejected isn't one of the errors in §3, which are only about
   templates. How it is reported is up to the implementation. An implementation may
-  also reject data that is nested too deeply, and must document its limit.
+  also reject data that is nested too deeply, and must document its limit. Deep
+  nesting must never crash it, also in JSON text.
 - Map order is observable, so a `data.json` decoder must preserve it. Common
   decoders don't: Go's `map[string]any` loses the order, and JavaScript objects
   move integer-like keys to the front. If a map or JSON object sets a key that
@@ -146,8 +147,8 @@ These rules hold for every host:
   streams and channels, and objects whose fields are all hidden. As in §4.1, it isn't a
   template error.
 - **An integer outside ±(2^53 - 1) is an error**, because the nearest double can be
-  another integer, and so another ID. Pass it as a string. In JSON text, such numbers are
-  rounded (§4.1).
+  another integer, and so another ID. Pass it as a string. This includes types for large
+  integers, such as Go's `big.Int`. In JSON text, such numbers are rounded (§4.1).
 - **A date with a time** has the form `2026-12-23T18:30:00+08:00`: whole seconds (a
   fraction is dropped), in the time zone of the value, and `+00:00` for UTC. A year
   outside 0000 to 9999 is an error.
@@ -155,7 +156,7 @@ These rules hold for every host:
 
 | Host | Mapping |
 |---|---|
-| Go | Struct → map: exported fields in field order, named by the `zt` tag, else the `json` tag, else the field. Options such as `omitempty` have no effect, and `-` leaves the field out. Fields of embedded structs are included as in `encoding/json`, and are `nil` if the embedded pointer is. Slice or array → list; a nil slice is `[]`. Go map → map with sorted keys; a nil map is `{}`. `time.Time` → date with a time. Other types with `MarshalJSON` or `MarshalText` → its result, also if the method needs a pointer. A struct that only has it from an embedded type is an error, unless that is its only field. Nil pointer or interface → `nil`. `[]byte` is an error. |
+| Go | Struct → map: exported fields in field order, named by the `zt` tag, else the `json` tag, else the field. Options such as `omitempty` have no effect, and `-` leaves the field out. Fields of embedded structs are included as in `encoding/json`, and are `nil` if the embedded pointer is. Slice or array → list; a nil slice is `[]`. Go map → map with sorted keys; a nil map is `{}`. `time.Time` → date with a time. `big.Int` → an integer. `json.Number` → a number, and an integer if it has only digits and a sign. Other types with `MarshalJSON` or `MarshalText` → its result, also if the method needs a pointer. A struct that only has it from an embedded type is an error, unless that is its only field. Nil pointer or interface → `nil`. `[]byte` is an error. |
 | PHP | Array for which `array_is_list` is true → list; any other array → map. `DateTimeInterface` → date with a time. `JsonSerializable` → its result. Backed enum → its value; any other enum is an error. Other `Traversable` is an error. Other object → map of its public properties; without any, it is an error unless it is a `stdClass`. A typed public property without a value is an error. If a value fits several of these, the first one in this list counts. |
 | JS/TS | Plain objects, arrays and primitives map directly. `Date` → date with a time, in UTC. `undefined` → `nil`. Other object with `toJSON` → its result. |
 
@@ -389,26 +390,27 @@ not. Any other attribute name that starts with `data-zt-` is an
 - **Self-closing tags in `<svg>` and `<math>`:** a start tag with `/` directly
   before `>` (outside an attribute value) closes itself, and has no content or
   end tag, if it is `svg` or `math`, or if it is in SVG or MathML. This never applies to
-  `template`, `foreignObject` and the special elements of §6.2.
+  `template`, `foreignObject`, `noscript` and the special elements of §6.2.
 - **In SVG or MathML:** an element is in SVG or MathML if the innermost open `svg`, `math`
   or `foreignObject` around it is `svg` or `math`. A `foreignObject` only counts here if
   the innermost open `svg` or `math` around it is `svg`: in `math`, browsers don't know it.
 - **Open elements:** an element is open from its start tag to its end tag.
-  Outside directive elements, where tags don't have to match, an end tag closes
+  Where tags don't have to match (see the next point), an end tag closes
   the innermost open element with its name and everything opened inside that
   element. If there is none, it closes nothing.
 - **Explicit end tags and nesting:** every other directive element, and every
   other non-void, non-self-closing element opened inside a directive element,
-  must have a matching, properly nested end tag:
+  must have a matching, properly nested end tag. The same goes for a `noscript`, `svg` or
+  `math` element and every such element inside it, also without directives (§6.2):
   - On a non-void directive element where `/` doesn't self-close above
     (including `<template>` everywhere), `/` directly before `>` (outside an
     attribute value) is a `syntax-error` at that `/`.
-  - Inside a directive element, an end tag whose name doesn't match the
+  - Inside one of these elements, an end tag whose name doesn't match the
     innermost open element (including an end tag for a void element) is a
     `syntax-error` at the `<` of that end tag.
-  - Reaching the end of the file before a directive element's end tag is a
-    `syntax-error` at the `<` of the earliest unclosed directive element's start
-    tag. This isn't checked if the file has an end tag that doesn't match as
+  - Reaching the end of the file before the end tag of a directive element, `noscript`,
+    `svg` or `math` is a `syntax-error` at the `<` of the start tag of the earliest one
+    that is unclosed. This isn't checked if the file has an end tag that doesn't match as
     above, or a tag, comment, declaration or special element that can't be read
     to its end or breaks a rule for tokens or tags (§5.2, §6.1, §6.2, or `{{` in
     a tag outside a quoted attribute value in §6.3), because the tags after it
@@ -759,6 +761,10 @@ Inside any comma-separated list (`list_lit`, `map_lit`, filter arguments, and
 directive or statement argument lists), each item is a `no_pipe_expr`, so a
 filter chain there must be wrapped in parentheses: `[(x | size), y]`. An
 unparenthesized `|` in a comma list is a `syntax-error` at `|`.
+
+**Nesting:** at most 100 of `(`, `[`, `{` and `not` can be open inside each other in one
+expression, whether they are values, groups, ranges or lookups. One more is a
+`syntax-error` at its first character. A `not` is open until the end of its operand.
 
 #### Lexical tokens
 
@@ -1272,10 +1278,8 @@ error.
 
 #### Where they are allowed
 
-Markup that moves to another place must mean the same there. So `data-zt-push` and
-`data-zt-stack` are an `invalid-directive` error inside an open `noscript` element, and in
-SVG or MathML (§5.2, §6.2). As with `data-zt-render`, this looks only at the file itself. Don't render a file
-with a stack inside one of these elements.
+Markup that moves to another place must mean the same there, so `data-zt-push` and
+`data-zt-stack` can't be used inside `noscript`, `svg` and `math` (§6.2).
 
 #### Stacks that aren't in the output
 
@@ -1298,6 +1302,10 @@ and whitespace.
 In this section, whitespace means TAB, LF, FF, CR and SPACE, "letter" means
 `[A-Za-z]`, and element and attribute names are compared without regard to ASCII
 case.
+
+A byte order mark (U+FEFF) as the first character of a file isn't part of the template. It
+isn't output, and columns are counted without it. Anywhere else, U+FEFF is an ordinary
+character.
 
 ### 6.1 Tokens
 
@@ -1348,7 +1356,8 @@ checked, and the error with the earliest position is reported (§3).
 An attribute whose name starts with `data-zt-` is a directive (§5.2). A name that
 §5.2 doesn't define is an `unknown-directive` error.
 
-Outside directive elements (§5.2), start and end tags don't have to match.
+Start and end tags only have to match in directive elements, `noscript`, `svg` and `math`
+(§5.2).
 
 #### Elements with special content
 
@@ -1357,8 +1366,8 @@ Outside directive elements (§5.2), start and end tags don't have to match.
 | Raw text | `iframe`, `noembed`, `noframes`, `script`, `style`, `xmp` | Output unchanged, except with the directives of §7.2. `<!--` inside it is a `syntax-error` at the `<`. |
 | Text only | `textarea`, `title` | Text, which may contain `{{ }}`. Markup inside it is a `syntax-error` at the `<`. Write `&lt;` instead. |
 
-A start tag of these elements with `/` directly before `>` (outside an attribute
-value) is a `syntax-error` at that `/`. Otherwise, if the start tag has no
+A start tag of these elements, or of `noscript`, with `/` directly before `>` (outside an
+attribute value) is a `syntax-error` at that `/`. Otherwise, for these elements, if the start tag has no
 syntax error, its content ends at the first `</` that is followed by the
 element's name and then whitespace, `/` or `>`; without one, it is a
 `syntax-error` at the `<` of the start tag.
@@ -1366,7 +1375,7 @@ element's name and then whitespace, `/` or `>`; without one, it is a
 #### Content that browsers read differently
 
 In two places, a browser doesn't split the page into tags as this section does. Markup
-that looks like text here could then run there, so it is an error. Both rules look only
+that looks like text here could then run there, so it is an error. These rules look only
 at the file itself and its open elements (§5.2).
 
 - **In `<noscript>`:** with JavaScript on, its content is raw text until the first
@@ -1377,8 +1386,20 @@ at the file itself and its open elements (§5.2).
   because a printed value could complete the end tag: `title="</{{ x }}"`. Write `&lt;`.
   None of this applies to statement comments, or to the values of directives. What `data-zt-html` outputs isn't
   checked here either: its value has to be trusted.
-- **In SVG or MathML (§5.2):** the raw text elements above aren't special there. So a `<` followed by a letter, `/`, `!` or `?` in its content is a `syntax-error`
-  at that `<`.
+- **In `<svg>` and `<math>`:** the raw text elements above aren't special in SVG and
+  MathML. So anywhere inside an open `svg` or `math` element, also in a `foreignObject`, a
+  `<` followed by a letter, `/`, `!` or `?` in the content of such an element is a
+  `syntax-error` at that `<`.
+
+For both, ztml and browsers have to agree on where these elements end. That is why their
+tags must match (§5.2): a browser ignores the `</span>` in `<span><div><svg></span>`, for
+example, and is still in the SVG after it.
+
+Markup from another place isn't checked for the place where it is output. So
+`data-zt-render`, `data-zt-slot`, `data-zt-push` and `data-zt-stack` are an
+`invalid-directive` error on or anywhere inside an open `noscript`, `svg` or `math`
+element, also in a `foreignObject`. To reuse an icon, put its whole `<svg>` in the file or
+snippet.
 
 ```html
 <noscript><style>a::after { content: "</noscript><script>" }</style></noscript>
@@ -1552,7 +1573,8 @@ or a large number gives the result described there. It is checked at compile tim
 - A mistake is a `syntax-error` at the first character of the token that is wrong or
   doesn't fit. For a string that is never closed or has a mistake in it, such as a
   line break, an unknown escape or an unpaired surrogate, that is its opening quote.
-  A number that is too large for a double is a mistake too.
+  A number that is too large for a double is a mistake too, and so is a `{` or `[` inside
+  100 others, counting the one of the body.
 - If the body ends too early, or is empty, it is a `syntax-error` at the `<` of the
   end tag.
 - As in all raw text, `<!--` and `{{` are errors (§6.2, §6.3), also inside a string.
@@ -1637,6 +1659,16 @@ applied to the whole value before HTML escaping. If the scheme is unclear, or
 isn't `http`, `https`, `mailto` or `tel`, the whole attribute value is output as
 `about:invalid#ztml`. This isn't an error, because one bad link in the data
 shouldn't take down the page.
+
+This only stops a scheme from running code. Some URLs load code by themselves, and any
+`https:` address is enough for that. Untrusted data must never decide where these lead:
+
+- `src` of `<script>`, and `href` or `xlink:href` of a `<script>` in SVG
+- `href` of `<base>`, which moves every relative URL in the page
+- `href` of `<link>`, such as for a stylesheet
+
+Data in a path, as in `src="/js/{{ version | url_encode }}.js"`, can't lead to another
+site.
 
 ### 8.4 CSS
 

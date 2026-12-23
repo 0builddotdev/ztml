@@ -155,8 +155,8 @@ func (c *compiler) specialContent(t token) error {
 		return nil
 	}
 	brace := c.nextInterpolation(t.start, t.end)
-	if markup := c.nextMarkup(t.start, t.end); t.tag.inForeign && markup < t.end && (brace < 0 || markup < brace) {
-		return c.fail(markup, SyntaxError, "in SVG and MathML, browsers read this as a tag, also in <"+name+">")
+	if markup := c.nextMarkup(t.start, t.end); t.tag.inGraphic && markup < t.end && (brace < 0 || markup < brace) {
+		return c.fail(markup, SyntaxError, "in <svg> and <math>, browsers can read this as a tag, also in <"+name+">")
 	}
 	comment := strings.Index(c.src[t.start:t.end], "<!--")
 	if comment >= 0 && (brace < 0 || t.start+comment < brace) {
@@ -227,8 +227,16 @@ func wholeLines(src string, start, end int) (unitStart, unitEnd int, alone bool)
 // interpolation parses the {{ }} at start, in text that ends at limit.
 func (c *compiler) interpolation(start, limit int, needsJSON bool) (node, int, error) {
 	from := start + len("{{")
-	text := decode(c.src, from, limit)
-	end, closed := interpolationEnd(text.src, 0)
+	// Decode only as much as it takes to find the }}, because a lot of text can follow.
+	var text source
+	end, closed := 0, false
+	for size := 50; end == len(text.src); size *= 2 {
+		to := min(from+size, limit)
+		text = decode(c.src, from, to)
+		if end, closed = interpolationEnd(text.src, 0); to == limit {
+			break
+		}
+	}
 	if !closed {
 		return node{}, 0, errorAt(c.src, start, SyntaxError, "{{ is never closed")
 	}

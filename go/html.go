@@ -24,9 +24,18 @@ var (
 func endTagPatterns(names ...string) map[string]*regexp.Regexp {
 	patterns := map[string]*regexp.Regexp{}
 	for _, name := range names {
-		patterns[name] = regexp.MustCompile(`(?i)</` + name + `[\t\n\f\r />]`)
+		patterns[name] = endTagPattern(name)
 	}
 	return patterns
+}
+
+// endTagPattern doesn't use (?i), which would also match ſ for an s.
+func endTagPattern(name string) *regexp.Regexp {
+	pattern := "</"
+	for _, ch := range name {
+		pattern += "[" + string(ch) + strings.ToUpper(string(ch)) + "]"
+	}
+	return regexp.MustCompile(pattern + `[\t\n\f\r />]`)
 }
 
 func (c *compiler) fail(offset int, code, message string) error {
@@ -55,12 +64,13 @@ const (
 // directive element. It knows nothing about expressions.
 type scanner struct {
 	*compiler
-	open       []openElement
-	directives int // how many of the open elements have directives
+	open   []openElement
+	strict int // how many of the open elements are strict
 }
 
 type openElement struct {
 	tag       *tag
+	noscript  bool // it is a <noscript> or inside one
 	inForeign bool // its children are SVG or MathML, where <path/> closes itself
 }
 
@@ -81,7 +91,7 @@ func (s *scanner) scan() error {
 		pos = s.tokens[len(s.tokens)-1].end
 	}
 	for _, e := range s.open {
-		if e.tag.isDirective() {
+		if e.tag.isStrict() {
 			return s.fail(e.tag.start, SyntaxError, "<"+e.tag.name+"> has no end tag")
 		}
 	}
@@ -89,7 +99,7 @@ func (s *scanner) scan() error {
 }
 
 func (s *scanner) add(t token) {
-	t.noscript = slices.ContainsFunc(s.open, func(e openElement) bool { return e.tag.name == "noscript" })
+	t.noscript = len(s.open) > 0 && s.open[len(s.open)-1].noscript
 	s.tokens = append(s.tokens, t)
 }
 
@@ -105,7 +115,7 @@ func (s *scanner) inSVG() bool {
 
 // noscriptEnd finds the end tag that a browser with JavaScript sees. For it, the
 // inside of a <noscript> is raw text (SPEC §6.2).
-var noscriptEnd = regexp.MustCompile(`(?i)</noscript[\t\n\f\r />]`)
+var noscriptEnd = endTagPattern("noscript")
 
 // checkNoscript reports a </noscript> in src[from:to], a part of a <noscript> that
 // isn't an end tag here. err is another error in that part, or nil. The first of
@@ -198,19 +208,21 @@ func (s *scanner) endTag(start int) error {
 	return nil
 }
 
-// close matches the end tag at start to an open element. Inside a directive
-// element it has to be the innermost one. Elsewhere, as in ordinary HTML, it may
+// close matches the end tag at start to an open element. Inside a strict element it
+// has to be the innermost one. Elsewhere, as in ordinary HTML, it may
 // leave elements such as <p> unclosed, or match nothing.
 func (s *scanner) close(start int, name string) error {
 	last := len(s.open) - 1
-	if s.directives > 0 {
+	if s.strict > 0 {
 		t := s.open[last].tag
 		if t.name != name {
 			return s.fail(start, SyntaxError, "expected </"+t.name+"> before </"+name+">")
 		}
 		if t.isDirective() {
 			t.endTag = len(s.tokens)
-			s.directives--
+		}
+		if t.isStrict() {
+			s.strict--
 		}
 		s.open = s.open[:last]
 		return nil
@@ -230,7 +242,12 @@ var voidElements = map[string]bool{
 }
 
 func (s *scanner) startTag(start int) error {
-	t := &tag{start: start, inForeign: len(s.open) > 0 && s.open[len(s.open)-1].inForeign}
+	t := &tag{start: start}
+	if len(s.open) > 0 {
+		parent := s.open[len(s.open)-1]
+		t.inForeign = parent.inForeign
+		t.inGraphic = parent.tag.isGraphic()
+	}
 	err := s.scanTag(t)
 	index := len(s.tokens)
 	s.add(token{kind: startTagToken, start: start, end: t.end, tag: t})
@@ -256,17 +273,18 @@ func (s *scanner) startTag(start int) error {
 		}
 	}
 	if t.slash >= 0 {
-		if inForeign && t.name != "template" && special == nil {
+		needsEndTag := special != nil || t.name == "noscript"
+		if inForeign && t.name != "template" && !needsEndTag {
 			t.endTag = index
 			return nil
 		}
-		if t.isDirective() || special != nil {
+		if t.isDirective() || needsEndTag {
 			return s.fail(t.slash, SyntaxError, "<"+t.name+"> needs a separate end tag")
 		}
 	}
-	s.open = append(s.open, openElement{t, inForeign})
-	if t.isDirective() {
-		s.directives++
+	s.open = append(s.open, openElement{t, s.tokens[index].noscript || t.name == "noscript", inForeign})
+	if t.isStrict() {
+		s.strict++
 	}
 	if special != nil {
 		found := special.FindStringIndex(s.src[t.end:])
@@ -287,11 +305,22 @@ type tag struct {
 	nameEnd    int
 	slash      int  // where the / of a final /> is, or -1
 	inForeign  bool // it is SVG or MathML
+	inGraphic  bool // it is somewhere inside an <svg> or <math>, also in a <foreignObject>
 	endTag     int  // for a directive element: the index of its last token
 }
 
 func (t *tag) isDirective() bool {
 	return slices.ContainsFunc(t.attributes, attribute.isDirective)
+}
+
+// isGraphic returns whether what is in t is somewhere inside an <svg> or <math>.
+func (t *tag) isGraphic() bool { return t.inGraphic || t.name == "svg" || t.name == "math" }
+
+// isStrict returns whether t needs an end tag, and so does everything in it. For the
+// ones without directives, ztml and browsers could otherwise disagree about where they
+// end (SPEC §6.2).
+func (t *tag) isStrict() bool {
+	return t.isDirective() || t.name == "noscript" || t.name == "svg" || t.name == "math"
 }
 
 type attribute struct {

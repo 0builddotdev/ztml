@@ -17,6 +17,8 @@ follows. The suite doesn't cover them:
 - What can't be converted, such as a function, is an error that says where it is.
 - An integer outside ±(2^53 - 1) is an error, instead of being rounded.
 - A date with a time has one form, without fractions of a second.
+- Types for large integers, such as Go's `big.Int`, follow the same rule as other integers.
+- Deeply nested data or JSON must never crash the engine (§4.1).
 - Data that contains itself is an error, and Go's nil slices and maps are empty, not `nil`.
 
 New. All of it was an error before:
@@ -44,17 +46,29 @@ Settled:
   (§5.2): `directive/unclosed-before-special-content-error`
 - An element in the wrong place in a chain is an `invalid-directive`, also if its value is
   missing (§5.2): `directive/orphan-elsif-without-value`
+- An expression can be nested 100 levels deep, and so can the JSON in a
+  `data-zt-json-merge` (§5.4, §7.2): `syntax/nesting-*`, `json-merge/nesting-*`
+- A byte order mark at the start of a file is ignored (§6): `*/byte-order-mark*`
 - Data that can't be read isn't a template error, and an engine may limit how deeply
   data is nested (§4.1). The suite doesn't cover this.
 
-Fixed for security. Both need unusual markup in the template itself, and are now a
-`syntax-error` (§6.2):
+Fixed for security. All of them need unusual markup in the template itself, and are now
+errors (§6.2):
 
 - `</noscript` inside a comment, `style` or `script` of a `<noscript>`, and any `<` in an
   attribute value there. A browser ends the element there, so a printed value after it could run as JavaScript:
   `noscript/*`
 - Markup inside a `style`, `script` or other raw text element of an `<svg>` or `<math>`,
   which a browser reads as real tags: `html/svg-*`, `html/math-*`
+- `noscript`, `svg` and `math` elements without properly nested end tags, because browsers
+  can end them somewhere else than ztml: `noscript/closed-by-parent`,
+  `noscript/self-closing*`, `html/svg-closed-by-parent`
+- `data-zt-render`, `data-zt-slot`, `data-zt-push` and `data-zt-stack` in `noscript`, `svg`
+  and `math`, because the markup was checked for another place: `render/in-*`, `slot/in-*`
+
+For template authors: `<script src>`, `<base href>` and `<link href>` load code from any
+`https:` address, so keep untrusted data out of them (§8.3). This isn't new, but it wasn't
+written down.
 
 The other changes are clearer wording, and more tests for rules that were already clear:
 units next to `{{ }}` and at the end of a file, `data-zt-else` after a loop without output,

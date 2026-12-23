@@ -42,7 +42,7 @@ func (c *compiler) attributes(t token) error {
 		if err := c.checkName(a); err != nil {
 			return err
 		}
-		if !t.noscript && c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
+		if a.valueStart == a.valueEnd || !t.noscript && c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
 			continue
 		}
 		c.copyTo(a.valueStart)
@@ -73,7 +73,7 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 		end = a.end
 		if a.isDirective() {
 			problem := e.conflict(i, d)
-			if start := c.tokens[e.first]; problem == "" && isStacking(a.name) && (start.noscript || e.inForeign) {
+			if problem == "" && movesMarkup(a.name) && (c.tokens[e.first].noscript || e.name == "noscript" || e.isGraphic()) {
 				problem = a.name + " can't be used in <noscript>, <svg> or <math>, because browsers read the markup there differently"
 			}
 			if problem == "" && a.isJSON() && !c.isJSONScript(e.tag) {
@@ -337,9 +337,11 @@ func (r *renderer) class(a tagAttribute) (string, error) {
 	}
 
 	var tokens []string
+	seen := map[string]bool{}
 	add := func(text string) {
 		for _, token := range strings.FieldsFunc(text, func(ch rune) bool { return strings.ContainsRune(htmlSpace, ch) }) {
-			if !slices.Contains(tokens, token) {
+			if !seen[token] {
+				seen[token] = true
 				tokens = append(tokens, token)
 			}
 		}

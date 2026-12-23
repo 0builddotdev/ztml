@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,6 +83,7 @@ var (
 	mapType       = reflect.TypeFor[Map]()
 	byteType      = reflect.TypeFor[byte]()
 	timeType      = reflect.TypeFor[time.Time]()
+	bigIntType    = reflect.TypeFor[big.Int]()
 	numberType    = reflect.TypeFor[json.Number]()
 	jsonMarshaler = reflect.TypeFor[json.Marshaler]()
 	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()
@@ -101,7 +104,7 @@ func (b *binder) value(v reflect.Value) (any, error) {
 			if v.Type().Elem() == mapType {
 				return b.ordered(v.Interface().(*Map))
 			}
-			if v.Type().Elem() != timeType {
+			if t := v.Type().Elem(); t != timeType && t != bigIntType {
 				if value, ok, err := b.marshaled(v); ok {
 					return value, err
 				}
@@ -112,6 +115,12 @@ func (b *binder) value(v reflect.Value) (any, error) {
 	switch v.Type() {
 	case timeType:
 		return b.time(v.Interface().(time.Time))
+	case bigIntType:
+		n := v.Interface().(big.Int)
+		if n.CmpAbs(big.NewInt(maxInteger)) > 0 {
+			return nil, b.tooLarge(&n)
+		}
+		return float64(n.Int64()), nil
 	case numberType:
 		return b.number(v.String())
 	case mapType:
@@ -181,29 +190,31 @@ func (b *binder) marshaled(v reflect.Value) (value any, ok bool, err error) {
 		pointer.Elem().Set(v)
 		v = pointer
 	}
-	if embedded, ok := borrowed(v); ok {
-		if embedded.Type().NumField() == 1 {
-			value, err = b.value(embedded.Field(0))
+	if s, ok := borrowed(v); ok {
+		if s.NumField() > 1 {
+			return nil, true, b.fail("is a %s, which embeds a type with MarshalJSON or MarshalText. That hides its other fields, so give the embedded type a field name", s.Type())
+		}
+		if field := s.Field(0); field.CanInterface() || field.Kind() == reflect.Pointer && field.IsNil() {
+			value, err = b.value(field)
 			return value, true, err
 		}
-		return nil, true, b.fail("is a %s, which embeds a type with MarshalJSON or MarshalText. That hides its other fields, so give the embedded type a field name", embedded.Type())
 	}
 	switch {
 	case v.Type().Implements(jsonMarshaler):
-		text, err := v.Interface().(json.Marshaler).MarshalJSON()
+		text, err := safely(v.Interface().(json.Marshaler).MarshalJSON)
 		if err != nil {
 			return nil, true, b.fail("%v", err)
 		}
 		if !utf8.Valid(text) {
 			return nil, true, b.fail("gives JSON that isn't valid UTF-8")
 		}
-		value, mistake := parseJSON(string(text))
+		value, mistake := parseJSON(string(text), maxDataDepth-len(b.path)+1)
 		if mistake != nil {
 			return nil, true, b.fail("gives invalid JSON: %s", mistake.message)
 		}
 		return value, true, nil
 	case v.Type().Implements(textMarshaler):
-		text, err := v.Interface().(encoding.TextMarshaler).MarshalText()
+		text, err := safely(v.Interface().(encoding.TextMarshaler).MarshalText)
 		if err != nil {
 			return nil, true, b.fail("%v", err)
 		}
@@ -215,7 +226,7 @@ func (b *binder) marshaled(v reflect.Value) (value any, ok bool, err error) {
 
 // borrowed returns the struct in v if its MarshalJSON or MarshalText comes from an
 // embedded field. Such a method only knows that field, and panics if it is a nil
-// pointer. Reflection doesn't tell, so this compares the results.
+// pointer or interface.
 func borrowed(v reflect.Value) (reflect.Value, bool) {
 	s := v
 	if s.Kind() == reflect.Pointer {
@@ -224,11 +235,15 @@ func borrowed(v reflect.Value) (reflect.Value, bool) {
 	if s.Kind() != reflect.Struct {
 		return s, false
 	}
+	if borrows, known := borrowsMethod(s.Type()); known {
+		return s, borrows
+	}
+	// Compare the results. A method that only calls the one of a field looks the same.
 	for f, field := range s.Fields() {
 		if !f.Anonymous || !field.CanInterface() {
 			continue
 		}
-		if field.Kind() == reflect.Pointer && field.IsNil() {
+		if (field.Kind() == reflect.Pointer || field.Kind() == reflect.Interface) && field.IsNil() {
 			if field.Type().Implements(jsonMarshaler) || field.Type().Implements(textMarshaler) {
 				if _, panicked := marshal(v); panicked {
 					return s, true
@@ -245,21 +260,71 @@ func borrowed(v reflect.Value) (reflect.Value, bool) {
 	return s, false
 }
 
+// borrowsMethod returns whether the MarshalJSON of the struct t, or else its
+// MarshalText, comes from an embedded field. Reflection doesn't tell, but the compiler
+// generates such a method, so it has no source file. known is false if there is no such
+// method, or if another function is found in its place, which inlining can cause.
+func borrowsMethod(t reflect.Type) (borrows, known bool) {
+	name, _, isGeneric := strings.Cut(t.Name(), "[")
+	if isGeneric {
+		name += "[...]"
+	}
+	// The methods of a pointer include generated ones for those of the value, so the
+	// value comes first.
+	pointer := reflect.PointerTo(t)
+	receiver := name
+	method, ok := t.MethodByName("MarshalJSON")
+	if !ok {
+		if method, ok = pointer.MethodByName("MarshalJSON"); ok {
+			receiver = "(*" + name + ")"
+		}
+	}
+	if !ok {
+		method, ok = t.MethodByName("MarshalText")
+	}
+	if !ok {
+		if method, ok = pointer.MethodByName("MarshalText"); !ok {
+			return false, false
+		}
+		receiver = "(*" + name + ")"
+	}
+	f := runtime.FuncForPC(method.Func.Pointer())
+	if f == nil {
+		return false, false
+	}
+	if file, _ := f.FileLine(f.Entry()); file == "<autogenerated>" {
+		return true, true
+	}
+	return false, f.Name() == t.PkgPath()+"."+receiver+"."+method.Name
+}
+
 // marshal returns the JSON or text that v gives, or "" if it has neither.
 func marshal(v reflect.Value) (text string, panicked bool) {
-	defer func() {
-		if recover() != nil {
-			text, panicked = "", true
-		}
-	}()
 	var out []byte
+	var err error
 	switch value := v.Interface().(type) {
 	case json.Marshaler:
-		out, _ = value.MarshalJSON()
+		out, err = safely(value.MarshalJSON)
 	case encoding.TextMarshaler:
-		out, _ = value.MarshalText()
+		out, err = safely(value.MarshalText)
 	}
-	return string(out), false
+	_, panicked = err.(panicError)
+	return string(out), panicked
+}
+
+// panicError is a panic in a method of the host.
+type panicError struct{ value any }
+
+func (e panicError) Error() string { return fmt.Sprintf("can't be converted: panic: %v", e.value) }
+
+// safely calls a MarshalJSON or MarshalText, and turns a panic into an error.
+func safely(method func() ([]byte, error)) (out []byte, err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			out, err = nil, panicError{value}
+		}
+	}()
+	return method()
 }
 
 func (b *binder) text(s string) (any, error) {
@@ -384,7 +449,7 @@ func (b *binder) key(k reflect.Value) (string, error) {
 		return key.(string), nil
 	}
 	if text, ok := k.Interface().(encoding.TextMarshaler); ok {
-		key, err := text.MarshalText()
+		key, err := safely(text.MarshalText)
 		if err != nil {
 			return "", b.fail("has a key with an error: %v", err)
 		}

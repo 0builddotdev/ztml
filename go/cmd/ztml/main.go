@@ -62,7 +62,7 @@ func render(templateFile, dataFile string) (ztml.Result, error) {
 	if folder == "" {
 		folder = filepath.Dir(templateFile)
 	}
-	path, err := filepath.Rel(folder, templateFile)
+	path, err := relative(folder, templateFile)
 	if err != nil {
 		return ztml.Result{}, err
 	}
@@ -84,6 +84,18 @@ func render(templateFile, dataFile string) (ztml.Result, error) {
 		return tmpl.RenderBlock(*block, data, app, mode)
 	}
 	return tmpl.Render(data, app, mode)
+}
+
+// relative is filepath.Rel, but also works if only one of the paths is absolute.
+func relative(folder, file string) (string, error) {
+	folder, err := filepath.Abs(folder)
+	if err != nil {
+		return "", err
+	}
+	if file, err = filepath.Abs(file); err != nil {
+		return "", err
+	}
+	return filepath.Rel(folder, file)
 }
 
 func readJSON(file string) (*ztml.Map, error) {

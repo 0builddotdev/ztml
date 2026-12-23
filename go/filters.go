@@ -393,12 +393,51 @@ func filterCompact(list []any) any {
 
 func filterUniq(list []any) any {
 	result := []any{}
+	seen := map[any]bool{}
 	for _, item := range list {
-		if found, _ := contains(result, item); !found {
+		if key := identity(item); !seen[key] {
+			seen[key] = true
 			result = append(result, item)
 		}
 	}
 	return result
+}
+
+// identity returns a key for a Go map. Two values have the same one if they are
+// equal: for a list or map it is the JSON with sorted keys, because their order
+// doesn't matter for ==.
+func identity(value any) any {
+	type composite string // never the same as a string
+	switch value.(type) {
+	case []any, *Map:
+		var out strings.Builder
+		writeSorted(&out, value)
+		return composite(out.String())
+	}
+	return value
+}
+
+func writeSorted(out *strings.Builder, value any) {
+	switch value := value.(type) {
+	case []any:
+		out.WriteByte('[')
+		for _, item := range value {
+			writeSorted(out, item)
+			out.WriteByte(',')
+		}
+		out.WriteByte(']')
+	case *Map:
+		out.WriteByte('{')
+		for _, key := range slices.Sorted(slices.Values(value.keys)) {
+			writeJSONString(out, key)
+			out.WriteByte(':')
+			writeSorted(out, value.values[key])
+			out.WriteByte(',')
+		}
+		out.WriteByte('}')
+	default:
+		writeJSON(out, value)
+	}
 }
 
 func filterConcat(input any, args []any) (any, error) {

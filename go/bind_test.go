@@ -65,6 +65,42 @@ type override struct {
 
 func (o override) MarshalText() ([]byte, error) { return []byte(o.Name), nil }
 
+// delegating has its own MarshalJSON, but the result is that of the embedded type.
+type delegating struct {
+	ownJSON
+	Cached int
+}
+
+func (d delegating) MarshalJSON() ([]byte, error) { return d.ownJSON.MarshalJSON() }
+
+type delegatingPointer struct {
+	pointerText
+	Cached int
+}
+
+func (d *delegatingPointer) MarshalText() ([]byte, error) { return d.pointerText.MarshalText() }
+
+type generic[T any] struct {
+	ownJSON
+	Cached T
+}
+
+func (g generic[T]) MarshalJSON() ([]byte, error) { return g.ownJSON.MarshalJSON() }
+
+type borrowing struct {
+	delegating
+	X int
+}
+
+type borrowingPointer struct {
+	*delegatingPointer
+	X int
+}
+
+type panicking struct{}
+
+func (panicking) MarshalJSON() ([]byte, error) { panic("oh no") }
+
 type ownJSON struct{ fail bool }
 
 func (o ownJSON) MarshalJSON() ([]byte, error) {
@@ -128,6 +164,18 @@ func TestBind(t *testing.T) {
 		{big.NewInt(12), `12`},
 		{*big.NewInt(12), `12`},
 		{override{Name: "me"}, `"me"`},
+		{delegating{}, `{"z":1,"a":[null]}`},
+		{&delegating{}, `{"z":1,"a":[null]}`},
+		{delegatingPointer{pointerText{"x"}, 1}, `"\u003cx\u003e"`},
+		{generic[int]{}, `{"z":1,"a":[null]}`},
+		{struct{ json.Marshaler }{}, `null`},
+		{struct{ ownJSON }{}, `{"z":1,"a":[null]}`},
+		{struct{ *pointerText }{}, `null`},
+		{struct{ json.Marshaler }{ownJSON{}}, `{"z":1,"a":[null]}`},
+		{big.NewInt(-(1<<53 - 1)), `-9007199254740991`},
+		{(*big.Int)(nil), `null`},
+		{struct{ *big.Int }{big.NewInt(3)}, `3`},
+		{json.Number("9007199254740993.0"), `9007199254740992`},
 		{day{at}, `"2026-12-23T18:30:00+08:00"`},
 		{&day{at}, `"2026-12-23T18:30:00+08:00"`},
 		{map[time.Time]int{at: 1}, `{"2026-12-23T18:30:00+08:00":1}`},
@@ -185,6 +233,7 @@ func TestBindErrors(t *testing.T) {
 	for range 2000 {
 		boxes = box{boxes}
 	}
+	huge, _ := new(big.Int).SetString("-9007199254740993", 10)
 	bad := NewMap()
 	bad.Set("n", make(chan int))
 
@@ -203,6 +252,8 @@ func TestBindErrors(t *testing.T) {
 		{uint64(math.MaxUint64), "data.v: is 18446744073709551615, which is too large"},
 		{int64(math.MinInt64), "data.v: is -9223372036854775808, which is too large"},
 		{json.Number("9007199254740993"), "data.v: is 9007199254740993, which is too large"},
+		{huge, "data.v: is -9007199254740993, which is too large"},
+		{[]big.Int{*huge}, "data.v[0]: is -9007199254740993, which is too large"},
 		{json.Number("x"), `data.v: is a json.Number, but "x"`},
 		{"\xff", "data.v: isn't valid UTF-8"},
 		{map[string]int{"\xff": 1}, `data.v: has the key "\xff"`},
@@ -214,6 +265,22 @@ func TestBindErrors(t *testing.T) {
 		{map[encoding.TextMarshaler]int{(*pointerText)(nil): 1}, "data.v: has a nil key"},
 		{event{Title: "x"}, "which embeds a type with MarshalJSON"},
 		{event{Title: "x", Time: &time.Time{}}, "which embeds a type with MarshalJSON"},
+		{struct {
+			json.Marshaler
+			X int
+		}{X: 1}, "which embeds a type with MarshalJSON"},
+		{struct {
+			json.Marshaler
+			X int
+		}{ownJSON{}, 1}, "which embeds a type with MarshalJSON"},
+		{struct {
+			ownJSON
+			X int
+		}{}, "which embeds a type with MarshalJSON"},
+		{borrowing{}, "which embeds a type with MarshalJSON"},
+		{&borrowingPointer{&delegatingPointer{}, 1}, "which embeds a type with MarshalJSON"},
+		{panicking{}, "data.v: can't be converted: panic: oh no"},
+		{json.RawMessage(strings.Repeat("[", 5000) + strings.Repeat("]", 5000)), "data.v: gives invalid JSON: this JSON is nested too deeply"},
 		{boxes, "is nested too deeply"},
 		{time.Date(12000, 1, 1, 0, 0, 0, 0, time.UTC), "data.v: is a date in the year 12000"},
 		{ownJSON{fail: true}, "data.v: no luck"},

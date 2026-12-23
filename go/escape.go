@@ -80,7 +80,7 @@ func (c *compiler) attributeValue(element string, a attribute, noscript bool) (n
 		if url.state == schemeUnclear {
 			return node{}, c.fail(first, InvalidInterpolation, "the start of this URL can't contain &")
 		}
-		if url.state == schemeFound && url.scheme == "javascript" {
+		if url.state == schemeFound && string(url.scheme) == "javascript" {
 			return node{}, c.fail(first, InvalidInterpolation, "{{ }} isn't safe in a javascript: URL")
 		}
 		if url.state != schemeUndecided {
@@ -123,7 +123,7 @@ func (c *compiler) attributeValue(element string, a attribute, noscript bool) (n
 // (SPEC §8.3). The URL can be read in several pieces.
 type schemeScanner struct {
 	state  schemeState
-	scheme string // in lower case
+	scheme []byte // in lower case
 }
 
 type schemeState int
@@ -139,10 +139,13 @@ func (s *schemeScanner) read(text string, isTemplate bool) {
 	for i := 0; i < len(text) && s.state == schemeUndecided; i++ {
 		ch := text[i]
 		switch {
-		case ch == '\t' || ch == '\n' || ch == '\r' || s.scheme == "" && ch <= ' ':
+		case ch == '\t' || ch == '\n' || ch == '\r' || len(s.scheme) == 0 && ch <= ' ':
 			// browsers skip these
 		case isASCIILetter(ch) || isDigit(ch) || strings.IndexByte("+-.", ch) >= 0:
-			s.scheme += asciiLower(string(ch))
+			if 'A' <= ch && ch <= 'Z' {
+				ch += 'a' - 'A'
+			}
+			s.scheme = append(s.scheme, ch)
 		case ch == ':':
 			s.state = schemeFound
 		case ch == '&' && isTemplate:
@@ -158,7 +161,11 @@ func (s *schemeScanner) isSafe() bool {
 	case schemeUnclear:
 		return false
 	case schemeFound:
-		return s.scheme == "http" || s.scheme == "https" || s.scheme == "mailto" || s.scheme == "tel"
+		switch string(s.scheme) {
+		case "http", "https", "mailto", "tel":
+			return true
+		}
+		return false
 	}
 	return true
 }
@@ -178,9 +185,12 @@ func safeURL(url string) string {
 func (r *renderer) attribute(value node) (string, error) {
 	var out strings.Builder
 	var url schemeScanner
+	isURL := value.kind == urlAttribute
 	for _, part := range value.parts {
 		if part.expr == nil {
-			url.read(part.text, true)
+			if isURL {
+				url.read(part.text, true)
+			}
 			out.WriteString(part.text)
 			continue
 		}
@@ -188,13 +198,15 @@ func (r *renderer) attribute(value node) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		url.read(printed.text, false)
+		if isURL {
+			url.read(printed.text, false)
+		}
 		if value.kind == styleAttribute && printed.isString && !safeCSS.MatchString(printed.text) {
 			printed.text = refusedCSS
 		}
 		out.WriteString(htmlEscaper.Replace(printed.text))
 	}
-	if value.kind == urlAttribute && !url.isSafe() {
+	if isURL && !url.isSafe() {
 		return refusedURL, nil
 	}
 	return out.String(), nil

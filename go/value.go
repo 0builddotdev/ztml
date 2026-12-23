@@ -24,6 +24,9 @@ func NewMap() *Map {
 
 // Set accepts every value that Render does.
 func (m *Map) Set(key string, value any) {
+	if m.values == nil { // for a Map that NewMap didn't make
+		m.values = map[string]any{}
+	}
 	if _, exists := m.values[key]; !exists {
 		m.keys = append(m.keys, key)
 	}

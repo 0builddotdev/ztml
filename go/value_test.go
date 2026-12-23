@@ -2,6 +2,7 @@ package ztml
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,36 @@ func TestDecodeJSONRejects(t *testing.T) {
 		if _, err := DecodeJSON([]byte(src)); err == nil {
 			t.Errorf("%s was accepted", src)
 		}
+	}
+}
+
+// A stack overflow can't be recovered from, so this would end the whole program.
+func TestDecodeJSONNesting(t *testing.T) {
+	nested := func(levels int) string {
+		return `{"a": ` + strings.Repeat("[", levels-1) + strings.Repeat("]", levels-1) + "}"
+	}
+	data, err := DecodeJSON([]byte(nested(maxDataDepth)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bindMap("data", data); err != nil {
+		t.Error(err)
+	}
+	for _, src := range []string{nested(maxDataDepth + 1), `{"a": ` + strings.Repeat("[", 3_000_000), strings.Repeat(`{"a":`, 1_000_000)} {
+		if _, err := DecodeJSON([]byte(src)); err == nil || !strings.Contains(err.Error(), "nested too deeply") {
+			t.Errorf("got %v for %d bytes", err, len(src))
+		}
+	}
+	if _, err := DecodeJSON([]byte(`{"a": [` + strings.Repeat("[[]],", 2000) + "0]}")); err != nil {
+		t.Error(err) // many lists, but not inside each other
+	}
+}
+
+func TestZeroMap(t *testing.T) {
+	var m Map
+	m.Set("a", 1)
+	if value, ok := m.Get("a"); !ok || value != 1 || m.Len() != 1 {
+		t.Errorf("got %v", value)
 	}
 }
 

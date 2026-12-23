@@ -3,7 +3,7 @@
 **HTML templates that give the same output in every language.**
 
 ztml is a server-side template language. Templates are plain `.html` files, data is
-your own variables, and a [spec](SPEC.md) with [1,065 tests](tests) defines every result. Switch
+your own variables, and a [spec](SPEC.md) with [1,097 tests](tests) defines every result. Switch
 backends and keep your views.
 
 ```html
@@ -81,7 +81,8 @@ fmt.Println(out.HTML, out.Stacks)
 
 Compile once and render as often as you like, also at the same time. Structs, slices,
 maps, pointers and `time.Time` all work, and anything that can't be used is an error that
-says where it is. For data that is already JSON, use `ztml.DecodeJSON`.
+says where it is. For data that is already JSON, use `ztml.DecodeJSON`. Data can be nested
+up to 1,024 levels deep.
 
 From PHP 8.5 code, pass your variables directly:
 
@@ -159,7 +160,7 @@ Every file declares the names it uses. A name with a value has a default.
 - Looping over a map gives `[key, value]` pairs.
 - `for` and `if` on one element: the condition is checked for each item.
 - Elements with directives, and the elements inside them, need their end tags,
-  except void ones such as `<img>`.
+  except void ones such as `<img>`. The same goes for `<svg>`, `<math>` and `<noscript>`.
 
 ### Attributes and content
 
@@ -194,6 +195,8 @@ Every file declares the names it uses. A name with a value has a default.
 - All three see only their inputs and `$app`, so they work the same everywhere.
 - `post` alone is short for `post: post`.
 - A path is quoted and starts at the root folder. `#name` picks one block in that file.
+- Rendering, slots and stacks don't work inside `<svg>`, `<math>` and `<noscript>`. For an
+  icon, put the whole `<svg>` in its file.
 
 ### Slots and layouts
 
@@ -281,11 +284,13 @@ are in [SPEC.md §5.5](SPEC.md#55-core-filters).
 
 Printed values are escaped for the place they are in: text, attributes, URLs, `style`
 and `on*`. Data can't add tags or `javascript:` links. Keep untrusted data out of
-the three places that ztml can't check:
+the places that ztml can't check:
 
 - `data-zt-html`
 - `importmap` and `speculationrules` scripts
 - attributes that a JavaScript library runs as code, such as `x-data`
+- URLs that load code: `src` or `href` of `<script>`, and `href` of `<base>` and `<link>`.
+  Any `https:` address is allowed there.
 
 The exact rules are in [SPEC.md §8](SPEC.md#8-escaping).
 
@@ -293,8 +298,8 @@ The exact rules are in [SPEC.md §8](SPEC.md#8-escaping).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.3.0-draft | 1,065 of 1,065 |
-| [PHP](php) | 0.3.0-draft at `4a88624` | 913 of 913. Stacks, once and the newest rules are next. |
+| [Go](go) | 0.3.0-draft | 1,097 of 1,097 |
+| [PHP](php) | 0.3.0-draft at `56a9fc4` | 1,065 of 1,065. The newest rules are next. |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 

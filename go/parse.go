@@ -24,7 +24,22 @@ type parser struct {
 	source   // the text to read
 	pos      int
 	end      int    // where the closing }}, quote or --> is
+	depth    int    // how many brackets and not are open
 	reported *Error // the earliest error that didn't stop the parser
+}
+
+// maxNesting is how deeply an expression can be nested, and the JSON in a
+// data-zt-json-merge (SPEC §5.4, §7.2).
+const maxNesting = 100
+
+// nested parses what is inside the bracket or not at start.
+func (p *parser) nested(start int, parse func() (expr, error)) (expr, error) {
+	if p.depth == maxNesting {
+		return nil, p.fail(start, SyntaxError, "this expression is nested too deeply")
+	}
+	p.depth++
+	defer func() { p.depth-- }()
+	return parse()
 }
 
 // report records an error and lets parsing go on, because an error with an
@@ -328,8 +343,10 @@ func (p *parser) and() (expr, error) {
 }
 
 func (p *parser) not() (expr, error) {
+	p.skipSpace()
+	start := p.pos
 	if p.keyword("not") {
-		operand, err := p.not()
+		operand, err := p.nested(start, p.not)
 		return &notExpr{operand}, err
 	}
 	return p.comparison()
@@ -405,7 +422,7 @@ func (p *parser) postfix() (expr, error) {
 			}
 			next = step{key: literal{key}, dot: true}
 		case p.accept("["):
-			key, err := p.pipe()
+			key, err := p.nested(p.pos-1, p.pipe)
 			if err != nil {
 				return nil, err
 			}
@@ -430,11 +447,11 @@ func (p *parser) primary() (expr, error) {
 		value, err := p.number()
 		return literal{value}, err
 	case ch == '[':
-		return p.list()
+		return p.nested(p.pos, p.list)
 	case ch == '{':
-		return p.mapLiteral()
+		return p.nested(p.pos, p.mapLiteral)
 	case ch == '(':
-		return p.group()
+		return p.nested(p.pos, p.group)
 	case ch == '$':
 		return p.app()
 	case p.keyword("nil"):

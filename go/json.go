@@ -81,7 +81,7 @@ func DecodeJSON(data []byte) (*Map, error) {
 		return nil, errors.New("JSON is not valid UTF-8")
 	}
 	src := string(data)
-	m, err := parseJSONObject(src)
+	m, err := parseJSONObject(src, maxDataDepth)
 	if err != nil {
 		e := errorAt(src, err.offset, SyntaxError, err.message)
 		return nil, fmt.Errorf("%d:%d: %s", e.Line, e.Column, e.Message)
@@ -95,19 +95,21 @@ type jsonError struct {
 }
 
 type jsonParser struct {
-	src string
-	pos int
-	err *jsonError // the first mistake; everything after it is ignored
+	src    string
+	pos    int
+	levels int        // how many more lists and objects can be opened inside each other
+	err    *jsonError // the first mistake; everything after it is ignored
 }
 
-// parseJSONObject reads src, which has to be one JSON object.
-func parseJSONObject(src string) (*Map, *jsonError) {
-	p := &jsonParser{src: src}
+// parseJSONObject reads src, which has to be one JSON object with at most this many
+// levels of lists and objects.
+func parseJSONObject(src string, levels int) (*Map, *jsonError) {
+	p := &jsonParser{src: src, levels: levels}
 	if p.next() != '{' {
 		p.fail("expected a JSON object")
 		return nil, p.err
 	}
-	m := p.object()
+	m, _ := p.value().(*Map)
 	if p.err == nil && p.next() != 0 {
 		p.fail("unexpected content after the JSON object")
 	}
@@ -115,8 +117,8 @@ func parseJSONObject(src string) (*Map, *jsonError) {
 }
 
 // parseJSON reads src, which has to be one JSON value of any type.
-func parseJSON(src string) (any, *jsonError) {
-	p := &jsonParser{src: src}
+func parseJSON(src string, levels int) (any, *jsonError) {
+	p := &jsonParser{src: src, levels: levels}
 	value := p.value()
 	if p.err == nil && p.next() != 0 {
 		p.fail("unexpected content after the JSON value")
@@ -160,10 +162,17 @@ func (p *jsonParser) expect(ch rune) {
 }
 
 func (p *jsonParser) value() any {
-	switch p.next() {
-	case '{':
-		return p.object()
-	case '[':
+	switch ch := p.next(); ch {
+	case '{', '[':
+		if p.levels == 0 {
+			p.fail("this JSON is nested too deeply")
+			return nil
+		}
+		p.levels--
+		defer func() { p.levels++ }()
+		if ch == '{' {
+			return p.object()
+		}
 		return p.list()
 	case '"':
 		return p.string()

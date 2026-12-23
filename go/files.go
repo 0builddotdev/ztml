@@ -118,6 +118,7 @@ func (o Options) compile(path, src string) (*Template, error) {
 // the source into tokens, and then compiles them from left to right until the
 // first error.
 func compileFile(path, src string, appKeys map[string]bool) (*file, error) {
+	src = strings.TrimPrefix(src, "\ufeff") // some editors write a byte order mark (SPEC §6)
 	f := &file{path: path, src: src, blocks: map[string]*block{}, openEnd: -1}
 	f.body = &block{file: f}
 	c := &compiler{src: src, file: f, owner: f.body, appKeys: appKeys}

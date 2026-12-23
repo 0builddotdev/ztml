@@ -26,8 +26,9 @@ func FuzzCompile(f *testing.F) {
 		}
 		output, err := tmpl.Render(data, nil, Lax)
 		hasWork := strings.Contains(src, "{{") || strings.Contains(src, "<!--") || strings.Contains(strings.ToLower(src), "data-zt-")
-		if err == nil && !hasWork && output.HTML != src {
-			t.Errorf("got  %q\nwant %q", output, src)
+		want := strings.TrimPrefix(src, "\ufeff")
+		if err == nil && !hasWork && output.HTML != want {
+			t.Errorf("got  %q\nwant %q", output, want)
 		}
 	})
 }

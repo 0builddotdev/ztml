@@ -20,6 +20,12 @@ type push struct {
 
 func isStacking(name string) bool { return name == "data-zt-push" || name == "data-zt-stack" }
 
+// movesMarkup returns whether the directive outputs markup that is written, and so
+// checked, in another place, or the other way around (SPEC §6.2).
+func movesMarkup(name string) bool {
+	return isStacking(name) || name == "data-zt-render" || name == "data-zt-slot"
+}
+
 // excludes returns whether the directive name never fits on one element with other.
 func excludes(name string, other attribute) bool {
 	switch name {

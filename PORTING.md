@@ -146,6 +146,8 @@ These are places where a language's normal behavior differs from the spec.
   (§5.2, §5.3).
 - **Removing an attribute can join its neighbors.** Without the space,
   `<img src=a data-zt-if="ok"/>` becomes `<img src=a/>`, which loads `a/`.
+- **Browsers ignore some end tags.** After `<span><div><svg></span>`, a browser is still in
+  the SVG. That is why `svg`, `math` and `noscript` need matching tags (§5.2).
 - **Quotes can change.** `data-zt-class` always writes double quotes, so a `"` in
   `class='["*"]'` has to become `&#34;`.
 - **Browsers decode `&#39` and `&quot` without the `;`.** In an `on*` attribute,
@@ -174,6 +176,11 @@ names must be the same.
 
 ### Go
 
+- A stack overflow ends the whole program, and `recover` can't stop it. Count the depth in
+  every parser that calls itself.
+- `s += string(ch)` in a loop copies the string each time. With 400 KB of input, that took
+  20 seconds.
+- `(?i)` in a regular expression also matches `ſ` for `s`.
 - `map[string]any` loses the key order. Read tokens and build an ordered map.
 - `encoding/json` replaces unpaired surrogates with U+FFFD without an error.
 - `len(s)` counts bytes.
