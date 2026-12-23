@@ -19,6 +19,12 @@ use Ztml\Json;
 use Ztml\Ztml;
 use Ztml\ZtmlError;
 
+// PHP warnings and notices are engine bugs: turn them into exceptions so the
+// case fails loudly instead of hiding behind a warning (review E7).
+set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
+    throw new ErrorException($message, 0, $severity, $file, $line);
+});
+
 function snippet(?string $s): string
 {
     if ($s === null) {

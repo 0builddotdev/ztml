@@ -145,15 +145,15 @@ final class JsCheck
         return $errors;
     }
 
-    /** Whether the next code points spell $word (without consuming). */
+    /** Whether the code points after $j spell $word (without consuming). */
     private static function ahead(array $chars, int $j, string $word): bool
     {
         $len = strlen($word);
-        if ($j + $len > count($chars)) {
+        if ($j + 1 + $len > count($chars)) {
             return false;
         }
         for ($k = 0; $k < $len; $k++) {
-            if ($chars[$j + $k] !== $word[$k]) {
+            if ($chars[$j + 1 + $k] !== $word[$k]) {
                 return false;
             }
         }

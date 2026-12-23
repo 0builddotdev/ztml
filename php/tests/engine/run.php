@@ -19,6 +19,12 @@ use Ztml\ZtmlError;
 use Ztml\ZtmlList;
 use Ztml\ZtmlMap;
 
+// PHP warnings and notices are engine bugs: turn them into exceptions for
+// every check, not only the random-input section (review E7).
+set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
+    throw new ErrorException($message, 0, $severity, $file, $line);
+});
+
 $passed = 0;
 $failed = 0;
 $failures = [];
@@ -122,10 +128,6 @@ check($r2 === '<span>1:c</span>', 'loop render 2 (no leak)', var_export($r2, tru
 
 // ---- Random input never causes a PHP error or warning ---------------------
 
-set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
-    throw new ErrorException($message, 0, $severity, $file, $line);
-});
-
 $fragments = [
     '<div>', '</div>', '<p>', '</p>', '<template>', '</template>', '<svg>', '</svg>',
     '<br>', '<img src=a>', '<script>', '</script>', '<textarea>', '</textarea>',
@@ -192,8 +194,6 @@ for ($i = 0; $i < 1500; $i++) {
     }
 }
 check($byteCrashes === 0, 'random bytes never crash compiler', "$byteCrashes crashes");
-
-restore_error_handler();
 
 // ---- Report ---------------------------------------------------------------
 
