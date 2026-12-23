@@ -156,7 +156,7 @@ These rules hold for every host:
 | Host | Mapping |
 |---|---|
 | Go | Struct → map: exported fields in field order, named by the `zt` tag, else the `json` tag, else the field. Options such as `omitempty` have no effect, and `-` leaves the field out. Fields of embedded structs are included as in `encoding/json`, and are `nil` if the embedded pointer is. Slice or array → list; a nil slice is `[]`. Go map → map with sorted keys; a nil map is `{}`. `time.Time` → date with a time. Other types with `MarshalJSON` or `MarshalText` → its result. Nil pointer or interface → `nil`. `[]byte` is an error. |
-| PHP | Array for which `array_is_list` is true → list; any other array → map. `DateTimeInterface` → date with a time. `JsonSerializable` → its result. Backed enum → its value; any other enum is an error. Other `Traversable` is an error. Other object → map of its public properties; without any, it is an error unless it is a `stdClass`. |
+| PHP | Array for which `array_is_list` is true → list; any other array → map. `DateTimeInterface` → date with a time. `JsonSerializable` → its result. Backed enum → its value; any other enum is an error. Other `Traversable` is an error. Other object → map of its public properties; without any, it is an error unless it is a `stdClass`. A typed public property without a value is an error. If a value fits several of these, the first one in this list counts. |
 | JS/TS | Plain objects, arrays and primitives map directly. `Date` → date with a time, in UTC. `undefined` → `nil`. Other object with `toJSON` → its result. |
 
 ### 4.3 Lookup
@@ -1259,7 +1259,7 @@ error.
 #### `data-zt-stack`
 
 - Between its tags, only whitespace (§6) is allowed. Any other character is a
-  `syntax-error` at that character.
+  `syntax-error` at that character, also if the end tag is missing.
 - The first `data-zt-stack` with a name that is rendered outputs everything that is
   pushed to that name in the whole render, also after it. This replaces its unit. If
   nothing is pushed, its unit is removed.
@@ -1372,8 +1372,9 @@ at the file itself and its open elements (§5.2).
   `</noscript`. So inside an open `noscript` element, `</noscript` followed by whitespace,
   `/` or `>` is a `syntax-error` at its `<` if it stands in an attribute value, in the
   content of a special element, or in a comment or declaration. Letter case doesn't
-  matter. This applies to the text as it is written, also inside `{{ }}`. Directives and
-  statement comments aren't output, so it doesn't apply to them.
+  matter. This applies to the text as it is written, also inside `{{ }}`. It doesn't apply
+  to statement comments, or to the values of directives. What `data-zt-html` outputs isn't
+  checked here either: its value has to be trusted.
 - **In `<svg>` and `<math>`:** the raw text elements above aren't special there. So if
   the innermost open `svg`, `math` or `foreignObject` around one of them is `svg` or
   `math`, a `<` followed by a letter, `/`, `!` or `?` in its content is a `syntax-error`
