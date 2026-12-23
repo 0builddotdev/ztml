@@ -301,3 +301,7 @@ To write one for your language, start with [PORTING.md](PORTING.md).
 The spec and its tests share one [version](VERSION). A released version never changes.
 Before 1.0, a minor version can change results, and the [changelog](CHANGELOG.md) says
 which.
+
+## License
+
+[MIT](LICENSE)
