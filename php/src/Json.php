@@ -286,4 +286,69 @@ final class Json
         $lineText = $lastNl === false ? $before : substr($before, $lastNl + 1);
         throw new ZtmlError('syntax-error', $line, Utf8::count($lineText) + 1, 'invalid JSON: ' . $message);
     }
+
+    /**
+     * Serialize a ztml value to compact JSON (§7.1). Numbers use ECMAScript
+     * Number::toString; maps keep insertion order. The exact escape set makes
+     * every result a valid JavaScript literal (no </script> or <!--).
+     */
+    public static function encode(mixed $value): string
+    {
+        if ($value === null) {
+            return 'null';
+        }
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+        if (is_float($value)) {
+            return Number::toString($value);
+        }
+        if (is_string($value)) {
+            return self::encodeString($value);
+        }
+        if ($value instanceof ZtmlList) {
+            $parts = [];
+            foreach ($value->items as $item) {
+                $parts[] = self::encode($item);
+            }
+            return '[' . implode(',', $parts) . ']';
+        }
+        if ($value instanceof ZtmlMap) {
+            $parts = [];
+            foreach ($value->entries() as [$key, $item]) {
+                $parts[] = self::encodeString($key) . ':' . self::encode($item);
+            }
+            return '{' . implode(',', $parts) . '}';
+        }
+        throw new \LogicException('not a ztml value');
+    }
+
+    private static function encodeString(string $s): string
+    {
+        $out = '"';
+        foreach (Utf8::chars($s) as $ch) {
+            $cp = Utf8::ord($ch);
+            switch ($cp) {
+                case 0x22: $out .= '\\"'; break;
+                case 0x5C: $out .= '\\\\'; break;
+                case 0x08: $out .= '\\b'; break;
+                case 0x09: $out .= '\\t'; break;
+                case 0x0A: $out .= '\\n'; break;
+                case 0x0C: $out .= '\\f'; break;
+                case 0x0D: $out .= '\\r'; break;
+                case 0x26: $out .= '\\u0026'; break;
+                case 0x3C: $out .= '\\u003c'; break;
+                case 0x3E: $out .= '\\u003e'; break;
+                case 0x2028: $out .= '\\u2028'; break;
+                case 0x2029: $out .= '\\u2029'; break;
+                default:
+                    if ($cp < 0x20) {
+                        $out .= sprintf('\\u%04x', $cp);
+                    } else {
+                        $out .= $ch;
+                    }
+            }
+        }
+        return $out . '"';
+    }
 }
