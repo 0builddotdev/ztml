@@ -212,6 +212,30 @@ final class Scanner
         return -1;
     }
 
+    /**
+     * First '<' in [$from, $end) that lies outside every {{ }} interpolation of
+     * $interps (the ones collected for this attribute value), or -1. Inside an
+     * open <noscript> a printed value could complete the </noscript end tag, so
+     * any '<' written outside {{ }} in an attribute value is a syntax-error;
+     * inside {{ }} nothing is checked (§6.2). $interps is in source order and
+     * within [$from, $end].
+     *
+     * @param list<array> $interps
+     */
+    private function findLessOutsideInterps(int $from, int $end, array $interps): int
+    {
+        $pos = $from;
+        foreach ($interps as $tok) {
+            $off = strpos($this->s, '<', $pos);
+            if ($off !== false && $off < $tok['start']) {
+                return $off;
+            }
+            $pos = $tok['end'];
+        }
+        $off = strpos($this->s, '<', $pos);
+        return ($off !== false && $off < $end) ? $off : -1;
+    }
+
     // ---- Text and interpolations -----------------------------------------
 
     private function text(): void
@@ -822,6 +846,16 @@ final class Scanner
                         while ($this->i < $this->n && !self::ws($this->s[$this->i]) && $this->s[$this->i] !== '>') {
                             if ($this->s[$this->i] === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
                                 $this->err('invalid-interpolation', $this->i, '{{ }} in an unquoted attribute value');
+                                // §6.2: a '<' already read in this unquoted value
+                                // inside an open <noscript> is an earlier syntax-error
+                                // than the {{ here (§3). No {{ }} fits in an unquoted
+                                // value, so all of it is outside {{ }}.
+                                if (!str_starts_with(strtolower($aName), 'data-zt-') && $this->noscriptOpen()) {
+                                    $less = strpos($this->s, '<', $valueStart);
+                                    if ($less !== false && $less < $this->i) {
+                                        $this->err('syntax-error', $less, 'write &lt; for a < in an attribute inside <noscript>');
+                                    }
+                                }
                                 // Keep the attribute metadata so the directive
                                 // place/combination checks still run and can win
                                 // by position (§3; review H2d/H2e). interpOff marks
@@ -847,21 +881,23 @@ final class Scanner
                     'valueStart' => $valueStart, 'valueEnd' => $valueEnd,
                     'quote' => $quote,
                 ];
-                // §6.2: </noscript in a non-directive attribute value inside an
-                // open <noscript> would end the element in a browser. Directive
-                // values are not output, so they are exempt.
-                if ($hasEquals && $valueStart >= 0 && $valueEnd > $valueStart
-                    && !str_starts_with(strtolower($aName), 'data-zt-') && $this->noscriptOpen()) {
-                    $off = $this->findNoscriptEnd($valueStart, $valueEnd);
-                    if ($off >= 0) {
-                        $this->err('syntax-error', $off, '</noscript inside an attribute value in <noscript>');
-                    }
-                }
                 // Collect after the attribute is recorded, so a broken value
                 // still leaves its metadata for the §8 checks (review F2/A2).
                 // A broken interpolation does not abort the tag itself (A1e).
+                $interpBase = count($interps);
                 if ($collectValue !== null) {
                     $this->collectValueInterps($collectValue[0], $collectValue[1], $collectValue[2], $interps);
+                }
+                // §6.2: in an attribute value inside an open <noscript>, any '<'
+                // outside {{ }} is a syntax-error: a printed value could complete
+                // the </noscript end tag (title="</{{ x }}"). Inside {{ }} nothing
+                // is checked. Directive values are not output, so they are exempt.
+                if ($hasEquals && $valueStart >= 0 && $valueEnd > $valueStart
+                    && !str_starts_with(strtolower($aName), 'data-zt-') && $this->noscriptOpen()) {
+                    $off = $this->findLessOutsideInterps($valueStart, $valueEnd, array_slice($interps, $interpBase));
+                    if ($off >= 0) {
+                        $this->err('syntax-error', $off, 'write &lt; for a < in an attribute inside <noscript>');
+                    }
                 }
             }
             $readable = true;
