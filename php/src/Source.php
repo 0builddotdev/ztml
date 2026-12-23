@@ -31,6 +31,30 @@ final class Source
     /** @return array{0: int, 1: int} line and column of a byte offset */
     public function position(int $offset): array
     {
+        [$lo, $lineStart] = $this->lineIndex($offset);
+        $col = 1;
+        for ($i = $lineStart; $i < $offset; $i++) {
+            if ((ord($this->text[$i]) & 0xC0) !== 0x80) {
+                $col++;
+            }
+        }
+        return [$lo + 1, $col];
+    }
+
+    /**
+     * The byte offset just after the last LF before $offset (0 if none): the
+     * start of the line containing $offset. Binary search over the precomputed
+     * line starts, so it is O(log n) even when the file has no newlines (§5.2
+     * unit rule; review K).
+     */
+    public function lineStartOf(int $offset): int
+    {
+        return $this->lineIndex($offset)[1];
+    }
+
+    /** @return array{0: int, 1: int} line index and line-start byte offset */
+    private function lineIndex(int $offset): array
+    {
         $offset = max(0, min($offset, strlen($this->text)));
         $lo = 0;
         $hi = count($this->lineStarts) - 1;
@@ -42,14 +66,7 @@ final class Source
                 $hi = $mid - 1;
             }
         }
-        $lineStart = $this->lineStarts[$lo];
-        $col = 1;
-        for ($i = $lineStart; $i < $offset; $i++) {
-            if ((ord($this->text[$i]) & 0xC0) !== 0x80) {
-                $col++;
-            }
-        }
-        return [$lo + 1, $col];
+        return [$lo, $this->lineStarts[$lo]];
     }
 
     public function error(string $code, int $offset, string $message = ''): ZtmlError

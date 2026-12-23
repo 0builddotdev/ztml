@@ -289,6 +289,37 @@ checkCase('H5 non-orphan elsif without value still syntax-error', '<b data-zt-if
 checkCase('H5 special-content error does not hide unclosed element', '<b data-zt-if="true"><script><!--</script>',
     $empty, 'strict', null, 'syntax-error 1:1');
 
+// ---- J1. An element that has its end tag is not "unclosed" (§5.2, §3) -------
+// After a broken {{ in text or an error inside a special element, keep reading
+// tokens to the end of the file; the earliest error wins (review 3).
+
+checkCase('J1 unclosed {{ then end tag', '<b data-zt-if="true">{{</b>',
+    $empty, 'strict', null, 'syntax-error 1:22');
+checkCase('J1 unclosed string then end tag', "<b data-zt-if=\"true\">{{ 'a</b>",
+    $empty, 'strict', null, 'syntax-error 1:25');
+checkCase('J1 {{ in script then end tags', '<b data-zt-if="true"><script>{{</script></b>',
+    $empty, 'strict', null, 'invalid-interpolation 1:30');
+checkCase('J1 <!-- in script then end tags', '<b data-zt-if="true"><script><!--</script></b>',
+    $empty, 'strict', null, 'syntax-error 1:30');
+checkCase('J1 markup in title then end tags', '<b data-zt-if="true"><title><i</title></b>',
+    $empty, 'strict', null, 'syntax-error 1:29');
+checkCase('J1 earlier undeclared wins over title markup', '<title data-zt-if="true">{{ y }}<i></title>',
+    $empty, 'strict', null, 'undeclared-variable 1:29');
+checkCase('J1 without the end tag the element is unclosed', '<b data-zt-if="true">{{',
+    $empty, 'strict', null, 'syntax-error 1:1');
+
+// ---- J2. elsif with nothing before it, plus else on the same tag (§5.2, §3) --
+
+checkCase('J2 orphan elsif before else reports at elsif', '<b data-zt-elsif="true" data-zt-else>x</b>',
+    $empty, 'strict', null, 'invalid-directive 1:4');
+checkCase('J2 else before elsif reports at else', '<b data-zt-else data-zt-elsif="true">x</b>',
+    $empty, 'strict', null, 'invalid-directive 1:4');
+
+// ---- J3. Unsupported reference in a string that is also unclosed (§5.4) -----
+
+checkCase('J3 decode error in first string beats wrong-arity', '{{ 1 | replace: "&nbsp;, "size" }}',
+    $empty, 'strict', null, 'syntax-error 1:17');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

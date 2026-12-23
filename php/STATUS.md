@@ -15,6 +15,11 @@ cases, which need `@assign`/defaults from slice 7.
 **Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
 suite run after each. H5 is applied with the merged spec (step 4).
 
+**Review 3 (`ztml-php-review.md`, J1/J2/J3/K) is applied** (see below). The three
+error-reporting mistakes are fixed and the deep-nesting / many-sibling compile is
+now linear. Every J example is a regression test in `php/tests/review.php` (93
+checks). No previously passing case changed.
+
 **Transitional version note.** `SPEC_VERSION` is still `0.1.0` — the last released
 version the engine fully implements (all 461 original cases still pass). The
 worktree's `VERSION` is now `0.3.0-draft`, so the engine test "SPEC_VERSION matches
@@ -151,6 +156,42 @@ spec merge (step 4), not here.
   error in the input or in another filter's arguments does not suppress this
   filter's note (an earlier real arity error still wins). Applied to
   interpolations, directive values and `for` clauses alike.
+
+## Review 3 (`ztml-php-review.md`, commit `09ffe12`)
+
+Applied in the review's order. Every J example is a regression test in
+`php/tests/review.php` (now 93 checks). Whole suite run after: still 537/907, no
+previously passing case changed.
+
+- **J1** — an element that *does* have its end tag is no longer reported as
+  unclosed. After a broken `{{` in text, or an error inside a special element that
+  has its end tag, the scanner now keeps reading tokens to the end of the file
+  (instead of stopping), so the end tags after the error are seen and the earliest
+  error wins (§5.2, §3). `Scanner::textParts` no longer aborts on an unclosed
+  interpolation; `Scanner::specialContent` records the content error, consumes the
+  special element's end tag and continues. Without the end tag, `syntax-error 1:1`
+  (the unclosed directive element) still stands.
+- **J2** — `data-zt-elsif` + `data-zt-else` on one element that follows no chain is
+  reported at the `elsif` (the first elsif/else attribute, left to right), not the
+  later `else`. `TreeBuilder::buildElementNode` picks the placement position from
+  the first elsif/else attribute; the else-first order and repeated-else cases are
+  unchanged.
+- **J3** — an unsupported reference in a string that is also unclosed later:
+  `Scanner::unclosedInterp` now carries `decodeErrorOff`, so a filter whose
+  argument span contains the decode error still suppresses its `wrong-arity` /
+  `unknown-filter` note (§5.4) and the earlier `syntax-error` at the string wins.
+- **K** — compile is now linear in nesting depth and sibling count:
+  - `Scanner::unit` uses `Source::lineStartOf` (binary search over precomputed line
+    starts) instead of copying the prefix with `substr` (O(n²) with no newlines).
+  - `TreeBuilder::precompute` tracks the innermost svg/math/foreignObject with an
+    incremental context stack instead of scanning the whole open-element stack per
+    start tag (O(n²) for deep nesting).
+  - `TreeBuilder::applyCoverage` clips raw nodes with an advancing pointer over the
+    sorted coverage instead of re-scanning it from the start per raw node (O(n²)
+    for many siblings).
+  - `array_splice` on the open-element stacks replaced with `array_pop` loops.
+  20,000 nested directive elements: ~10s → ~1s; 8,000 `data-zt-if` lines: ~1.3s →
+  ~0.4s (and ~2× per doubling, i.e. linear).
 
 ## Step 4 — new cases for features already implemented (0.3.0-draft)
 

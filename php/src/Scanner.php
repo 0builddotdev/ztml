@@ -155,11 +155,14 @@ final class Scanner
                 }
                 [$tok, $next, $ok] = $this->scanInterp($j, $end, $attrName);
                 if (!$ok) {
-                    $this->aborted = true;
                     if ($tok !== null) {
                         $parts[] = $tok; // parse it so an earlier inner error is reported (§3)
                     }
                     $this->emitText($parts, $start, $end, true, true);
+                    // Keep reading tokens to the end of the file: an unclosed {{ in
+                    // text does not make the tags after it unknown, so a directive
+                    // element that does have its end tag is not "unclosed" (§5.2,
+                    // §3; review J1). The earliest error still wins.
                     return $parts;
                 }
                 $parts[] = $tok;
@@ -250,7 +253,7 @@ final class Scanner
                 $prevBrace = false;
                 if ($c === "\r" || $c === "\n") {
                     $this->err('syntax-error', $strStart, 'unclosed string (line break)');
-                    return [$this->unclosedInterp($open, $regionEnd, $attrName, $chars, $offs), $regionEnd, false];
+                    return [$this->unclosedInterp($open, $regionEnd, $attrName, $chars, $offs, $decodeErrorOff), $regionEnd, false];
                 }
                 if ($escaped) {
                     $escaped = false;
@@ -297,7 +300,7 @@ final class Scanner
         } else {
             $this->err('syntax-error', $open, 'unclosed interpolation');
         }
-        return [$this->unclosedInterp($open, $regionEnd, $attrName, $chars, $offs), $regionEnd, false];
+        return [$this->unclosedInterp($open, $regionEnd, $attrName, $chars, $offs, $decodeErrorOff), $regionEnd, false];
     }
 
     /**
@@ -306,12 +309,15 @@ final class Scanner
      * earlier error inside it is reported (§3), and so the place of the {{ is
      * checked even though it is unclosed (§6.3, §8.5; review F2/A1/A2).
      */
-    private function unclosedInterp(int $open, int $regionEnd, ?string $attrName, array $chars, array $offs): array
+    private function unclosedInterp(int $open, int $regionEnd, ?string $attrName, array $chars, array $offs, int $decodeErrorOff = -1): array
     {
         return [
             'kind' => 'interp', 'start' => $open, 'end' => $regionEnd,
             'chars' => $chars, 'offsets' => $offs,
             'exprEnd' => $regionEnd, 'attrName' => $attrName, 'unclosed' => true,
+            // Keep the first decode-error offset so a filter whose argument span
+            // contains it still suppresses its name/arity note (§5.4; review J3).
+            'decodeErrorOff' => $decodeErrorOff,
         ];
     }
 
@@ -442,8 +448,10 @@ final class Scanner
      */
     public function unit(int $start, int $end): array
     {
-        $lineStart = strrpos(substr($this->s, 0, $start), "\n");
-        $lineStart = $lineStart === false ? 0 : $lineStart + 1;
+        // The start of the line containing $start, via a binary search over the
+        // precomputed line starts (Source). Copying the prefix (substr) or scanning
+        // back with strrpos was O(n^2) over many nested elements (review K).
+        $lineStart = $this->src->lineStartOf($start);
         for ($j = $lineStart; $j < $start; $j++) {
             if ($this->s[$j] !== ' ' && $this->s[$j] !== "\t") {
                 return [$start, $end, false];
@@ -836,17 +844,20 @@ final class Scanner
             return;
         }
         if ($kind === 'raw') {
+            $bad = false;
             for ($j = $contentStart; $j < $endTagStart; $j++) {
                 if (substr($this->s, $j, 4) === '<!--') {
-                    $this->abort('syntax-error', $j, '<!-- inside raw text', false);
-                    return;
+                    $this->err('syntax-error', $j, '<!-- inside raw text');
+                    $bad = true;
+                    break;
                 }
                 if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
-                    $this->abort('invalid-interpolation', $j, '{{ }} inside raw text', false);
-                    return;
+                    $this->err('invalid-interpolation', $j, '{{ }} inside raw text');
+                    $bad = true;
+                    break;
                 }
             }
-            if ($endTagStart > $contentStart) {
+            if (!$bad && $endTagStart > $contentStart) {
                 $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $endTagStart,
                     'parts' => [['kind' => 'raw', 'start' => $contentStart, 'end' => $endTagStart]]];
             }
@@ -862,11 +873,8 @@ final class Scanner
                     if ($j > $rawStart) {
                         $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $j];
                     }
-                    if ($parts !== []) {
-                        $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $j, 'parts' => $parts];
-                    }
-                    $this->abort('syntax-error', $j, 'markup inside a text-only element', false);
-                    return;
+                    $this->err('syntax-error', $j, 'markup inside a text-only element');
+                    break;
                 }
                 if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
                     if ($j > 0 && $this->s[$j - 1] === '<') {
@@ -887,14 +895,10 @@ final class Scanner
                     }
                     [$tok, $next, $ok] = $this->scanInterp($j, $regionEnd, null);
                     if (!$ok) {
-                        $this->aborted = true;
                         if ($tok !== null) {
                             $parts[] = $tok;
                         }
-                        if ($parts !== []) {
-                            $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $endTagStart, 'parts' => $parts];
-                        }
-                        return;
+                        break;
                     }
                     $parts[] = $tok;
                     $j = $next;
@@ -903,13 +907,16 @@ final class Scanner
                 }
                 $j++;
             }
-            if ($rawStart < $endTagStart) {
+            if ($j >= $endTagStart && $rawStart < $endTagStart) {
                 $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $endTagStart];
             }
             if ($parts !== []) {
                 $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $endTagStart, 'parts' => $parts];
             }
         }
+        // A content error does not make the tags after the element unknown: the
+        // special element has its end tag, so consume it and keep scanning to the
+        // end of the file (§5.2, §3; review J1). The earliest error still wins.
         $this->i = $endTagStart;
         $this->endTag();
     }

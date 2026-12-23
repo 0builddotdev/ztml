@@ -54,26 +54,36 @@ final class TreeBuilder
     private function precompute(): void
     {
         $stack = [];
+        // The innermost open svg/math/foreignObject is tracked incrementally as a
+        // stack of [main-stack index, name], so each start tag is O(1) instead of
+        // scanning the whole open-element stack (which was O(n^2); review K).
+        $ctxStack = [];
         foreach ($this->tokens as $k => $t) {
             if ($t['kind'] === 'start') {
                 $ctx = false;
-                for ($j = count($stack) - 1; $j >= 0; $j--) {
-                    if ($stack[$j] === 'svg' || $stack[$j] === 'math' || $stack[$j] === 'foreignobject') {
-                        $ctx = $stack[$j] === 'svg' || $stack[$j] === 'math';
-                        break;
-                    }
+                if ($ctxStack !== []) {
+                    $top = $ctxStack[count($ctxStack) - 1][1];
+                    $ctx = $top === 'svg' || $top === 'math';
                 }
                 $this->svgCtx[$k] = $ctx;
                 $this->scEff[$k] = $t['selfClose'] && $this->selfCloses($t['lname'], $ctx);
                 $this->isDir[$k] = $this->isDirectiveToken($t);
                 if (!$t['void'] && !$this->scEff[$k]) {
+                    if ($t['lname'] === 'svg' || $t['lname'] === 'math' || $t['lname'] === 'foreignobject') {
+                        $ctxStack[] = [count($stack), $t['lname']];
+                    }
                     $stack[] = $t['lname'];
                 }
             } elseif ($t['kind'] === 'end') {
                 $ln = strtolower($t['name']);
                 for ($j = count($stack) - 1; $j >= 0; $j--) {
                     if ($stack[$j] === $ln) {
-                        array_splice($stack, $j);
+                        while (count($stack) > $j) {
+                            array_pop($stack);
+                        }
+                        while ($ctxStack !== [] && $ctxStack[count($ctxStack) - 1][0] >= $j) {
+                            array_pop($ctxStack);
+                        }
                         break;
                     }
                 }
@@ -304,24 +314,24 @@ final class TreeBuilder
 
         $condDir = null;
         $isElse = false;
-        $elseDir = null;
+        $firstChainDir = null;
         foreach ($dirs as $d) {
             if (in_array($d['kind'], ['if', 'unless', 'elsif'], true) && $condDir === null) {
                 $condDir = $d;
             }
             if ($d['kind'] === 'else') {
                 $isElse = true;
-                // The first else gives the branch its placement position, just as
-                // the first if/unless/elsif does (§5.2; review H2c).
-                if ($elseDir === null) {
-                    $elseDir = $d;
-                }
+            }
+            // The first elsif/else attribute (left to right) gives the element its
+            // placement position (§5.2; review J2). An elsif that has nothing before
+            // it to belong to is reported at the elsif, even if a later else on the
+            // same tag is also invalid; a repeated else is reported at the first one.
+            if (($d['kind'] === 'elsif' || $d['kind'] === 'else') && $firstChainDir === null) {
+                $firstChainDir = $d;
             }
         }
         // The attribute that gives this element its branch identity (§3 position).
-        // An else attribute decides placement even when the tag also carries an
-        // (invalid) if/unless/for combination: the placement error points at it.
-        $branchDir = $elseDir ?? $condDir ?? $forDir;
+        $branchDir = $firstChainDir ?? $condDir ?? $forDir;
         $branchAttrOff = $branchDir !== null ? $branchDir['attr']['nameStart'] : $t['start'];
 
         $start = $t['start'];
@@ -846,16 +856,25 @@ final class TreeBuilder
         usort($covered, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
 
         $new = [];
+        // Raw nodes appear in document order, so a single pointer advances through
+        // the sorted coverage instead of re-scanning it from the start for every
+        // raw node (which was O(n^2) over many siblings; review K).
+        $ci = 0;
+        $m = count($covered);
         foreach ($nodes as $node) {
             if ($node['kind'] === 'raw') {
                 $cur = $node['start'];
                 $end = $node['end'];
-                foreach ($covered as [$cs, $ce]) {
-                    if ($ce <= $cur) {
-                        continue;
-                    }
+                while ($ci < $m && $covered[$ci][1] <= $cur) {
+                    $ci++;
+                }
+                for ($k = $ci; $k < $m; $k++) {
+                    [$cs, $ce] = $covered[$k];
                     if ($cs >= $end) {
                         break;
+                    }
+                    if ($ce <= $cur) {
+                        continue;
                     }
                     if ($cs > $cur) {
                         $new[] = ['kind' => 'raw', 'start' => $cur, 'end' => $cs];
@@ -972,7 +991,9 @@ final class TreeBuilder
                 $ln = strtolower($t['name']);
                 for ($j = count($stack) - 1; $j >= 0; $j--) {
                     if ($stack[$j]['lname'] === $ln) {
-                        array_splice($stack, $j);
+                        while (count($stack) > $j) {
+                            array_pop($stack);
+                        }
                         break;
                     }
                 }
