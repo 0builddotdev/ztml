@@ -258,5 +258,61 @@ and `(int)`/`(float)`/`intval`/`floatval`/`settype` casts:
 
 ## Next
 
-No further implementation is planned for 0.1.0. The review is fully applied; the
-engine is ready for re-review.
+**Slice 7 part 2 — blocks: `data-zt-fragment`, `data-zt-snippet`, `data-zt-render`
+with files (§5.6).** Stopped here deliberately at the part-1 commit boundary
+(`$app`/defaults/`@assign` done); the blocks sub-step is large and was not started,
+so nothing is half-built. Test groups: `fragment` (36), `snippet` (15), `render`
+(60), plus the 3 remaining `app` cases (`as-input`, `in-blocks`,
+`unregistered-in-file`). Design notes from reading the cases and §5.6:
+
+- **Compile model must become multi-file.** Compile the entry template, collect its
+  fragments/snippets into a block registry (name → element + inputs + body), then
+  resolve every `data-zt-render` target. A target `name` is a local block;
+  `'path'` is a file; `'path#block'` a block in a file. Files are loaded
+  **breadth-first** and each compiled on its own; files can render each other
+  (`render/files-render-each-other`, `render/recursive`). Compile-error order is
+  §5.6: a file's own errors before its targets' errors, breadth-first across files
+  (`render/file-order-breadth-first`, `render/file-errors-before-targets`,
+  `render/own-errors-before-targets`). An error in another file is reported with
+  that file's path (`ZtmlError` needs a file/path field; the runner appends it).
+- **Target grammars (§5.6):** `fragment`/`snippet` = `name { "," argument }`;
+  `render` = `target { "," argument }`; `argument` = `word [ ":" no_pipe_expr ]`
+  (shorthand `word` passes the caller's same-named value). Inputs are declared for
+  the block body only; a fragment's condition/other attributes stay in the outer
+  scope (`fragment/condition-is-outside`, `fragment/condition-cannot-see-input`,
+  `fragment/loop-variable-not-visible`, `fragment/forloop-not-visible`); a
+  fragment's inputs see the loop vars (`fragment/forloop-as-input`). Inputs cannot
+  see each other (`fragment/inputs-cannot-see-each-other`); defaults see earlier
+  inputs (`snippet/default-sees-earlier-input`) but not the outside
+  (`snippet/default-cannot-see-outside`). Duplicate input names →
+  `duplicate-declaration`; two blocks with one name → `duplicate-declaration`.
+- **Checks:** `unknown-block` (target not found, incl. case-sensitive,
+  `render/local-name-is-not-a-file`), `missing-input` (no default, not passed;
+  checked before `unknown-slot`), `unknown-input` (passed but not declared).
+  Fragment/snippet combos: at most one of fragment/snippet/fill; snippet/fill with
+  control-flow → `invalid-directive`; fragment may combine with for/if. render on
+  void/special element or with html/slot → `invalid-directive`.
+- **Path security (§5.6):** a file path is relative, `/`-separated, confined to the
+  template folder; reject absolute, `..`, `.`, `//`, leading `.`, `\`, spaces,
+  empty, empty block (`render/path-*` all `syntax-error` at the target). The runner
+  must supply the case folder as the file root and load other `.html` files by path.
+- **Render:** a fragment renders in place (its unit) with its inputs; a snippet
+  outputs nothing where defined; `data-zt-render` sets the element content to the
+  rendered target (template unwrapping applies). Block body renders with only its
+  inputs + `$app` (caller names not visible, `render/caller-names-not-visible`).
+  Depth limit 100 nested block renders, counting **active** renders only
+  (`render/depth-100/101`, `render/depth-counts-active-only`), checked before inputs
+  (`render/depth-checked-before-inputs`); `limit-exceeded` at the target.
+- **`block` meta:** when `meta.json` has `block`, render that fragment/snippet alone
+  with the data as its inputs (ignoring its condition,
+  `fragment/on-its-own-ignores-condition`), using its unit
+  (`fragment/inline-unit-on-its-own`, `snippet/ordinary-element-keeps-unit`).
+- **`unknown-slot`:** content supplied to a block with no slot
+  (`render/with-content`); whitespace-only content is allowed
+  (`render/with-whitespace-content`). Full slots/fills are slice 8.
+- A rendered file that ends mid-construct is a compile error in that file
+  (`render/file-ends-with-less-than`, `render/unclosed-comment-in-file`), except an
+  open end is allowed after a block (`render/open-end-allowed-for-block`).
+
+After blocks: slice 8 (slot/fill/@layout), slice 9 (JSON scripts), then set
+`SPEC_VERSION` to `0.3.0-draft` + commit and extend the engine tests (step 5).
