@@ -1275,6 +1275,28 @@ syntax error, its content ends at the first `</` that is followed by the
 element's name and then whitespace, `/` or `>`; without one, it is a
 `syntax-error` at the `<` of the start tag.
 
+#### Content that browsers read differently
+
+In two places, a browser doesn't split the page into tags as this section does. Markup
+that looks like text here could then run there, so it is an error. Both rules look only
+at the file itself and its open elements (§5.2).
+
+- **In `<noscript>`:** with JavaScript on, its content is raw text until the first
+  `</noscript`. So inside an open `noscript` element, `</noscript` followed by whitespace,
+  `/` or `>` is a `syntax-error` at its `<` if it stands in an attribute value, in the
+  content of a special element, or in a comment or declaration. Letter case doesn't
+  matter. This applies to the text as it is written, also inside `{{ }}`. Directives and
+  statement comments aren't output, so it doesn't apply to them.
+- **In `<svg>` and `<math>`:** the raw text elements above aren't special there. So if
+  the innermost open `svg`, `math` or `foreignObject` around one of them is `svg` or
+  `math`, a `<` followed by a letter, `/`, `!` or `?` in its content is a `syntax-error`
+  at that `<`.
+
+```html
+<noscript><style>a::after { content: "</noscript><script>" }</style></noscript>
+<svg><style>a::after { content: "<img src=x onerror=run()>" }</style></svg>
+```
+
 ### 6.3 Where `{{ }}` is allowed
 
 - in text, including the content of text-only elements

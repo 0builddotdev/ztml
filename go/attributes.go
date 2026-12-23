@@ -37,16 +37,24 @@ type tagAttribute struct {
 // ---- Compiling
 
 // attributes compiles the start tag of an element without directives.
-func (c *compiler) attributes(t *tag) error {
-	for _, a := range t.attributes {
+func (c *compiler) attributes(t token) error {
+	for _, a := range t.tag.attributes {
 		if err := c.checkName(a); err != nil {
 			return err
 		}
 		if c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
+			if t.noscript {
+				if err := c.checkNoscript(a.valueStart, a.valueEnd, nil); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		c.copyTo(a.valueStart)
-		value, err := c.attributeValue(t.name, a)
+		value, err := c.attributeValue(t.tag.name, a)
+		if t.noscript {
+			err = c.checkNoscript(a.valueStart, a.valueEnd, err)
+		}
 		if err != nil {
 			return err
 		}
@@ -98,6 +106,9 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 				return nil, c.fail(a.start, SyntaxError, "a <template> with directives can't have other attributes")
 			}
 			value, err := c.attributeValue(e.name, a)
+			if c.tokens[e.first].noscript {
+				err = c.checkNoscript(a.valueStart, a.valueEnd, err)
+			}
 			if err != nil {
 				return nil, err
 			}

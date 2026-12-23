@@ -38,6 +38,7 @@ type token struct {
 	kind       tokenKind
 	start, end int
 	tag        *tag // for a startTag, and for the content of a special element
+	noscript   bool // it is inside a <noscript>
 }
 
 type tokenKind int
@@ -87,7 +88,26 @@ func (s *scanner) scan() error {
 	return nil
 }
 
-func (s *scanner) add(t token) { s.tokens = append(s.tokens, t) }
+func (s *scanner) add(t token) {
+	t.noscript = slices.ContainsFunc(s.open, func(e openElement) bool { return e.tag.name == "noscript" })
+	s.tokens = append(s.tokens, t)
+}
+
+// noscriptEnd finds the end tag that a browser with JavaScript sees. For it, the
+// inside of a <noscript> is raw text (SPEC §6.2).
+var noscriptEnd = regexp.MustCompile(`(?i)</noscript[\t\n\f\r />]`)
+
+// checkNoscript reports a </noscript> in src[from:to], a part of a <noscript> that
+// isn't an end tag here. err is another error in that part, or nil. The first of
+// them counts.
+func (c *compiler) checkNoscript(from, to int, err error) error {
+	// The > after an unquoted value counts too: <a title=</noscript>
+	found := noscriptEnd.FindStringIndex(c.src[from:min(to+1, len(c.src))])
+	if found == nil || err != nil && err.(*Error).offset <= from+found[0] {
+		return err
+	}
+	return c.fail(from+found[0], SyntaxError, "this would end the <noscript> in a browser")
+}
 
 // nextMarkup returns the position of the first markup in src[from:to], or to.
 func (c *compiler) nextMarkup(from, to int) int {
@@ -201,7 +221,7 @@ var voidElements = map[string]bool{
 }
 
 func (s *scanner) startTag(start int) error {
-	t := &tag{start: start}
+	t := &tag{start: start, inForeign: len(s.open) > 0 && s.open[len(s.open)-1].inForeign}
 	err := s.scanTag(t)
 	index := len(s.tokens)
 	s.add(token{kind: startTagToken, start: start, end: t.end, tag: t})
@@ -217,7 +237,7 @@ func (s *scanner) startTag(start int) error {
 	if special == nil {
 		special = textElements[t.name]
 	}
-	inForeign := len(s.open) > 0 && s.open[len(s.open)-1].inForeign
+	inForeign := t.inForeign
 	switch t.name {
 	case "svg", "math":
 		inForeign = true
@@ -254,8 +274,9 @@ type tag struct {
 	attributes []attribute
 	start, end int
 	nameEnd    int
-	slash      int // where the / of a final /> is, or -1
-	endTag     int // for a directive element: the index of its last token
+	slash      int  // where the / of a final /> is, or -1
+	inForeign  bool // it is SVG or MathML
+	endTag     int  // for a directive element: the index of its last token
 }
 
 func (t *tag) isDirective() bool {

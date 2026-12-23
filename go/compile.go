@@ -77,13 +77,17 @@ func (c *compiler) block(from, to int) error {
 			err = c.text(t.start, t.end)
 		case contentToken:
 			err = c.special(t)
+		case otherToken: // an end tag is never in the way: it ends the <noscript> here too
+			if t.noscript && c.src[t.start+1] != '/' {
+				err = c.checkNoscript(t.start, t.end, nil)
+			}
 		case commentToken:
 			err = c.statement(t)
 		case startTagToken:
 			if t.tag.isDirective() {
 				i, err = c.chain(i)
 			} else {
-				err = c.attributes(t.tag)
+				err = c.attributes(t)
 			}
 		}
 		if err != nil {
@@ -129,6 +133,14 @@ func (c *compiler) text(from, to int) error {
 
 // special compiles the inside of an element such as <script> or <title>.
 func (c *compiler) special(t token) error {
+	err := c.specialContent(t)
+	if t.noscript {
+		err = c.checkNoscript(t.start, t.end, err)
+	}
+	return err
+}
+
+func (c *compiler) specialContent(t token) error {
 	name := t.tag.name
 	if textElements[name] != nil {
 		markup := c.nextMarkup(t.start, t.end)
@@ -141,6 +153,9 @@ func (c *compiler) special(t token) error {
 		return nil
 	}
 	brace := c.nextInterpolation(t.start, t.end)
+	if markup := c.nextMarkup(t.start, t.end); t.tag.inForeign && markup < t.end && (brace < 0 || markup < brace) {
+		return c.fail(markup, SyntaxError, "in SVG and MathML, browsers read this as a tag, also in <"+name+">")
+	}
 	comment := strings.Index(c.src[t.start:t.end], "<!--")
 	if comment >= 0 && (brace < 0 || t.start+comment < brace) {
 		return c.fail(t.start+comment, SyntaxError, "<!-- can't be used in <"+name+">")

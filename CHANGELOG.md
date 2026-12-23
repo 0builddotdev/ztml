@@ -39,6 +39,15 @@ Settled:
 - Data that can't be read isn't a template error, and an engine may limit how deeply
   data is nested (§4.1). The suite doesn't cover this.
 
+Fixed for security. Both need unusual markup in the template itself, and are now a
+`syntax-error` (§6.2):
+
+- `</noscript` inside an attribute, comment, `style` or `script` of a `<noscript>`. A
+  browser ends the element there, so a printed value after it could run as JavaScript:
+  `noscript/*`
+- Markup inside a `style`, `script` or other raw text element of an `<svg>` or `<math>`,
+  which a browser reads as real tags: `html/svg-*`, `html/math-*`
+
 The other changes are clearer wording, and more tests for rules that were already clear:
 units next to `{{ }}` and at the end of a file, `data-zt-else` after a loop without output,
 missing end tags, `nil` as a filter argument, `<!--` and a `\` before `{{` in `on*` attributes,
