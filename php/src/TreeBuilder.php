@@ -377,14 +377,10 @@ final class TreeBuilder
         }
 
         $condDir = null;
-        $isElse = false;
         $firstChainDir = null;
         foreach ($dirs as $d) {
             if (in_array($d['kind'], ['if', 'unless', 'elsif'], true) && $condDir === null) {
                 $condDir = $d;
-            }
-            if ($d['kind'] === 'else') {
-                $isElse = true;
             }
             // The first elsif/else attribute (left to right) gives the element its
             // placement position (§5.2; review J2). An elsif that has nothing before
@@ -408,7 +404,13 @@ final class TreeBuilder
             'kind' => 'element', 'lname' => $t['lname'], 'isTemplate' => $isTemplate,
             'start' => $start, 'end' => $end, 'unitStart' => $uStart, 'unitEnd' => $uEnd,
             'wholeLine' => $wholeLine, 'dirs' => $dirs, 'hasFor' => $forDir !== null,
-            'condKind' => $isElse ? 'else' : ($condDir !== null ? $condDir['kind'] : null),
+            // The branch identity is the first elsif/else attribute, matching
+            // branchAttrOff (§5.2; review L2). An elsif+else element after a loop
+            // is an elsif for placement, so "elsif can't follow a loop" is reported
+            // at the elsif, earlier than the elsif+else combination at the else.
+            // Such a combination is always a compile error, so this never changes
+            // how a valid element renders.
+            'condKind' => $firstChainDir !== null ? $firstChainDir['kind'] : ($condDir !== null ? $condDir['kind'] : null),
             'condExpr' => $condDir !== null ? $condDir['expr'] : null,
             'branchAttrOff' => $branchAttrOff,
             'forDir' => $forDir, 'htmlDir' => $htmlDir,

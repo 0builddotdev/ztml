@@ -712,11 +712,15 @@ final class Scanner
                                 $this->err('invalid-interpolation', $this->i, '{{ }} in an unquoted attribute value');
                                 // Keep the attribute metadata so the directive
                                 // place/combination checks still run and can win
-                                // by position (§3; review H2d/H2e).
+                                // by position (§3; review H2d/H2e). interpOff marks
+                                // that the value broke at a {{: an unquoted directive
+                                // value *with* {{ is not a "must be quoted" syntax-error
+                                // but this invalid-interpolation (§5.2, §6.3; review L1).
                                 $attrs[] = [
                                     'name' => $aName, 'nameStart' => $aNameStart, 'nameEnd' => $aNameEnd,
                                     'hasEquals' => $hasEquals, 'equalsOff' => $equalsOff,
                                     'valueStart' => $valueStart, 'valueEnd' => $this->i, 'quote' => '',
+                                    'interpOff' => $this->i,
                                 ];
                                 throw new TagAbort();
                             }

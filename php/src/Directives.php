@@ -177,7 +177,14 @@ final class Directives
                 continue;
             }
             if ($attr['quote'] === '') {
-                $errors[] = self::err('syntax-error', $attr['valueStart'], 'directive value must be quoted');
+                // §5.2: an unquoted value *without* {{ is a syntax-error at its
+                // first character. With {{ the value is not a directive expression
+                // at all: the {{ is an invalid-interpolation (§6.3), already
+                // reported by the scanner at its own position, so no syntax-error
+                // at the value start is added (review L1).
+                if (!isset($attr['interpOff'])) {
+                    $errors[] = self::err('syntax-error', $attr['valueStart'], 'directive value must be quoted');
+                }
                 $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
                     'expr' => null, 'exprOff' => $nameOff, 'clause' => null];
                 continue;

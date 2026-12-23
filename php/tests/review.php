@@ -320,6 +320,32 @@ checkCase('J2 else before elsif reports at else', '<b data-zt-else data-zt-elsif
 checkCase('J3 decode error in first string beats wrong-arity', '{{ 1 | replace: "&nbsp;, "size" }}',
     $empty, 'strict', null, 'syntax-error 1:17');
 
+// ---- L1. {{ in an unquoted directive value (§5.2, §6.3) --------------------
+// An unquoted value *without* {{ is a syntax-error at its first character; with
+// {{ the {{ is an invalid-interpolation at its own position, not a syntax-error
+// at the value start (review 4).
+
+checkCase('L1 unquoted value then {{', '<b data-zt-if=x{{ 1 }}>x</b>',
+    $empty, 'strict', null, 'invalid-interpolation 1:16');
+checkCase('L1 unquoted value with quote then {{', "<b data-zt-if=b'{{ 1 }}'>x</b>",
+    $empty, 'strict', null, 'invalid-interpolation 1:17');
+checkCase('L1 unquoted without {{ stays syntax-error', "<!-- @props ok -->\n<p data-zt-if=ok>a</p>",
+    $empty, 'strict', null, 'syntax-error 2:15');
+checkCase('L1 empty unquoted value with {{', "<!-- @props ok -->\n<p data-zt-if={{ ok }}>a</p>",
+    $empty, 'strict', null, 'invalid-interpolation 2:15');
+checkCase('L1 else = with {{ stays syntax-error at =', '<b data-zt-if="true">x</b><p data-zt-else={{ 1 }}>y</p>',
+    $empty, 'strict', null, 'syntax-error 1:42');
+
+// ---- L2. elsif with else after a loop (§5.2, §3) ---------------------------
+// The first elsif/else attribute gives the element its branch identity, so an
+// elsif+else element after a loop is an elsif for placement: "elsif can't follow
+// a loop" is reported at the elsif, earlier than the combination at the else.
+
+checkCase('L2 elsif+else after a loop reports at elsif', '<br data-zt-for="i in [1]"><b data-zt-elsif="true" data-zt-else>x</b>',
+    $empty, 'strict', null, 'invalid-directive 1:31');
+checkCase('L2 elsif+else after a plain if reports at else', '<b data-zt-if="false">a</b><b data-zt-elsif="true" data-zt-else>x</b>',
+    $empty, 'strict', null, 'invalid-directive 1:52');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

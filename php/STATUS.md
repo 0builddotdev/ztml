@@ -16,8 +16,14 @@ suite run after each. H5 is applied with the merged spec (step 4).
 
 **Review 3 (`ztml-php-review.md`, J1/J2/J3/K) is applied** (see below). The three
 error-reporting mistakes are fixed and the deep-nesting / many-sibling compile is
-now linear. Every J example is a regression test in `php/tests/review.php` (93
-checks). No previously passing case changed.
+now linear. Every J example is a regression test in `php/tests/review.php`. No
+previously passing case changed.
+
+**Review 4 (`ztml-php-review.md`, L1/L2) is applied** (see below). `main` was
+merged again (spec 0.3.0-draft at `72df2ad`, `==` is one token in `@assign`), adding
+one case the engine already passes: the suite is now **908 cases**. Every L example
+is a regression test in `php/tests/review.php` (now 100 checks). No previously
+passing case changed.
 
 **Transitional version note.** `SPEC_VERSION` is still `0.1.0` — the last released
 version the engine fully implements (all 461 original cases still pass). The
@@ -191,6 +197,28 @@ previously passing case changed.
   - `array_splice` on the open-element stacks replaced with `array_pop` loops.
   20,000 nested directive elements: ~10s → ~1s; 8,000 `data-zt-if` lines: ~1.3s →
   ~0.4s (and ~2× per doubling, i.e. linear).
+
+## Review 4 (`ztml-php-review.md`, L1/L2)
+
+Applied after merging `main` (step 1). Whole suite run after: still 581/908, no
+previously passing case changed. Both examples are regression tests in
+`php/tests/review.php` (now 100 checks).
+
+- **L1** — `{{` in an unquoted directive value (§5.2, §6.3): the "must be quoted"
+  rule has the exception "without `{{`". The scanner now marks the attribute
+  (`interpOff`) when an unquoted value breaks at a `{{`; `Directives` then adds no
+  `syntax-error` at the value start, so the scanner's `invalid-interpolation` at the
+  `{{` stands. `<b data-zt-if=x{{ 1 }}>` is `invalid-interpolation 1:16` (was
+  `syntax-error 1:15`); `<b data-zt-if=b'{{ 1 }}'>` is `invalid-interpolation 1:17`.
+  An unquoted value *without* `{{` is still a `syntax-error` at its first character;
+  `data-zt-else=` with a `{{` is still a `syntax-error` at the `=`.
+- **L2** — `data-zt-elsif` + `data-zt-else` after a loop (§5.2, §3): the element's
+  branch identity (`condKind`) is now the first elsif/else attribute, matching
+  `branchAttrOff` (J2). An elsif+else element after a `for` is an elsif for
+  placement, so "elsif can't follow a loop" is reported at the elsif
+  (`invalid-directive 1:31`), earlier than the elsif+else combination at the else
+  (was `1:52`). Such a combination is always a compile error, so no valid render
+  changes.
 
 ## Slice 7 — part 1 (`$app`, `@props` defaults, `@assign`)
 
