@@ -2,70 +2,67 @@
 
 Implements ztml spec **0.1.0**. Suite: 461 cases in 34 groups.
 
-**Stopped at the slice 4 boundary for context budget.** Slices 1–4 are complete
-and committed; the working tree is clean. Slice 5 (conditions, loops,
-whitespace) is the next work: it needs a tree AST (directive elements, sibling
-chains, `for`/`forloop`, the element unit rule, nesting and svg/math context
-checks, attribute stripping, `<template>` unwrapping). The §5.2 rules and all
-`directive`/`if`/`for`/`whitespace` cases have been read; the current flat AST
-(raw/interp/attrvalue) must become a tree. Slice 6 then adds `bind`, `class`,
-`html`, `json` and the §8.5 JavaScript check.
+**Slice 5 complete and committed.** Slices 1–5 are done; the working tree is
+clean. Conditions, loops and whitespace (§5.2) now work on a tree AST. The
+`data-zt-html` render path came along with the tree (raw-html is fully green).
+Slice 6 is next: `bind`, `class`, and the §8.5 JavaScript check for `on*`
+attributes (the `json` filter / §7.1 already landed in slice 3).
 
 ## Slices
 
 1. **Done** — test runner, JSON decoder (§4.1), values, `{{ name }}`, `@props`,
    lookups, missing values, number output (§4.5 ECMAScript), errors with
    positions (§3), statement comments (§5.3), the HTML scanner (§6) and HTML
-   escaping (§8.1). The full §5.4 expression *parser* is in place (compile
-   checks: undeclared-variable, unknown-filter, wrong-arity, syntax); evaluation
-   of comparisons/logic/ranges/collection literals/filters comes in slices 2–3.
-2. **Done** — expressions (§5.4) evaluation: comparisons (`==`, `!=`, ordering),
-   `contains`, `empty`, logic (`not`/`and`/`or` with short-circuit), ranges
-   (safe-integer bounds, 10000 limit), list/map literals (duplicate keys keep
-   first position/last value), and the pipe evaluation structure. Filter
-   *application* is slice 3.
-3. **Done** — core filters (§5.5): all 40 filters, nil propagation, type-before-
-   value checks, ASCII-only trimming, exact `round` via bcmath on the double's
-   exact decimal value, `modulo` via fmod, `date` (strict ISO-8601, no TZ
-   conversion), `json` (§7.1), and Unicode 17.0 case mapping (downcase/upcase/
-   capitalize + final sigma) from generated tables. Generator committed at
-   `php/tools/gen_unicode.php`; tables at `php/src/unicode_tables.php`.
+   escaping (§8.1).
+2. **Done** — expressions (§5.4) evaluation: comparisons, `contains`, `empty`,
+   logic with short-circuit, ranges, list/map literals, pipe structure.
+3. **Done** — core filters (§5.5): all 40 filters, nil propagation, exact
+   `round` via bcmath, `modulo` via fmod, `date`, `json` (§7.1), and Unicode
+   17.0 case mapping from generated tables (`php/tools/gen_unicode.php`).
 4. **Done** — escaping checks (§8.2–8.4): attribute classification, URL scheme
-   check (compile-time prefix + render-time whole value, template '&' vs data
-   '&', `about:invalid#ztml`), CSS check (`ztml-invalid`). Scanner verified
-   (`html`, `interpolation-place` fully pass). §8.5 JavaScript check is slice 6.
-5. Next — conditions, loops, whitespace (§5.2).
-6. `bind`, `class`, `html`, `json`, `on*` (§5.2, §7.1, §8.5).
+   check, CSS check.
+5. **Done** — conditions, loops, whitespace (§5.2) on a tree AST:
+   - `TreeBuilder` turns the scanner's flat tokens into a tree: directive
+     elements, sibling chains, proper-nesting checks, svg/math self-close
+     context, the whitespace "unit" rule (with the chain inline rule), and
+     start-tag attribute stripping (the "kept attribute or tag name" rule).
+   - `Directives` parses/validates directive attributes at compile time:
+     control-flow combinations, bind/class/html target and element rules,
+     `<template>` extra-attribute and unwrapping checks, character-reference
+     decoding (§6.4) and the `{{`-outside-string check.
+   - `ForClause` parses `identifier in pipe_expr {for_param}`; loop scope
+     (collection/limit/offset in the enclosing scope, the loop variable and
+     `forloop` for the other attributes and content), `forloop` map,
+     offset→limit→reversed, and `for … else`.
+   - `Renderer` walks the tree: chains pick the first truthy branch, loops
+     repeat the unit, templates unwrap by removing the opening/closing tag
+     units from inside the element unit.
+   - `data-zt-html` renders raw string content (ordinary elements and
+     `<template>`), so `raw-html` is fully green.
+6. Next — `bind`, `class`, and the §8.5 JavaScript check for `on*` (§5.2, §8.5).
 
 ## Exact pass count
 
-**307 passed, 154 failed (461 cases).**
+**412 passed, 49 failed (461 cases).**
 
-Slice-1 groups all pass:
+Slice-5 groups:
 
 | group | passed |
 |---|---|
-| lookup | 12/12 |
-| missing | 29/29 |
-| number | 7/7 |
-| optional | 8/8 |
-| output | 10/10 |
-| props | 14/14 |
-| size | 4/4 |
-| statement-comment | 7/7 |
-| syntax | 13/13 |
+| if | 13/13 |
+| for | 21/21 |
+| whitespace | 7/7 |
+| directive | 43/45 |
+| raw-html | 12/12 |
 
-Also fully passing: `html` 28/28, `interpolation-place` 9/9, `compare` 10/10,
-`contains` 6/6, `logic` 4/4, `reference` 9/9, `expr` 19/19, `range` 6/6,
-`filter` 13/13, `filter-string` 20/20, `filter-math` 17/17, `filter-list` 18/18,
-`filter-date` 12/12, `filter-json` 3/3, `escape-url` 9/9, `escape-css` 1/1.
-Remaining failures are all in later slices: JavaScript escaping (`escape` 4/5 —
-only `event-handler` left, `escape-js` 5/35, both §8.5 slice 6), directives
-(`directive` 8/45, `if` 1/13, `for` 0/21, `whitespace` 0/7), and attribute
-directives (`bind` 1/22, `class` 0/13, `raw-html` 0/12).
+The two `directive` failures (`eval-order-attr-before-body`,
+`eval-order-static-class-before-attr`) need `bind`/`class` evaluation, so they
+belong to slice 6. All slice-1…4 groups still pass (no regressions).
 
-No case is skipped; every case runs. Failures in later-slice groups are expected
-at this boundary.
+Remaining failures, all slice 6: `bind` 13/22, `class` 5/13, `escape-js` 6/35,
+`escape` 4/5 (only `event-handler` left), and the 2 `directive` eval-order cases.
+
+No case is skipped; every case runs.
 
 ## Verified beyond the suite (slice 1)
 
@@ -74,7 +71,6 @@ at this boundary.
 - JSON decoder: duplicate keys keep first position/last value; surrogate pairs
   combine; unpaired surrogates, `1e999`, `NaN`, trailing commas, bad escapes and
   invalid UTF-8 are rejected; integers decode to float; `-0` prints `0`.
-
 - `round` is exact: `1.005 | round: 2` → `1`, `35.855 | round: 2` → `35.85`,
   ties away from zero (`2.5` → `3`, `-2.5` → `-3`).
 - Unicode 17.0 mappings verified: `ɤ` (U+0264) → `Ɤ` (U+A7CB), `꟎` (U+A7CE) →
@@ -82,5 +78,5 @@ at this boundary.
 
 ## Next
 
-Slice 5: conditions, loops and whitespace (§5.2) — directive elements, sibling
-chains, `for`/`forloop`, the unit rule for elements, and nesting checks.
+Slice 6: `bind`, `class`, and the §8.5 JavaScript check for `on*` attributes.
+Then the beyond-suite tests (host binding, re-render, random input) and review.

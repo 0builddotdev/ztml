@@ -39,6 +39,13 @@ final class AttributeCheck
         return 'none';
     }
 
+    /** Whether a `data-zt-bind:<name>` target is forbidden (§8.2, §5.2). */
+    public static function bindForbidden(string $name): bool
+    {
+        $check = self::classify($name, '');
+        return $check === 'js' || $check === 'srcdoc' || $check === 'css';
+    }
+
     /**
      * Find the scheme of a value (§8.3). Skip characters up to U+0020 at the
      * start and every TAB/LF/CR anywhere, then read letters, digits, +, -, .

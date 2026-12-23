@@ -19,8 +19,14 @@ final class Scanner
 {
     private const RAW_TEXT = ['iframe', 'noembed', 'noframes', 'script', 'style', 'xmp'];
     private const TEXT_ONLY = ['textarea', 'title'];
-    private const VOID = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+    public const VOID = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
         'link', 'meta', 'source', 'track', 'wbr'];
+
+    /** Whether an element has special content (§6.2). */
+    public static function isSpecial(string $lname): bool
+    {
+        return in_array($lname, self::RAW_TEXT, true) || in_array($lname, self::TEXT_ONLY, true);
+    }
 
     private readonly string $s;
     private readonly int $n;
@@ -57,7 +63,8 @@ final class Scanner
                 $this->text();
             }
         }
-        return ['tokens' => $this->tokens, 'errors' => $this->errors, 'props' => $this->props];
+        return ['tokens' => $this->tokens, 'errors' => $this->errors, 'props' => $this->props,
+            'aborted' => $this->aborted];
     }
 
     private function err(string $code, int $offset, string $message): void
@@ -71,7 +78,7 @@ final class Scanner
         $this->aborted = true;
     }
 
-    private static function ws(string $c): bool
+    public static function ws(string $c): bool
     {
         return $c === ' ' || $c === "\t" || $c === "\n" || $c === "\f" || $c === "\r";
     }
@@ -380,7 +387,7 @@ final class Scanner
     }
 
     /** The unit of a construct (§5.2 whitespace "unit" rule). */
-    private function unit(int $start, int $end): array
+    public function unit(int $start, int $end): array
     {
         $lineStart = strrpos(substr($this->s, 0, $start), "\n");
         $lineStart = $lineStart === false ? 0 : $lineStart + 1;
@@ -542,18 +549,20 @@ final class Scanner
                 $this->aborted = true;
                 $this->tokens[] = ['kind' => 'start', 'name' => substr($this->s, $nameStart, $this->i - $nameStart),
                     'lname' => '', 'start' => $start, 'end' => $this->i, 'attrs' => [], 'interps' => [],
-                    'selfClose' => false, 'void' => false, 'special' => null];
+                    'selfClose' => false, 'void' => false, 'special' => null, 'readable' => false, 'slashOff' => -1];
                 return;
             }
             $this->i++;
         }
         $name = substr($this->s, $nameStart, $this->i - $nameStart);
+        $nameEnd = $this->i;
         $lname = strtolower($name);
 
         $attrs = [];
         $interps = [];
         $lastSlash = -1;
         $selfClose = false;
+        $readable = false;
         // A tag syntax error stops the tag, but the expressions in attribute
         // values before it are still checked (§6.2), so the token is emitted
         // with the interpolations collected so far and §3 picks the earliest.
@@ -608,11 +617,13 @@ final class Scanner
                     $this->i++;
                 }
                 $hasEquals = false;
+                $equalsOff = -1;
                 $valueStart = -1;
                 $valueEnd = -1;
                 $quote = '';
                 if ($this->i < $this->n && $this->s[$this->i] === '=') {
                     $hasEquals = true;
+                    $equalsOff = $this->i;
                     $this->i++;
                     while ($this->i < $this->n && self::ws($this->s[$this->i])) {
                         $this->i++;
@@ -635,7 +646,10 @@ final class Scanner
                         }
                         $valueEnd = $this->i;
                         $this->i++;
-                        if (!$this->collectValueInterps($valueStart, $valueEnd, $aName, $interps)) {
+                        // Directive values are expressions, not interpolation
+                        // hosts (§5.2); their {{ }} check is in Directives.
+                        if (!str_starts_with(strtolower($aName), 'data-zt-')
+                            && !$this->collectValueInterps($valueStart, $valueEnd, $aName, $interps)) {
                             throw new TagAbort();
                         }
                     } else {
@@ -656,10 +670,12 @@ final class Scanner
                 }
                 $attrs[] = [
                     'name' => $aName, 'nameStart' => $aNameStart, 'nameEnd' => $aNameEnd,
-                    'hasEquals' => $hasEquals, 'valueStart' => $valueStart, 'valueEnd' => $valueEnd,
+                    'hasEquals' => $hasEquals, 'equalsOff' => $equalsOff,
+                    'valueStart' => $valueStart, 'valueEnd' => $valueEnd,
                     'quote' => $quote,
                 ];
             }
+            $readable = true;
         } catch (TagAbort) {
             $this->aborted = true;
         }
@@ -678,9 +694,11 @@ final class Scanner
         }
 
         $this->tokens[] = [
-            'kind' => 'start', 'name' => $name, 'lname' => $lname, 'start' => $start, 'end' => $end,
+            'kind' => 'start', 'name' => $name, 'nameEnd' => $nameEnd, 'lname' => $lname,
+            'start' => $start, 'end' => $end,
             'attrs' => $attrs, 'interps' => $interps, 'selfClose' => $selfClose,
-            'void' => in_array($lname, self::VOID, true), 'special' => $special,
+            'void' => in_array($lname, self::VOID, true), 'special' => $special, 'readable' => $readable,
+            'slashOff' => $lastSlash,
         ];
         $this->outputSeen = true;
 

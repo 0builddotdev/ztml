@@ -5,12 +5,9 @@ declare(strict_types=1);
 namespace Ztml;
 
 /**
- * Rendering: evaluates the compiled AST with data and a mode (§4.6) and
+ * Rendering: walks the compiled tree (§5.2) with data and a mode (§4.6) and
  * writes output. No data is stored in the compiled template; each render gets
  * its own scope. The first render error reached is reported (§3).
- *
- * Slice 1 evaluates literals, variables, lookups and grouping. Comparisons,
- * logic, ranges, collection literals and filters are added in slices 2 and 3.
  */
 final class Renderer
 {
@@ -31,18 +28,270 @@ final class Renderer
                 }
             }
         }
+        return $this->renderNodes($ast, $scope);
+    }
+
+    private function renderNodes(array $nodes, array $scope): string
+    {
         $out = '';
-        foreach ($ast as $node) {
-            if ($node['kind'] === 'raw') {
-                $out .= substr($this->src->text, $node['start'], $node['end'] - $node['start']);
-            } elseif ($node['kind'] === 'attrvalue') {
-                $out .= $this->renderAttrValue($node, $scope);
-            } else {
-                $value = $this->eval($node['node'], $scope);
-                $out .= $this->output($value, $node);
-            }
+        foreach ($nodes as $node) {
+            $out .= $this->renderNode($node, $scope);
         }
         return $out;
+    }
+
+    private function renderNode(array $node, array $scope): string
+    {
+        switch ($node['kind']) {
+            case 'raw':
+                return substr($this->src->text, $node['start'], $node['end'] - $node['start']);
+            case 'text':
+                return $this->renderNodes($node['nodes'], $scope);
+            case 'interp':
+                return $this->output($this->eval($node['node'], $scope), $node);
+            case 'attrvalue':
+                return $this->renderAttrValue($node, $scope);
+            case 'element':
+                return $this->renderElement($node, $scope);
+            case 'chain':
+                return $this->renderChain($node, $scope);
+        }
+        throw new \RuntimeException('unknown node kind: ' . $node['kind']);
+    }
+
+    private function rawBytes(int $a, int $b): string
+    {
+        return substr($this->src->text, $a, $b - $a);
+    }
+
+    /** Render a conditional chain (§5.2): first truthy branch, else the else. */
+    private function renderChain(array $node, array $scope): string
+    {
+        foreach ($node['branches'] as $b) {
+            if ($b['condKind'] === 'else') {
+                return $this->renderBranch($b, $scope); // fallback
+            }
+            if ($b['hasFor']) {
+                // for … else: render the loop; an empty sequence falls through
+                // to the else sibling (§5.2 Loops).
+                $result = $this->renderFor($b, $scope);
+                if ($result !== '') {
+                    return $result;
+                }
+                continue;
+            }
+            $cond = $this->eval($b['condExpr'], $scope);
+            $take = $b['condKind'] === 'unless' ? !Value::truthy($cond) : Value::truthy($cond);
+            if ($take) {
+                return $this->renderElementBody($b, $scope);
+            }
+        }
+        return '';
+    }
+
+    /** Render one branch element: for loop, then condition, then the element. */
+    private function renderBranch(array $node, array $scope): string
+    {
+        if ($node['hasFor']) {
+            return $this->renderFor($node, $scope);
+        }
+        if ($node['condKind'] === 'if' || $node['condKind'] === 'unless' || $node['condKind'] === 'elsif') {
+            $cond = $this->eval($node['condExpr'], $scope);
+            $take = $node['condKind'] === 'unless' ? !Value::truthy($cond) : Value::truthy($cond);
+            if (!$take) {
+                return '';
+            }
+        }
+        return $this->renderElementBody($node, $scope);
+    }
+
+    /** The for loop (§5.2 Loops). */
+    private function renderFor(array $node, array $scope): string
+    {
+        $clause = $node['forDir']['clause'];
+        $coll = $this->eval($clause['collection'], $scope);
+        $items = $this->sequence($coll, $clause['collOff']);
+        // limit/offset left to right as written, in the enclosing scope.
+        $limit = null;
+        $offset = 0;
+        foreach ($clause['params'] as $p) {
+            $v = $this->eval($p['expr'], $scope);
+            if (!is_float($v) || !Number::isSafeInteger($v)) {
+                throw $this->src->error('type-error', $p['off'], 'for ' . $p['kind'] . ' must be a safe integer');
+            }
+            if ($v < 0) {
+                throw $this->src->error('value-error', $p['off'], 'for ' . $p['kind'] . ' must be non-negative');
+            }
+            if ($p['kind'] === 'limit') {
+                $limit = (int) $v;
+            } else {
+                $offset = (int) $v;
+            }
+        }
+        $n = count($items);
+        $items = array_slice($items, min($n, $offset));
+        if ($limit !== null) {
+            $items = array_slice($items, 0, min(count($items), $limit));
+        }
+        if ($clause['reversed']) {
+            $items = array_reverse($items);
+        }
+        $L = count($items);
+        if ($L === 0) {
+            return ''; // a following else sibling is rendered by the chain
+        }
+        $out = '';
+        for ($i = 0; $i < $L; $i++) {
+            $forloop = new ZtmlMap([
+                ['index', (float) ($i + 1)],
+                ['index0', (float) $i],
+                ['first', $i === 0],
+                ['last', $i === $L - 1],
+                ['length', (float) $L],
+            ]);
+            $iterScope = $scope;
+            $iterScope[$clause['var']] = $items[$i];
+            $iterScope['forloop'] = $forloop;
+            if ($node['condKind'] === 'if' || $node['condKind'] === 'unless') {
+                $cond = $this->eval($node['condExpr'], $iterScope);
+                $take = $node['condKind'] === 'unless' ? !Value::truthy($cond) : Value::truthy($cond);
+                if (!$take) {
+                    continue;
+                }
+            }
+            $out .= $this->renderElementBody($node, $iterScope);
+        }
+        return $out;
+    }
+
+    /** The sequence a for collection evaluates to (§5.2). */
+    private function sequence(mixed $coll, int $off): array
+    {
+        if ($coll instanceof ZtmlList) {
+            return $coll->items;
+        }
+        if ($coll instanceof ZtmlMap) {
+            $items = [];
+            foreach ($coll->entries() as [$key, $value]) {
+                $items[] = new ZtmlList([$key, $value]);
+            }
+            return $items;
+        }
+        if ($coll === null) {
+            return [];
+        }
+        throw $this->src->error('type-error', $off, 'for collection must be a list, map or nil');
+    }
+
+    /**
+     * Render a directive element once (§5.2): its unit, with the start tag's
+     * directives stripped and the content (or data-zt-html) rendered.
+     */
+    private function renderElementBody(array $node, array $scope): string
+    {
+        $unit = $this->elementUnit($node, $scope);
+        return $unit;
+    }
+
+    /** The element's unit rendered once, with template unwrapping if needed. */
+    private function elementUnit(array $node, array $scope): string
+    {
+        if (!$node['isTemplate']) {
+            $leading = $this->rawBytes($node['unitStart'], $node['start']);
+            $trailing = $this->rawBytes($node['end'], $node['unitEnd']);
+            return $leading . $this->elementInner($node, $scope) . $trailing;
+        }
+        // Directive <template>: output the element unit with the opening and
+        // closing tag units removed from inside it; parts of those units that
+        // lie outside the element unit stay (§5.2 Whitespace).
+        $openUnit = $node['openUnit'];
+        $closeUnit = $node['closeUnit'];
+        $regions = [];
+        $oa = max($openUnit[0], $node['unitStart']);
+        $ob = min($openUnit[1], $node['unitEnd']);
+        if ($oa < $ob) {
+            $regions[] = [$oa, $ob, 'skip'];
+        }
+        $ca = $node['unitStart'];
+        $cb = $node['unitEnd'];
+        if ($closeUnit !== null) {
+            $ca = max($closeUnit[0], $node['unitStart']);
+            $cb = min($closeUnit[1], $node['unitEnd']);
+            if ($ca < $cb) {
+                $regions[] = [$ca, $cb, 'skip'];
+            }
+        }
+        // The content is the part of the element between the two tag units.
+        $contentA = max($node['contentStart'], $ob);
+        $contentB = min($node['contentEnd'], $ca);
+        if ($contentA <= $contentB) {
+            $regions[] = [$contentA, $contentB, 'content'];
+        }
+        return $this->walkRegions($node['unitStart'], $node['unitEnd'], $regions, $node, $scope);
+    }
+
+    /**
+     * Walk [$start,$end) emitting raw bytes, skipping 'skip' regions and
+     * rendering the 'content' region. Regions may touch but not overlap.
+     */
+    private function walkRegions(int $start, int $end, array $regions, array $node, array $scope): string
+    {
+        usort($regions, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+        $out = '';
+        $cursor = $start;
+        foreach ($regions as [$a, $b, $kind]) {
+            $a = max($a, $start);
+            $b = min($b, $end);
+            if ($a > $b) {
+                continue;
+            }
+            if ($a > $cursor) {
+                $out .= $this->rawBytes($cursor, $a);
+            }
+            if ($kind === 'content') {
+                $out .= $this->elementContent($node, $scope);
+                $cursor = max($cursor, $b);
+            } elseif ($a < $b) {
+                $cursor = $b; // skip region
+            }
+        }
+        if ($cursor < $end) {
+            $out .= $this->rawBytes($cursor, $end);
+        }
+        return $out;
+    }
+
+    /** The rendered element: stripped start tag + content + end tag. */
+    private function elementInner(array $node, array $scope): string
+    {
+        $out = $this->renderNodes($node['stripped'], $scope);
+        $out .= $this->elementContent($node, $scope);
+        if ($node['endTag'] !== null) {
+            $out .= $this->rawBytes($node['endTag']['start'], $node['endTag']['end']);
+        }
+        return $out;
+    }
+
+    /** The element content: data-zt-html raw string, or the rendered children. */
+    private function elementContent(array $node, array $scope): string
+    {
+        if ($node['htmlDir'] !== null) {
+            $v = $this->eval($node['htmlDir']['expr'], $scope);
+            if ($v === null) {
+                return '';
+            }
+            if (!is_string($v)) {
+                throw $this->src->error('type-error', $node['htmlDir']['exprOff'], 'data-zt-html needs a string or nil');
+            }
+            return $v;
+        }
+        return $this->renderNodes($node['children'], $scope);
+    }
+
+    /** Render a standalone directive element (for/condition handled here). */
+    private function renderElement(array $node, array $scope): string
+    {
+        return $this->renderBranch($node, $scope);
     }
 
     private function output(mixed $value, array $node): string

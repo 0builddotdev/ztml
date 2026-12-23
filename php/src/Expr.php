@@ -23,13 +23,15 @@ final class Expr
      * @param list<string> $chars decoded code points
      * @param list<int> $offsets original byte offset of each code point
      * @param int $exprEnd original offset just past the expression text
-     * @param ?array $props ['names' => list<string>, 'offset' => int]
+     * @param list<array{names: list<string>, from: int}> $decls declaration
+     *     groups: a name is declared at an offset when some group lists it and
+     *     the offset is at or after that group's `from` (§5.2 scope, §5.3).
      */
     public function __construct(
         private readonly array $chars,
         private readonly array $offsets,
         private readonly int $exprEnd,
-        private readonly ?array $props,
+        private readonly array $decls,
     ) {
         $this->tokens = $this->lex();
     }
@@ -273,10 +275,82 @@ final class Expr
 
     private function declared(string $name, int $off): bool
     {
-        if ($this->props === null) {
-            return false;
+        foreach ($this->decls as $d) {
+            if ($off >= $d['from'] && in_array($name, $d['names'], true)) {
+                return true;
+            }
         }
-        return $off >= $this->props['offset'] && in_array($name, $this->props['names'], true);
+        return false;
+    }
+
+    /**
+     * Parse a `data-zt-for` clause (§5.2 Loops). The loop variable must be an
+     * identifier other than `forloop`; the collection and the limit/offset
+     * expressions use the enclosing scope. Errors are collected with offsets.
+     *
+     * @return array{var: ?string, varOff: int, inOff: int, collection: ?array,
+     *     collOff: int, params: list<array>, reversed: bool, errors: list<array>}
+     */
+    public function parseForClause(): array
+    {
+        $var = null;
+        $varOff = 0;
+        $inOff = 0;
+        $collection = null;
+        $collOff = $this->exprEnd;
+        $params = [];
+        $reversed = false;
+        try {
+            $t = $this->peek();
+            if ($t['kind'] !== 'word') {
+                $this->syntax($t['off'], 'expected a loop variable');
+            }
+            $var = $t['value'];
+            $varOff = $t['off'];
+            if ($var === 'forloop') {
+                $this->syntax($varOff, 'the loop variable cannot be forloop');
+            }
+            if (Scanner::reserved($var)) {
+                $this->syntax($varOff, 'reserved word as loop variable: ' . $var);
+            }
+            $this->advance();
+            if (!$this->isWord('in')) {
+                $this->syntax($this->peek()['off'], 'expected "in" in for clause');
+            }
+            $inOff = $this->advance()['off'];
+            $collOff = $this->peek()['off'];
+            $collection = $this->parsePipe();
+            $seen = [];
+            while ($this->peek()['kind'] !== 'eof') {
+                $t = $this->peek();
+                if ($t['kind'] === 'word' && $t['value'] === 'reversed') {
+                    if (isset($seen['reversed'])) {
+                        $this->syntax($t['off'], 'repeated reversed');
+                    }
+                    $seen['reversed'] = true;
+                    $reversed = true;
+                    $this->advance();
+                } elseif ($t['kind'] === 'word' && ($t['value'] === 'limit' || $t['value'] === 'offset')) {
+                    $kw = $t['value'];
+                    if (isset($seen[$kw])) {
+                        $this->syntax($t['off'], 'repeated ' . $kw);
+                    }
+                    $seen[$kw] = true;
+                    $this->advance();
+                    $this->expect(':');
+                    $paramOff = $this->peek()['off'];
+                    $expr = $this->parseNoPipe();
+                    $params[] = ['kind' => $kw, 'expr' => $expr, 'off' => $paramOff];
+                } else {
+                    $this->syntax($t['off'], 'unexpected token in for clause');
+                }
+            }
+        } catch (ParseAbort) {
+            // errors already recorded
+        }
+        return ['var' => $var, 'varOff' => $varOff, 'inOff' => $inOff,
+            'collection' => $collection, 'collOff' => $collOff,
+            'params' => $params, 'reversed' => $reversed, 'errors' => $this->errors];
     }
 
     // ---- Grammar rules ----------------------------------------------------

@@ -1,0 +1,818 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ztml;
+
+/**
+ * Builds the tree AST (§5.2) from the scanner's flat tokens: directive
+ * elements, sibling chains, nesting checks, the whitespace "unit" rule and
+ * start-tag attribute stripping. Compile errors are collected with offsets so
+ * §3 can report the earliest. The tree holds no data; the Renderer walks it.
+ *
+ * Node kinds: raw, interp, attrvalue, text, element, chain.
+ */
+final class TreeBuilder
+{
+    private array $errors = [];
+    private bool $mismatch = false;
+    private array $removed = [];
+    private array $propsDecls;
+    private int $n;
+    private string $s;
+    /** @var array<int, bool> per start-token: innermost svg/math context */
+    private array $svgCtx = [];
+    /** @var array<int, bool> per start-token: effective self-close */
+    private array $scEff = [];
+    /** @var array<int, bool> per start-token: carries a known directive */
+    private array $isDir = [];
+
+    public function __construct(
+        private readonly Source $src,
+        private readonly array $tokens,
+        private readonly Scanner $scanner,
+        ?array $props,
+        private readonly bool $aborted,
+    ) {
+        $this->n = count($tokens);
+        $this->s = $src->text;
+        $this->propsDecls = $props === null ? [] : [['names' => $props['names'], 'from' => $props['offset']]];
+        foreach ($tokens as $t) {
+            if ($t['kind'] === 'comment' && $t['statement']) {
+                $this->removed[] = [$t['unitStart'], $t['unitEnd']];
+            }
+        }
+        usort($this->removed, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+        $this->precompute();
+    }
+
+    /** One forward pass: svg/math context, effective self-close, directive-ness. */
+    private function precompute(): void
+    {
+        $stack = [];
+        foreach ($this->tokens as $k => $t) {
+            if ($t['kind'] === 'start') {
+                $ctx = false;
+                for ($j = count($stack) - 1; $j >= 0; $j--) {
+                    if ($stack[$j] === 'svg' || $stack[$j] === 'math' || $stack[$j] === 'foreignobject') {
+                        $ctx = $stack[$j] === 'svg' || $stack[$j] === 'math';
+                        break;
+                    }
+                }
+                $this->svgCtx[$k] = $ctx;
+                $this->scEff[$k] = $t['selfClose'] && $this->selfCloses($t['lname'], $ctx);
+                $this->isDir[$k] = $this->isDirectiveToken($t);
+                if (!$t['void'] && !$t['selfClose']) {
+                    $stack[] = $t['lname'];
+                }
+            } elseif ($t['kind'] === 'end') {
+                $ln = strtolower($t['name']);
+                for ($j = count($stack) - 1; $j >= 0; $j--) {
+                    if ($stack[$j] === $ln) {
+                        array_splice($stack, $j);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /** @return array{nodes: list<array>, errors: list<array>} */
+    public function build(): array
+    {
+        $pos = 0;
+        $nodes = $this->children($pos, null, $this->propsDecls, false);
+        $nodes = $this->buildChains($nodes);
+        $this->applyCoverage($nodes);
+        $this->eofCheck();
+        return ['nodes' => $nodes, 'errors' => $this->errors];
+    }
+
+    private function err(string $code, int $off, string $msg): void
+    {
+        $this->errors[] = ['code' => $code, 'offset' => $off, 'message' => $msg];
+    }
+
+    /** Parse an interpolation's expression in the given scope (§5.4). */
+    private function interpNode(array $interp, array $decls): array
+    {
+        $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls);
+        $r = $expr->parse();
+        foreach ($r['errors'] as $e) {
+            $this->errors[] = $e;
+        }
+        return ['kind' => 'interp', 'node' => $r['node'], 'off' => $r['startOff'],
+            'attrName' => $interp['attrName']];
+    }
+
+    /**
+     * Parse siblings until EOF or the end tag closing $stopName. $inDirective
+     * is true inside a directive element (proper nesting required).
+     */
+    private function children(int &$pos, ?string $stopName, array $decls, bool $inDirective): array
+    {
+        $nodes = [];
+        while ($pos < $this->n) {
+            $t = $this->tokens[$pos];
+            if ($t['kind'] === 'end') {
+                if ($stopName !== null && strtolower($t['name']) === $stopName) {
+                    return $nodes; // leave the end tag for the caller to consume
+                }
+                if ($inDirective) {
+                    $this->err('syntax-error', $t['start'], 'end tag does not match the innermost open element');
+                    $this->mismatch = true;
+                }
+                $nodes[] = $this->rawNode($t['start'], $t['end']);
+                $pos++;
+                continue;
+            }
+            if ($t['kind'] === 'start') {
+                $nodes[] = $this->element($pos, $decls, $inDirective);
+                continue;
+            }
+            $nodes[] = $this->nonElement($pos, $decls);
+            continue;
+        }
+        return $nodes;
+    }
+
+    /** Parse one element (start tag at $pos). Consumes its end tag when present. */
+    private function element(int &$pos, array $decls, bool $inDirective): array
+    {
+        $idx = $pos;
+        $t = $this->tokens[$pos];
+        $pos++;
+        $lname = $t['lname'];
+        $selfCloseEff = $this->scEff[$idx];
+
+        $dirsRes = Directives::parse($t['attrs'], $lname, $selfCloseEff, $decls, $this->src);
+        foreach ($dirsRes['errors'] as $e) {
+            $this->errors[] = $e;
+        }
+        $dirs = $dirsRes['dirs'];
+        $isDirective = $dirs !== [];
+        $isTemplate = $lname === 'template';
+
+        // A non-void directive element that does not self-close may not carry a
+        // '/' directly before '>' (§5.2). <template> never self-closes.
+        if ($isDirective && !$t['void'] && $t['selfClose'] && !$selfCloseEff) {
+            $this->err('syntax-error', $t['slashOff'], 'directive element cannot self-close here');
+        }
+
+        // Loop scope: the loop variable and forloop are declared for the other
+        // attributes and the content, but not the collection/limit/offset (§5.2).
+        $forDir = null;
+        foreach ($dirs as $d) {
+            if ($d['kind'] === 'for') {
+                $forDir = $d;
+                break;
+            }
+        }
+        $innerDecls = $decls;
+        if ($forDir !== null && $forDir['clause']['var'] !== null && $forDir['clause']['collection'] !== null) {
+            $innerDecls[] = ['names' => [$forDir['clause']['var'], 'forloop'], 'from' => 0];
+        }
+
+        $noContent = $t['void'] || $t['selfClose'];
+        $children = [];
+        $endTag = null;
+        if (!$noContent) {
+            $childInDirective = $inDirective || $isDirective;
+            $children = $this->children($pos, $lname, $innerDecls, $childInDirective);
+            $children = $this->buildChains($children);
+            if ($pos < $this->n && $this->tokens[$pos]['kind'] === 'end'
+                && strtolower($this->tokens[$pos]['name']) === $lname) {
+                $endTag = $this->tokens[$pos];
+                $pos++;
+            }
+        }
+
+        // data-zt-html: only whitespace may stand between start and end tag.
+        $htmlDir = null;
+        foreach ($dirs as $d) {
+            if ($d['kind'] === 'html') {
+                $htmlDir = $d;
+                break;
+            }
+        }
+        if ($htmlDir !== null && $endTag !== null) {
+            for ($j = $t['end']; $j < $endTag['start']; $j++) {
+                if (!Scanner::ws($this->s[$j])) {
+                    $this->err('syntax-error', $j, 'data-zt-html content must be whitespace');
+                    break;
+                }
+            }
+        }
+
+        // A directive element's start tag directly after a '<' in text (§5.2).
+        if ($isDirective && $t['start'] > 0 && $this->s[$t['start'] - 1] === '<') {
+            $this->err('syntax-error', $t['start'], 'directive element directly after "<"');
+        }
+        // A '<' in text directly before a directive <template>'s end tag (§5.2).
+        if ($isDirective && $isTemplate && $endTag !== null
+            && $endTag['start'] > 0 && $this->s[$endTag['start'] - 1] === '<') {
+            $this->err('syntax-error', $endTag['start'], '"<" directly before </template>');
+        }
+
+        return $this->buildElementNode($t, $dirs, $isDirective, $isTemplate,
+            $children, $endTag, $innerDecls, $forDir, $htmlDir);
+    }
+
+    /** Whether a start tag self-closes in its context (§5.2). */
+    private function selfCloses(string $lname, bool $svgMath): bool
+    {
+        if ($lname === 'template' || $lname === 'foreignobject' || Scanner::isSpecial($lname)) {
+            return false;
+        }
+        if ($lname === 'svg' || $lname === 'math') {
+            return true;
+        }
+        return $svgMath;
+    }
+
+    private function buildElementNode(array $t, array $dirs, bool $isDirective, bool $isTemplate,
+        array $children, ?array $endTag, array $innerDecls, ?array $forDir, ?array $htmlDir): array
+    {
+        if (!$isDirective) {
+            // Ordinary element: output byte for byte (start tag, content, end tag).
+            $nodes = $this->stripStartTag($t, [], $innerDecls);
+            foreach ($children as $c) {
+                $nodes[] = $c;
+            }
+            if ($endTag !== null) {
+                $nodes[] = $this->rawNode($endTag['start'], $endTag['end']);
+            }
+            return ['kind' => 'text', 'nodes' => $nodes];
+        }
+
+        $condDir = null;
+        $isElse = false;
+        $elseDir = null;
+        foreach ($dirs as $d) {
+            if (in_array($d['kind'], ['if', 'unless', 'elsif'], true) && $condDir === null) {
+                $condDir = $d;
+            }
+            if ($d['kind'] === 'else') {
+                $isElse = true;
+                $elseDir = $d;
+            }
+        }
+        // The attribute that gives this element its branch identity (§3 position).
+        $branchDir = $condDir ?? $elseDir ?? $forDir;
+        $branchAttrOff = $branchDir !== null ? $branchDir['attr']['nameStart'] : $t['start'];
+
+        $start = $t['start'];
+        $end = $endTag !== null ? $endTag['end'] : $t['end'];
+        [$uStart, $uEnd] = $this->scanner->unit($start, $end);
+        $wholeLine = ($uStart !== $start || $uEnd !== $end);
+
+        $removedAttrs = [];
+        foreach ($dirs as $d) {
+            $removedAttrs[] = $d['attr'];
+        }
+        $stripped = $this->stripStartTag($t, $removedAttrs, $innerDecls);
+
+        $node = [
+            'kind' => 'element', 'lname' => $t['lname'], 'isTemplate' => $isTemplate,
+            'start' => $start, 'end' => $end, 'unitStart' => $uStart, 'unitEnd' => $uEnd,
+            'wholeLine' => $wholeLine, 'dirs' => $dirs, 'hasFor' => $forDir !== null,
+            'condKind' => $condDir !== null ? $condDir['kind'] : ($isElse ? 'else' : null),
+            'condExpr' => $condDir !== null ? $condDir['expr'] : null,
+            'branchAttrOff' => $branchAttrOff,
+            'forDir' => $forDir, 'htmlDir' => $htmlDir,
+            'stripped' => $stripped, 'children' => $children,
+            'endTag' => $endTag, 'void' => $t['void'],
+            'contentStart' => $t['end'],
+            'contentEnd' => $endTag !== null ? $endTag['start'] : $t['end'],
+        ];
+        if ($isTemplate) {
+            $node['openTag'] = $t;
+            $node['openUnit'] = $this->scanner->unit($t['start'], $t['end']);
+            $node['closeUnit'] = $endTag !== null ? $this->scanner->unit($endTag['start'], $endTag['end']) : null;
+        }
+        return $node;
+    }
+
+    /**
+     * Group sibling branch elements into chains (§5.2 Conditionals) and validate
+     * elsif/else placement. Only whitespace may separate chain members; the gap
+     * between their units is omitted from the output.
+     */
+    private function buildChains(array $nodes): array
+    {
+        $out = [];
+        $i = 0;
+        $count = count($nodes);
+        while ($i < $count) {
+            $node = $nodes[$i];
+            $kind = $this->branchKind($node);
+            if ($kind === 'elsif' || $kind === 'else') {
+                // Not consumed by a preceding chain: an orphan branch (§5.2).
+                $this->err('invalid-directive', $node['branchAttrOff'], 'elsif/else without a preceding branch');
+                $out[] = $node;
+                $i++;
+                continue;
+            }
+            if ($kind === null) {
+                $out[] = $node;
+                $i++;
+                continue;
+            }
+            // Start a chain with this if/unless/for element.
+            $chain = [$node];
+            $gaps = [];
+            $j = $i + 1;
+            $lastKind = $kind;
+            $prev = $node;
+            while ($j < $count) {
+                // Collect whitespace-only nodes, then look for an elsif/else.
+                $k = $j;
+                $gapNodes = [];
+                while ($k < $count && $this->isWhitespaceNode($nodes[$k])) {
+                    $gapNodes[] = $nodes[$k];
+                    $k++;
+                }
+                if ($k >= $count || $nodes[$k]['kind'] !== 'element') {
+                    break;
+                }
+                $next = $nodes[$k];
+                $nk = $this->branchKind($next);
+                if ($nk !== 'elsif' && $nk !== 'else') {
+                    break;
+                }
+                if (!$this->whitespaceBetween($prev['unitEnd'], $next['unitStart'])) {
+                    break;
+                }
+                if (!$this->chainFollows($lastKind, $prev['hasFor'], $nk)) {
+                    $this->err('invalid-directive', $next['branchAttrOff'], 'elsif/else in an invalid position');
+                }
+                foreach ($gapNodes as $g) {
+                    $gaps[] = $g;
+                }
+                $chain[] = $next;
+                $lastKind = $nk;
+                $prev = $next;
+                $j = $k + 1;
+            }
+            if (count($chain) === 1) {
+                $out[] = $node;
+                $i++;
+                continue;
+            }
+            // Chain rule: if any branch's unit is [start,end), all use [start,end).
+            $anyInline = false;
+            foreach ($chain as $b) {
+                if (!$b['wholeLine']) {
+                    $anyInline = true;
+                    break;
+                }
+            }
+            if ($anyInline) {
+                foreach ($chain as &$b) {
+                    $b['unitStart'] = $b['start'];
+                    $b['unitEnd'] = $b['end'];
+                    $b['wholeLine'] = false;
+                }
+                unset($b);
+            }
+            $out[] = ['kind' => 'chain', 'branches' => $chain];
+            foreach ($gaps as $g) {
+                $out[] = $g; // covered by the chain span; emits nothing
+            }
+            $i = $j;
+        }
+        return $out;
+    }
+
+    /** Whether a node is whitespace-only text (§6), the gap between branches. */
+    private function isWhitespaceNode(array $node): bool
+    {
+        if ($node['kind'] === 'raw') {
+            return $this->whitespaceBetween($node['start'], $node['end']);
+        }
+        if ($node['kind'] === 'text') {
+            foreach ($node['nodes'] as $sub) {
+                if (!$this->isWhitespaceNode($sub)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** if/unless/elsif/else/for, or null. for counts only without if/unless. */
+    private function branchKind(array $node): ?string
+    {
+        if ($node['kind'] !== 'element') {
+            return null;
+        }
+        if ($node['condKind'] !== null) {
+            return $node['condKind'];
+        }
+        if ($node['hasFor']) {
+            return 'for';
+        }
+        return null;
+    }
+
+    /** Whether a branch of kind $next may follow a branch of kind $prev. */
+    private function chainFollows(string $prev, bool $prevHasFor, string $next): bool
+    {
+        if ($next === 'elsif') {
+            return ($prev === 'if' && !$prevHasFor) || $prev === 'elsif';
+        }
+        // else: after if (no for), elsif, or a pure for (branchKind 'for' means
+        // the for carries no if/unless).
+        return ($prev === 'if' && !$prevHasFor) || $prev === 'elsif' || $prev === 'for';
+    }
+
+    private function whitespaceBetween(int $a, int $b): bool
+    {
+        if ($b < $a) {
+            return false;
+        }
+        for ($j = $a; $j < $b; $j++) {
+            if (!Scanner::ws($this->s[$j])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The start tag with removed directives stripped (§5.2 "Ordinary elements").
+     * Returns a list of raw/interp/attrvalue nodes.
+     */
+    private function stripStartTag(array $t, array $removedAttrs, array $decls): array
+    {
+        $removedIdx = [];
+        foreach ($t['attrs'] as $i => $attr) {
+            foreach ($removedAttrs as $r) {
+                if ($attr['nameStart'] === $r['nameStart']) {
+                    $removedIdx[$i] = true;
+                    break;
+                }
+            }
+        }
+        $runs = [];
+        $cur = null;
+        foreach ($t['attrs'] as $i => $attr) {
+            if (isset($removedIdx[$i])) {
+                if ($cur === null) {
+                    $cur = ['first' => $i, 'last' => $i];
+                } else {
+                    $cur['last'] = $i;
+                }
+            } elseif ($cur !== null) {
+                $runs[] = $cur;
+                $cur = null;
+            }
+        }
+        if ($cur !== null) {
+            $runs[] = $cur;
+        }
+
+        $attrEnd = static fn(array $a): int => $a['hasEquals']
+            ? ($a['quote'] !== '' ? $a['valueEnd'] + 1 : $a['valueEnd'])
+            : $a['nameEnd'];
+        $drop = [];
+        foreach ($runs as $run) {
+            $first = $t['attrs'][$run['first']];
+            $last = $t['attrs'][$run['last']];
+            $runStart = $first['nameStart'];
+            $runEnd = $attrEnd($last);
+            $followsWsOrGt = $runEnd < $t['end'] && (Scanner::ws($this->s[$runEnd]) || $this->s[$runEnd] === '>');
+            if ($followsWsOrGt) {
+                $before = $runStart;
+                $prevEnd = $run['first'] > 0 ? $attrEnd($t['attrs'][$run['first'] - 1]) : $t['nameEnd'];
+                while ($before > $prevEnd && (Scanner::ws($this->s[$before - 1]) || $this->s[$before - 1] === '/')) {
+                    $before--;
+                }
+                $drop[] = [$before, $runEnd];
+            } else {
+                $drop[] = [$runStart, $runEnd];
+            }
+        }
+        usort($drop, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+
+        [$spans, $consumed] = $this->attributeSpans($t, $removedIdx, $decls);
+        $events = [];
+        foreach ($spans as $span) {
+            $events[] = ['start' => $span['start'], 'end' => $span['end'], 'span' => $span];
+        }
+        foreach ($t['interps'] as $interp) {
+            if (isset($consumed[$interp['start']]) || $this->inRemovedValue($interp, $removedAttrs)) {
+                continue;
+            }
+            $events[] = ['start' => $interp['start'], 'end' => $interp['end'], 'interp' => $interp];
+        }
+        usort($events, static fn(array $a, array $b): int => $a['start'] <=> $b['start']);
+
+        $nodes = [];
+        $cursor = $t['start'];
+        foreach ($events as $ev) {
+            if ($ev['start'] > $cursor) {
+                $this->addRawRange($nodes, $cursor, $ev['start'], $drop);
+            }
+            if (isset($ev['span'])) {
+                $nodes[] = ['kind' => 'attrvalue', 'check' => $ev['span']['check'],
+                    'renderCheck' => $ev['span']['renderCheck'], 'parts' => $ev['span']['parts']];
+            } else {
+                $nodes[] = $this->interpNode($ev['interp'], $decls);
+            }
+            $cursor = $ev['end'];
+        }
+        if ($cursor < $t['end']) {
+            $this->addRawRange($nodes, $cursor, $t['end'], $drop);
+        }
+        return $nodes;
+    }
+
+    private function inRemovedValue(array $interp, array $removedAttrs): bool
+    {
+        foreach ($removedAttrs as $r) {
+            if ($r['hasEquals'] && $interp['start'] >= $r['valueStart'] && $interp['end'] <= $r['valueEnd'] + 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Attribute-value spans (URL/CSS) for kept attributes (§8.2–8.4). Returns
+     * [spans, consumed] where consumed maps interp start offsets already in a span.
+     *
+     * @return array{0: list<array>, 1: array<int, true>}
+     */
+    private function attributeSpans(array $t, array $removedIdx, array $decls): array
+    {
+        $spans = [];
+        $consumed = [];
+        foreach ($t['attrs'] as $i => $attr) {
+            if (isset($removedIdx[$i]) || !$attr['hasEquals'] || $attr['quote'] === '') {
+                continue;
+            }
+            $lower = strtolower($attr['name']);
+            if (str_starts_with($lower, 'data-zt-')) {
+                continue;
+            }
+            $vs = $attr['valueStart'];
+            $ve = $attr['valueEnd'];
+            $attrInterps = [];
+            foreach ($t['interps'] as $interp) {
+                if ($interp['start'] >= $vs && $interp['end'] <= $ve) {
+                    $attrInterps[] = $interp;
+                }
+            }
+            if ($attrInterps === []) {
+                continue;
+            }
+            $check = AttributeCheck::classify($attr['name'], $t['lname']);
+            if ($check === 'srcdoc' || $check === 'animate') {
+                $this->err('invalid-interpolation', $attrInterps[0]['start'], '{{ }} not allowed in ' . $attr['name']);
+                continue;
+            }
+            if ($check === 'url') {
+                $first = $attrInterps[0];
+                $prefix = substr($this->s, $vs, $first['start'] - $vs);
+                $amps = [];
+                for ($k = 0; $k < strlen($prefix); $k++) {
+                    if ($prefix[$k] === '&') {
+                        $amps[$k] = true;
+                    }
+                }
+                $result = AttributeCheck::detectScheme($prefix, $amps);
+                if (AttributeCheck::prefixInvalid($result)) {
+                    $this->err('invalid-interpolation', $first['start'], 'javascript or unclear URL scheme before {{ }}');
+                    continue;
+                }
+                $spans[] = ['start' => $vs, 'end' => $ve, 'check' => 'url',
+                    'renderCheck' => AttributeCheck::prefixNeedsRenderCheck($result),
+                    'parts' => $this->spanParts($vs, $ve, $attrInterps, $decls)];
+                foreach ($attrInterps as $interp) {
+                    $consumed[$interp['start']] = true;
+                }
+            } elseif ($check === 'css') {
+                $spans[] = ['start' => $vs, 'end' => $ve, 'check' => 'css', 'renderCheck' => false,
+                    'parts' => $this->spanParts($vs, $ve, $attrInterps, $decls)];
+                foreach ($attrInterps as $interp) {
+                    $consumed[$interp['start']] = true;
+                }
+            }
+        }
+        return [$spans, $consumed];
+    }
+
+    private function spanParts(int $vs, int $ve, array $interps, array $decls): array
+    {
+        $parts = [];
+        $cursor = $vs;
+        foreach ($interps as $interp) {
+            if ($interp['start'] > $cursor) {
+                $parts[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $interp['start']];
+            }
+            $parts[] = $this->interpNode($interp, $decls);
+            $cursor = $interp['end'];
+        }
+        if ($cursor < $ve) {
+            $parts[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $ve];
+        }
+        return $parts;
+    }
+
+    /** Add raw bytes in [$a,$b) minus the dropped ranges and removed units. */
+    private function addRawRange(array &$nodes, int $a, int $b, array $drop): void
+    {
+        $cur = $a;
+        foreach ($drop as [$ds, $de]) {
+            if ($de <= $cur) {
+                continue;
+            }
+            if ($ds >= $b) {
+                break;
+            }
+            if ($ds > $cur) {
+                $this->addRaw($nodes, $cur, $ds);
+            }
+            $cur = max($cur, $de);
+            if ($cur >= $b) {
+                break;
+            }
+        }
+        if ($cur < $b) {
+            $this->addRaw($nodes, $cur, $b);
+        }
+    }
+
+    /** Add raw bytes (unit coverage is subtracted later by applyCoverage). */
+    private function addRaw(array &$nodes, int $a, int $b): void
+    {
+        if ($a < $b) {
+            $nodes[] = ['kind' => 'raw', 'start' => $a, 'end' => $b];
+        }
+    }
+
+    /**
+     * Subtract unit coverage from raw text so bytes belonging to a directive
+     * element's unit (leading whitespace / trailing newline) are not also
+     * emitted as surrounding text (§5.2 Whitespace). Coverage is local to each
+     * sibling list: statement-comment units plus the units of direct directive
+     * element / chain members.
+     */
+    private function applyCoverage(array &$nodes, array $extra = []): void
+    {
+        $covered = array_merge($this->removed, $extra);
+        foreach ($nodes as $node) {
+            if ($node['kind'] === 'element') {
+                $covered[] = [$node['unitStart'], $node['unitEnd']];
+            } elseif ($node['kind'] === 'chain') {
+                $b = $node['branches'];
+                $covered[] = [$b[0]['unitStart'], $b[count($b) - 1]['unitEnd']];
+            }
+        }
+        usort($covered, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+
+        $new = [];
+        foreach ($nodes as $node) {
+            if ($node['kind'] === 'raw') {
+                $cur = $node['start'];
+                $end = $node['end'];
+                foreach ($covered as [$cs, $ce]) {
+                    if ($ce <= $cur) {
+                        continue;
+                    }
+                    if ($cs >= $end) {
+                        break;
+                    }
+                    if ($cs > $cur) {
+                        $new[] = ['kind' => 'raw', 'start' => $cur, 'end' => $cs];
+                    }
+                    $cur = max($cur, $ce);
+                    if ($cur >= $end) {
+                        break;
+                    }
+                }
+                if ($cur < $end) {
+                    $new[] = ['kind' => 'raw', 'start' => $cur, 'end' => $end];
+                }
+            } else {
+                $new[] = $node;
+            }
+        }
+        $nodes = $new;
+
+        foreach ($nodes as &$node) {
+            if ($node['kind'] === 'element') {
+                $extraChild = [];
+                if ($node['isTemplate']) {
+                    // The opening/closing tag units clip the unwrapped content.
+                    $extraChild[] = $node['openUnit'];
+                    if ($node['closeUnit'] !== null) {
+                        $extraChild[] = $node['closeUnit'];
+                    }
+                }
+                $this->applyCoverage($node['children'], $extraChild);
+            } elseif ($node['kind'] === 'chain') {
+                foreach ($node['branches'] as &$b) {
+                    $extraChild = [];
+                    if ($b['isTemplate']) {
+                        $extraChild[] = $b['openUnit'];
+                        if ($b['closeUnit'] !== null) {
+                            $extraChild[] = $b['closeUnit'];
+                        }
+                    }
+                    $this->applyCoverage($b['children'], $extraChild);
+                }
+                unset($b);
+            } elseif ($node['kind'] === 'text') {
+                $this->applyCoverage($node['nodes']);
+            }
+        }
+        unset($node);
+    }
+
+    private function rawNode(int $a, int $b): array
+    {
+        $nodes = [];
+        $this->addRaw($nodes, $a, $b);
+        if (count($nodes) === 1) {
+            return $nodes[0];
+        }
+        return ['kind' => 'text', 'nodes' => $nodes];
+    }
+
+    /** A text/comment/declaration token. */
+    private function nonElement(int &$pos, array $decls): array
+    {
+        $t = $this->tokens[$pos];
+        $pos++;
+        if ($t['kind'] === 'comment') {
+            if ($t['statement']) {
+                return ['kind' => 'text', 'nodes' => []]; // removed with its unit
+            }
+            return $this->rawNode($t['start'], $t['end']);
+        }
+        if ($t['kind'] === 'decl') {
+            return $this->rawNode($t['start'], $t['end']);
+        }
+        $nodes = [];
+        foreach ($t['parts'] as $part) {
+            if ($part['kind'] === 'raw') {
+                $this->addRaw($nodes, $part['start'], $part['end']);
+            } else {
+                $nodes[] = $this->interpNode($part, $decls);
+            }
+        }
+        if (count($nodes) === 1) {
+            return $nodes[0];
+        }
+        return ['kind' => 'text', 'nodes' => $nodes];
+    }
+
+    /** Report the earliest unclosed directive element at EOF (§5.2). */
+    private function eofCheck(): void
+    {
+        if ($this->aborted || $this->mismatch) {
+            return;
+        }
+        $stack = [];
+        foreach ($this->tokens as $k => $t) {
+            if ($t['kind'] === 'start') {
+                if (!$this->isDir[$k]) {
+                    continue;
+                }
+                if (!$t['void'] && !$t['selfClose']) {
+                    $stack[] = $t;
+                }
+            } elseif ($t['kind'] === 'end') {
+                $ln = strtolower($t['name']);
+                for ($j = count($stack) - 1; $j >= 0; $j--) {
+                    if ($stack[$j]['lname'] === $ln) {
+                        array_splice($stack, $j);
+                        break;
+                    }
+                }
+            }
+        }
+        if ($stack !== []) {
+            $this->err('syntax-error', $stack[0]['start'], 'unclosed directive element');
+        }
+    }
+
+    /** Whether a start token carries at least one known directive (§5.2). */
+    private function isDirectiveToken(array $t): bool
+    {
+        foreach ($t['attrs'] as $attr) {
+            $lower = strtolower($attr['name']);
+            if (str_starts_with($lower, 'data-zt-bind:')) {
+                return true;
+            }
+            if (in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
+                'data-zt-for', 'data-zt-class', 'data-zt-html'], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
