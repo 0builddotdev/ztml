@@ -1,0 +1,522 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Engine tests beyond the conformance suite (PORTING.md): host binding (§4.2),
+ * rendering one compiled template twice with different data, and random input
+ * that must never cause a PHP error or warning. Plain PHP, no dependencies.
+ *
+ *   php php/tests/engine/run.php
+ */
+
+require dirname(__DIR__, 2) . '/ztml.php';
+
+use Ztml\Host;
+use Ztml\Json;
+use Ztml\Ztml;
+use Ztml\ZtmlDataError;
+use Ztml\ZtmlError;
+use Ztml\ZtmlList;
+use Ztml\ZtmlMap;
+
+// PHP warnings and notices are engine bugs: turn them into exceptions for
+// every check, not only the random-input section (review E7).
+set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
+    throw new ErrorException($message, 0, $severity, $file, $line);
+});
+
+$passed = 0;
+$failed = 0;
+$failures = [];
+
+function check(bool $ok, string $name, string $detail = ''): void
+{
+    global $passed, $failed, $failures;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failed++;
+        $failures[] = $name . ($detail !== '' ? ": $detail" : '');
+    }
+}
+
+function renderOk(string $template, mixed $data, string $mode = 'strict'): ?string
+{
+    try {
+        return Ztml::render(Ztml::compile($template), $data, $mode);
+    } catch (ZtmlError $e) {
+        return null;
+    }
+}
+
+// ---- Spec version (§2, PORTING.md) ----------------------------------------
+
+$versionFile = dirname(__DIR__, 3) . '/VERSION';
+$version = is_file($versionFile) ? trim((string) file_get_contents($versionFile)) : null;
+check($version === Ztml::SPEC_VERSION, 'SPEC_VERSION matches VERSION file', var_export([$version, Ztml::SPEC_VERSION], true));
+
+// ---- Host binding (§4.2) --------------------------------------------------
+
+$list = Host::bind([1, 2, 3]);
+check($list instanceof ZtmlList && $list->items === [1.0, 2.0, 3.0], 'host list of ints');
+
+$map = Host::bind(['b' => 1, 'a' => 2]);
+check($map instanceof ZtmlMap, 'host assoc array is a map');
+check($map instanceof ZtmlMap && array_map(fn($e) => $e[0], $map->entries()) === ['b', 'a'], 'host map keeps order');
+
+check(Host::bind(5) === 5.0, 'host int becomes float');
+check(Host::bind(1.5) === 1.5, 'host float kept');
+check(Host::bind(true) === true && Host::bind(false) === false, 'host bool kept');
+check(Host::bind(null) === null, 'host null kept');
+check(Host::bind('héllo') === 'héllo', 'host UTF-8 string kept');
+
+$dt = Host::bind(new DateTimeImmutable('2024-01-02T03:04:05+00:00'));
+check(is_string($dt) && str_starts_with($dt, '2024-01-02T03:04:05'), 'host DateTime -> ISO-8601');
+
+$js = Host::bind(new class implements JsonSerializable {
+    public function jsonSerialize(): mixed
+    {
+        return ['x' => 1];
+    }
+});
+check($js instanceof ZtmlMap && $js->get('x') === 1.0, 'host JsonSerializable');
+
+$obj = Host::bind(new class {
+    public string $name = 'ada';
+    public int $age = 36;
+});
+check($obj instanceof ZtmlMap && $obj->get('name') === 'ada' && $obj->get('age') === 36.0, 'host object public props');
+
+$nested = Host::bind(['items' => [['n' => 1], ['n' => 2]]]);
+check($nested instanceof ZtmlMap && $nested->get('items') instanceof ZtmlList, 'host nested binding');
+
+try {
+    Host::bind("\xB1\x31");
+    check(false, 'host invalid UTF-8 rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'host invalid UTF-8 rejected');
+}
+try {
+    Host::bind(INF);
+    check(false, 'host non-finite rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'host non-finite rejected');
+}
+
+// Render through the public API with a host array.
+$out = renderOk('<!-- @props user -->{{ user.name }} is {{ user.age }}', ['user' => ['name' => 'Ada', 'age' => 36]]);
+check($out === 'Ada is 36', 'render with host array', var_export($out, true));
+
+// ---- C1. Empty data is an empty map at the top level ----------------------
+
+$noProps = Ztml::compile('hello');
+check($noProps->render(new ZtmlMap()) === 'hello', 'render empty map');
+check(Ztml::render($noProps) === 'hello', 'C1 render with no data');
+check(Ztml::render($noProps, []) === 'hello', 'C1 render with empty array');
+check(Ztml::render($noProps, new stdClass()) === 'hello', 'C1 render with empty stdClass');
+// A nested [] is still a list, not a map (C5).
+$nestedList = Host::bind(['xs' => []]);
+check($nestedList instanceof ZtmlMap && $nestedList->get('xs') instanceof ZtmlList, 'C1/C5 nested [] is a list');
+check(Host::bind([]) instanceof ZtmlList, 'C1 Host::bind([]) alone is still a list');
+// A non-map top level is a data error, not a template error (C4).
+try {
+    Ztml::render($noProps, [1, 2]);
+    check(false, 'C1 non-map top level rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C1 non-map top level rejected');
+}
+
+// ---- C2. Map keys and property names are checked for valid UTF-8 ----------
+
+try {
+    Host::bind(["\xB1\x31" => 1]);
+    check(false, 'C2 invalid UTF-8 array key rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C2 invalid UTF-8 array key rejected');
+}
+$badKeyObj = new stdClass();
+$badKeyObj->{"\xB1\x31"} = 1;
+try {
+    Host::bind($badKeyObj);
+    check(false, 'C2 invalid UTF-8 property name rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C2 invalid UTF-8 property name rejected');
+}
+// A valid non-ASCII key is kept.
+$utf8Key = Host::bind(['clé' => 1]);
+check($utf8Key instanceof ZtmlMap && $utf8Key->get('clé') === 1.0, 'C2 valid UTF-8 key kept');
+
+// ---- C3. Self-referential structures are stopped at a depth limit ---------
+
+$cycle = new stdClass();
+$cycle->self = $cycle;
+try {
+    Host::bind($cycle);
+    check(false, 'C3 object cycle rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C3 object cycle rejected');
+}
+$cycleArr = [];
+$cycleArr['self'] = &$cycleArr;
+try {
+    Host::bind($cycleArr);
+    check(false, 'C3 array cycle rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C3 array cycle rejected');
+}
+// Deep-but-finite nesting within the limit still binds.
+$deep = 1;
+for ($i = 0; $i < 100; $i++) {
+    $deep = [$deep];
+}
+check(Host::bind($deep) instanceof ZtmlList, 'C3 finite deep nesting binds');
+
+// ---- C4. Invalid JSON is a data error, not a template error ---------------
+
+foreach (['"\ud800"', '1e999', 'NaN', '{"a":1,}', "\xB1\x31", '[1,]'] as $badJson) {
+    try {
+        Json::decode($badJson);
+        check(false, 'C4 invalid JSON rejected: ' . $badJson);
+    } catch (ZtmlDataError $e) {
+        check(true, 'C4 invalid JSON rejected: ' . $badJson);
+    } catch (ZtmlError $e) {
+        check(false, 'C4 invalid JSON must not be a ZtmlError: ' . $badJson);
+    }
+}
+// A valid decode still works and keeps order.
+$okJson = Json::decode('{"b":1,"a":2}');
+check($okJson instanceof ZtmlMap && array_map(fn($e) => $e[0], $okJson->entries()) === ['b', 'a'], 'C4 valid JSON keeps order');
+
+// ---- Re-render one compiled template with different data ------------------
+
+$t = Ztml::compile('<!-- @props name, items --><b>{{ name }}</b><i data-zt-for="x in items">{{ x }},</i>');
+$dataA = Json::decode('{"name":"A","items":[1,2]}');
+$dataB = Json::decode('{"name":"B","items":[9]}');
+$renderedA = $t->render($dataA, 'strict');
+$renderedB = $t->render($dataB, 'strict');
+$renderedA2 = $t->render($dataA, 'strict');
+check($renderedA === '<b>A</b><i>1,</i><i>2,</i>', 're-render data A', var_export($renderedA, true));
+check($renderedB === '<b>B</b><i>9,</i>', 're-render data B', var_export($renderedB, true));
+check($renderedA2 === $renderedA, 're-render data A again is unchanged');
+
+// A loop with forloop must not leak between renders.
+$loop = Ztml::compile('<!-- @props xs --><span data-zt-for="x in xs">{{ forloop.index }}:{{ x }}</span>');
+$r1 = $loop->render(Json::decode('{"xs":["a","b"]}'), 'strict');
+$r2 = $loop->render(Json::decode('{"xs":["c"]}'), 'strict');
+check($r1 === '<span>1:a</span><span>2:b</span>', 'loop render 1', var_export($r1, true));
+check($r2 === '<span>1:c</span>', 'loop render 2 (no leak)', var_export($r2, true));
+
+// ---- Random input never causes a PHP error or warning ---------------------
+
+$fragments = [
+    '<div>', '</div>', '<p>', '</p>', '<template>', '</template>', '<svg>', '</svg>',
+    '<br>', '<img src=a>', '<script>', '</script>', '<textarea>', '</textarea>',
+    '{{ x }}', '{{ x | json }}', '{{ nope }}', '{{ 1 + }}', '{{ (1..3) }}',
+    '<!-- @props x -->', '<!-- @props x, y -->', '<!-- note -->', '<!doctype html>',
+    ' data-zt-if="x"', ' data-zt-for="x in xs"', ' data-zt-else', ' data-zt-unless="x"',
+    ' data-zt-bind:id="x"', ' data-zt-class="{ a: x }"', ' data-zt-html="x"',
+    ' data-zt-iff="x"', ' onclick="f({{ x | json }})"', ' href="{{ x }}"',
+    'text', ' ', "\n", "\t", '<', '>', '&', '&lt;', '&#39;', '&quot', '"', "'", '/',
+    ' data-zt-elsif="x"', ' class="a"', ' data-zt-for="forloop in xs"',
+];
+$dataSets = [
+    [],
+    ['x' => 1, 'xs' => [1, 2, 3]],
+    ['x' => 'a&b<c>', 'xs' => ['k' => 'v']],
+    ['x' => null, 'xs' => null],
+    ['x' => true, 'xs' => []],
+    ['x' => ['nested' => ['deep' => 1]], 'xs' => [['a' => 1]]],
+];
+
+mt_srand(20261223);
+$randomRuns = 3000;
+$crashes = 0;
+for ($i = 0; $i < $randomRuns; $i++) {
+    $template = '';
+    $len = mt_rand(0, 14);
+    for ($k = 0; $k < $len; $k++) {
+        $template .= $fragments[mt_rand(0, count($fragments) - 1)];
+    }
+    $data = $dataSets[mt_rand(0, count($dataSets) - 1)];
+    $mode = mt_rand(0, 1) === 0 ? 'strict' : 'lax';
+    try {
+        $compiled = Ztml::compile($template);
+        Ztml::render($compiled, $data, $mode);
+    } catch (ZtmlError $e) {
+        // Expected: random templates are often invalid.
+    } catch (Throwable $e) {
+        $crashes++;
+        if ($crashes <= 5) {
+            $failures[] = 'random crash: ' . get_class($e) . ': ' . $e->getMessage()
+                . ' template=' . var_export($template, true);
+        }
+    }
+}
+check($crashes === 0, 'random input never crashes', "$crashes crashes in $randomRuns runs");
+
+// Random raw bytes must also never crash the compiler.
+$byteCrashes = 0;
+for ($i = 0; $i < 1500; $i++) {
+    $bytes = '';
+    $len = mt_rand(0, 40);
+    for ($k = 0; $k < $len; $k++) {
+        $bytes .= chr(mt_rand(0, 255));
+    }
+    try {
+        Ztml::compile($bytes);
+    } catch (ZtmlError $e) {
+        // expected
+    } catch (Throwable $e) {
+        $byteCrashes++;
+        if ($byteCrashes <= 5) {
+            $failures[] = 'byte crash: ' . get_class($e) . ': ' . $e->getMessage();
+        }
+    }
+}
+check($byteCrashes === 0, 'random bytes never crash compiler', "$byteCrashes crashes");
+
+// ---- Files (§5.6): a loader supplies other templates ----------------------
+
+$files = [
+    'ui/card' => "<!-- @props title --><h2>{{ title }}</h2>",
+    'list' => "<!-- @props n --><ul><li data-zt-fragment=\"row, n\">{{ n }}</li></ul>",
+    'a' => "<!-- @props n -->a{{ n }}<template data-zt-if=\"n > 1\"><template data-zt-render=\"'b', n: (n | minus: 1)\"></template></template>",
+    'b' => "<!-- @props n -->b{{ n }}<template data-zt-if=\"n > 1\"><template data-zt-render=\"'a', n: (n | minus: 1)\"></template></template>",
+];
+$loaderCalls = [];
+$fileLoader = function (string $p) use ($files, &$loaderCalls): ?string {
+    $loaderCalls[] = $p;
+    return $files[$p] ?? null;
+};
+
+$ft = Ztml::compile("<i data-zt-render=\"'ui/card', title: 'X'\"></i>", [], $fileLoader);
+check($ft->render(new ZtmlMap()) === '<i><h2>X</h2></i>', 'file render', '');
+
+$bt = Ztml::compile("<i data-zt-render=\"'list#row', n: 5\"></i>", [], $fileLoader);
+check($bt->render(new ZtmlMap()) === '<i><li>5</li></i>', 'block-in-file render', '');
+
+$mt = Ztml::compile("<i data-zt-render=\"'a', n: 3\"></i>", [], $fileLoader);
+check($mt->render(new ZtmlMap()) === '<i>a3b2a1</i>', 'files render each other', '');
+
+// A missing file is unknown-block; an invalid path is a syntax-error and the
+// loader is never asked for it (the path is validated before any disk access).
+$before = count($loaderCalls);
+try {
+    Ztml::compile("<i data-zt-render=\"'../secret'\"></i>", [], $fileLoader);
+    check(false, 'invalid path rejected before loading');
+} catch (ZtmlError $e) {
+    check($e->errorCode === 'syntax-error' && count($loaderCalls) === $before, 'invalid path rejected before loading');
+}
+try {
+    Ztml::compile("<i data-zt-render=\"'no/such'\"></i>", [], $fileLoader);
+    check(false, 'missing file is unknown-block');
+} catch (ZtmlError $e) {
+    check($e->errorCode === 'unknown-block', 'missing file is unknown-block');
+}
+// An error in a rendered file carries that file's path.
+try {
+    Ztml::compile("<i data-zt-render=\"'bad'\"></i>", [], fn($p) => $p === 'bad' ? '{{ undeclared }}' : null);
+    check(false, 'error in file carries path');
+} catch (ZtmlError $e) {
+    check($e->errorPath === 'bad' && $e->errorCode === 'undeclared-variable', 'error in file carries path');
+}
+
+// ---- M3. The entry path (compileFile) and the loader contract (review 5) ---
+
+// compileFile takes the entry from the loader and gives it that path: a site
+// file named "template" is just a file, and the page renders it (not itself).
+$siteFiles = ['template' => 'I am the site file', 'pages/home' => '<i data-zt-render="\'template\'"></i>'];
+$siteCalls = [];
+$siteLoader = function (string $p) use ($siteFiles, &$siteCalls): ?string {
+    $siteCalls[] = $p;
+    return $siteFiles[$p] ?? null;
+};
+$page = Ztml::compileFile('pages/home', $siteLoader);
+check($page->render(new ZtmlMap()) === '<i>I am the site file</i>', 'M3 page renders site file named template');
+check($siteCalls === ['pages/home', 'template'], 'M3 entry comes from the loader');
+
+// One compiled page rendered twice with different data (no data stays in it).
+$pageT = Ztml::compileFile('pages/home', fn(string $p): ?string => [
+    'pages/home' => '<!-- @props who --><i data-zt-render="\'template\', who: who"></i>',
+    'template' => '<!-- @props who -->hello {{ who }}',
+][$p] ?? null);
+$pa = $pageT->render(Json::decode('{"who":"A"}'));
+$pb = $pageT->render(Json::decode('{"who":"B"}'));
+check($pa === '<i>hello A</i>' && $pb === '<i>hello B</i>', 'M3 compileFile re-render with different data');
+
+// A target naming the entry path renders the entry; the loader is asked once.
+$selfCalls = [];
+$selfT = Ztml::compileFile('template', function (string $p) use (&$selfCalls): ?string {
+    $selfCalls[] = $p;
+    return $p === 'template'
+        ? '<!-- @props n: 1 -->{{ n }}<template data-zt-if="n < 3"><template data-zt-render="\'template\', n: (n | plus: 1)"></template></template>'
+        : null;
+});
+check($selfT->render(new ZtmlMap()) === '123' && $selfCalls === ['template'], 'M3 entry path renders itself');
+
+// Errors in the entry carry the entry's path, not "template".
+try {
+    Ztml::compileFile('pages/home', fn($p) => $p === 'pages/home' ? '{{ x }}' : null);
+    check(false, 'M3 entry error carries the entry path');
+} catch (ZtmlError $e) {
+    check($e->errorPath === 'pages/home' && $e->errorCode === 'undeclared-variable', 'M3 entry error carries the entry path');
+}
+
+// A pathless string entry cannot be named: "template" goes to the loader.
+try {
+    Ztml::compile('<i data-zt-render="\'template\'"></i>', [], fn($p) => null);
+    check(false, 'M3 pathless entry is not a file');
+} catch (ZtmlError $e) {
+    check($e->errorCode === 'unknown-block', 'M3 pathless entry is not a file');
+}
+
+// The loader contract: string or null. false (as file_get_contents returns)
+// is a clear TypeError naming the path, for the entry and for other files.
+try {
+    Ztml::compileFile('pages/home', fn($p) => false);
+    check(false, 'M3 loader false rejected (entry)');
+} catch (\TypeError $e) {
+    check(str_contains($e->getMessage(), 'pages/home'), 'M3 loader false rejected (entry)');
+}
+try {
+    Ztml::compile('<i data-zt-render="\'other\'"></i>', [], fn($p) => false);
+    check(false, 'M3 loader false rejected (file)');
+} catch (\TypeError $e) {
+    check(str_contains($e->getMessage(), 'other'), 'M3 loader false rejected (file)');
+}
+
+// A missing entry file is a clear RuntimeException, not a template error.
+try {
+    Ztml::compileFile('no/such', fn($p) => null);
+    check(false, 'M3 missing entry rejected');
+} catch (\RuntimeException $e) {
+    check(!($e instanceof ZtmlError) && str_contains($e->getMessage(), 'no/such'), 'M3 missing entry rejected');
+}
+
+// The entry path must be a valid §5.6 file path (no #block).
+foreach (['', '../x', 'p#b', "p\n", '/abs', 'a//b', '.hidden'] as $badPath) {
+    try {
+        Ztml::compileFile($badPath, fn($p) => 'x');
+        check(false, 'M3 invalid entry path rejected: ' . var_export($badPath, true));
+    } catch (\InvalidArgumentException $e) {
+        check(true, 'M3 invalid entry path rejected: ' . var_export($badPath, true));
+    }
+}
+
+// ---- $app (§4.7): registered keys, per-render values, no leak -------------
+
+$appT = Ztml::compile('{{ $app.user.name }}', ['user']);
+$appA = Ztml::render($appT, [], 'strict', ['user' => ['name' => 'Ada']]);
+$appB = Ztml::render($appT, [], 'strict', ['user' => ['name' => 'Bo']]);
+$appA2 = Ztml::render($appT, [], 'strict', ['user' => ['name' => 'Ada']]);
+check($appA === 'Ada' && $appB === 'Bo' && $appA2 === 'Ada', '$app per-render values, no leak');
+// A registered key without a value is nil, never missing.
+$appNil = Ztml::compile('[{{ $app.user }}]', ['user']);
+check(Ztml::render($appNil, [], 'strict', []) === '[]', '$app registered key without value is nil');
+// An unregistered key is a compile error in both modes.
+try {
+    Ztml::compile('{{ $app.other }}', ['user']);
+    check(false, '$app unregistered key rejected');
+} catch (ZtmlError $e) {
+    check($e->errorCode === 'undeclared-variable', '$app unregistered key rejected');
+}
+
+// ---- Blocks (§5.6): fragment in place, local render, host block -----------
+
+$fragT = Ztml::compile('<b data-zt-fragment="x, a: 1">{{ a }}</b><i data-zt-render="x, a: 2"></i>');
+check($fragT->render(new ZtmlMap()) === '<b>1</b><i><b>2</b></i>', 'fragment in place + local render');
+$snipT = Ztml::compile('<p data-zt-render="s"></p><b data-zt-snippet="s">hi</b>');
+check($snipT->render(new ZtmlMap()) === '<p><b>hi</b></p>', 'snippet rendered by name');
+// Host block render: data supplies the inputs; the condition is ignored.
+$hostT = Ztml::compile('<p data-zt-if="false" data-zt-fragment="x, a: 1">[{{ a }}]</p>');
+check($hostT->render(Json::decode('{"a":9}'), 'strict', null, 'x') === '<p>[9]</p>', 'host block render');
+
+// ---- Slots (§5.6): named fill, unnamed content, fallback ------------------
+
+$slotFiles = ['box' => '<u data-zt-slot="a, v: 1"></u><i data-zt-slot>none</i>'];
+$slotLoader = fn($p) => $slotFiles[$p] ?? null;
+$slotT = Ztml::compile('<b data-zt-render="\'box\'"><template data-zt-fill="a, v">{{ v }}</template>tail</b>', [], $slotLoader);
+check($slotT->render(new ZtmlMap()) === '<b><u>1</u><i>tail</i></b>', 'named fill + unnamed content');
+$fallT = Ztml::compile('<b data-zt-render="\'box\'"></b>', [], $slotLoader);
+check($fallT->render(new ZtmlMap()) === '<b><u></u><i>none</i></b>', 'slot fallback when not filled');
+
+// ---- JSON scripts (§7.2): encode and merge --------------------------------
+
+$jsonT = Ztml::compile('<!-- @props x --><script type="application/json" data-zt-json="x"></script>');
+check($jsonT->render(Json::decode('{"x":{"a":"<b>&"}}')) === '<script type="application/json">{"a":"\\u003cb\\u003e\\u0026"}</script>', 'data-zt-json escapes');
+// A merge in a loop starts from the same body each iteration (no mutation).
+$mergeT = Ztml::compile('<!-- @props xs --><script data-zt-for="x in xs" type="application/json" data-zt-json-merge="x">{"a":{"k":0}}</script>');
+$mergeOut = $mergeT->render(Json::decode('{"xs":[{"a":{"b":1}},{"a":{"c":2,"k":null}}]}'));
+check($mergeOut === '<script type="application/json">{"a":{"k":0,"b":1}}</script><script type="application/json">{"a":{"c":2}}</script>', 'merge loop starts fresh');
+
+// ---- Re-render one compiled template (blocks + files + $app) twice --------
+
+$comboFiles = ['row' => '<!-- @props n --><li>{{ n }}:{{ $app.tag }}</li>'];
+$comboLoader = fn($p) => $comboFiles[$p] ?? null;
+$combo = Ztml::compile('<ul data-zt-for="i in (1..2)"><template data-zt-render="\'row\', n: i"></template></ul>', ['tag'], $comboLoader);
+$c1 = $combo->render(new ZtmlMap(), 'strict', Json::decode('{"tag":"A"}'));
+$c2 = $combo->render(new ZtmlMap(), 'strict', Json::decode('{"tag":"B"}'));
+$c1b = $combo->render(new ZtmlMap(), 'strict', Json::decode('{"tag":"A"}'));
+check($c1 === '<ul><li>1:A</li></ul><ul><li>2:A</li></ul>', 'combo render 1', var_export($c1, true));
+check($c2 === '<ul><li>1:B</li></ul><ul><li>2:B</li></ul>', 'combo render 2', var_export($c2, true));
+check($c1b === $c1, 'combo render 1 again unchanged');
+
+// ---- Random input with blocks/slots/JSON + a loader never crashes ---------
+
+$blockFrags = [
+    ' data-zt-fragment="x, a: 1"', ' data-zt-snippet="s"', ' data-zt-render="x"',
+    " data-zt-render='ui/card'", " data-zt-render='list#row'", ' data-zt-slot',
+    ' data-zt-slot="a, v: 1"', ' data-zt-fill="a"', ' data-zt-fill="a, v"',
+    ' data-zt-json="x"', ' data-zt-json-merge="x"', ' type="application/json"',
+    '<script type="application/json" data-zt-json-merge="x">{"a":1}</script>',
+    '<script type="application/json" data-zt-json="x"></script>',
+    "<!-- @layout 'ui/card' -->", "<!-- @assign a = 1 -->",
+];
+$allFrags = array_merge($fragments, $blockFrags);
+$randFileLoader = fn($p) => $files[$p] ?? ($p === 'ui/card' ? '<b data-zt-slot></b>' : null);
+$blockCrashes = 0;
+for ($i = 0; $i < 4000; $i++) {
+    $template = '';
+    $len = mt_rand(0, 12);
+    for ($k = 0; $k < $len; $k++) {
+        $template .= $allFrags[mt_rand(0, count($allFrags) - 1)];
+    }
+    $data = $dataSets[mt_rand(0, count($dataSets) - 1)];
+    $mode = mt_rand(0, 1) === 0 ? 'strict' : 'lax';
+    try {
+        if (mt_rand(0, 3) === 0) {
+            // Also exercise compileFile: the entry is the path "template".
+            $entryLoader = function (string $p) use ($files, $template): ?string {
+                if ($p === 'template') {
+                    return $template;
+                }
+                return $files[$p] ?? ($p === 'ui/card' ? '<b data-zt-slot></b>' : null);
+            };
+            $compiled = Ztml::compileFile('template', $entryLoader, ['tag']);
+        } else {
+            $compiled = Ztml::compile($template, ['tag'], $randFileLoader);
+        }
+        Ztml::render($compiled, $data, $mode, ['tag' => 't']);
+    } catch (ZtmlError $e) {
+        // expected
+    } catch (Throwable $e) {
+        $blockCrashes++;
+        if ($blockCrashes <= 5) {
+            $failures[] = 'block random crash: ' . get_class($e) . ': ' . $e->getMessage()
+                . ' template=' . var_export($template, true);
+        }
+    }
+}
+check($blockCrashes === 0, 'random blocks/slots/JSON never crash', "$blockCrashes crashes in 4000 runs");
+
+// ---- Report ---------------------------------------------------------------
+
+echo "Engine tests: $passed passed, $failed failed\n";
+if ($failures !== []) {
+    foreach ($failures as $f) {
+        echo "  - $f\n";
+    }
+    exit(1);
+}
+exit(0);

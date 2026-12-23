@@ -3,7 +3,7 @@
 **HTML templates that give the same output in every language.**
 
 ztml is a server-side template language. Templates are plain `.html` files, data is
-JSON, and a [spec](SPEC.md) with [837 tests](tests) defines every result. Switch
+JSON, and a [spec](SPEC.md) with [913 tests](tests) defines every result. Switch
 backends and keep your views.
 
 ```html
@@ -71,6 +71,20 @@ html, err = page.RenderBlock("post-row", row, app, ztml.Strict) // one fragment
 
 Compile once and render as often as you like, also at the same time. `data`, `row` and
 `app` are `*ztml.Map`; `app` can be `nil`.
+
+From PHP 8.5 code, pass your variables directly:
+
+```php
+require 'php/ztml.php';
+use Ztml\Ztml;
+
+$loader = fn(string $path) => is_file("views/$path.html") ? file_get_contents("views/$path.html") : null;
+$page = Ztml::compileFile('posts/index', $loader, ['user']); // 'user' is for $app
+
+echo Ztml::render($page, ['posts' => $posts], 'strict', ['user' => $user]);
+```
+
+More is in the [PHP README](php/README.md).
 
 ## Guide
 
@@ -244,8 +258,8 @@ The exact rules are in [SPEC.md §8](SPEC.md#8-escaping).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.2.0 | 837 of 837 |
-| PHP | in development | |
+| [Go](go) | 0.3.0-draft | 913 of 913 |
+| [PHP](php) | 0.3.0-draft | 913 of 913 |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 

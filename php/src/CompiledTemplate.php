@@ -1,0 +1,56 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ztml;
+
+/**
+ * A compiled template: the entry file plus every file it renders (§5.6), each
+ * with its AST, @props and blocks. It holds no data and no render state, so it
+ * can be rendered many times, including concurrently, with different data
+ * (§4.2, PORTING.md).
+ */
+final class CompiledTemplate
+{
+    /**
+     * @param array<string, ?array> $files path => file data (null for a missing file)
+     * @param list<string> $order the breadth-first file order (§5.6)
+     * @param list<string> $appKeys the registered keys of $app (§4.7)
+     * @param string $entryKey the entry's key in $files: its path for
+     *        Ztml::compileFile, '' for a pathless string (review M3)
+     */
+    public function __construct(
+        private readonly array $files,
+        private readonly array $order,
+        private readonly array $appKeys = [],
+        private readonly string $entryKey = '',
+    ) {
+    }
+
+    /**
+     * Render with already-bound ztml data. Mode is "strict" (default) or "lax".
+     * $app holds the values of the registered $app keys for this render only; a
+     * registered key without a value is nil (§4.7). No data is kept afterwards.
+     * When $block is given, render only that fragment/snippet of the entry with
+     * the data as its inputs (§5.6 "Rendering a block from the host").
+     */
+    public function render(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app = null, ?string $block = null): string
+    {
+        if ($mode !== 'strict' && $mode !== 'lax') {
+            throw new \InvalidArgumentException('mode must be "strict" or "lax"');
+        }
+        $appMap = new ZtmlMap();
+        if ($app !== null) {
+            foreach ($this->appKeys as $key) {
+                if ($app->has($key)) {
+                    $appMap->set($key, $app->get($key));
+                }
+            }
+        }
+        $renderer = new Renderer($this->files, $this->entryKey, $mode, $appMap);
+        if ($block !== null) {
+            return $renderer->renderHostBlock($this->entryKey, $block, $data);
+        }
+        return $renderer->renderFile($this->files[$this->entryKey], $data);
+    }
+}

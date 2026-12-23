@@ -1,0 +1,187 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Generates php/src/unicode_tables.php from the official Unicode 17.0 data
+ * files (§5.5 pins Unicode 17.0). Run:
+ *
+ *   php php/tools/gen_unicode.php
+ *
+ * It downloads UnicodeData.txt, SpecialCasing.txt and DerivedCoreProperties.txt
+ * from unicode.org into php/tools/ucd (cached) if they are not present, then
+ * writes the case-mapping and Cased / Case_Ignorable tables used by
+ * Ztml\Unicode. Only unconditional, locale-independent mappings are taken from
+ * SpecialCasing.txt; final sigma is handled in code per §5.5.
+ */
+
+$toolsDir = __DIR__;
+$ucdDir = $toolsDir . '/ucd';
+$version = '17.0.0';
+$files = ['UnicodeData.txt', 'SpecialCasing.txt', 'DerivedCoreProperties.txt'];
+if (!is_dir($ucdDir)) {
+    mkdir($ucdDir, 0777, true);
+}
+foreach ($files as $f) {
+    $path = "$ucdDir/$f";
+    if (!is_file($path)) {
+        $url = "https://www.unicode.org/Public/$version/ucd/$f";
+        fwrite(STDERR, "downloading $url\n");
+        $data = file_get_contents($url);
+        if ($data === false) {
+            fwrite(STDERR, "failed to download $url\n");
+            exit(1);
+        }
+        file_put_contents($path, $data);
+    }
+}
+
+function utf8(int $cp): string
+{
+    if ($cp < 0x80) {
+        return chr($cp);
+    }
+    if ($cp < 0x800) {
+        return chr(0xC0 | ($cp >> 6)) . chr(0x80 | ($cp & 0x3F));
+    }
+    if ($cp < 0x10000) {
+        return chr(0xE0 | ($cp >> 12)) . chr(0x80 | (($cp >> 6) & 0x3F)) . chr(0x80 | ($cp & 0x3F));
+    }
+    return chr(0xF0 | ($cp >> 18)) . chr(0x80 | (($cp >> 12) & 0x3F))
+        . chr(0x80 | (($cp >> 6) & 0x3F)) . chr(0x80 | ($cp & 0x3F));
+}
+
+/** Parse a space-separated list of hex code points into a UTF-8 string. */
+function seq(string $field): string
+{
+    $out = '';
+    foreach (preg_split('/\s+/', trim($field)) as $hex) {
+        if ($hex !== '') {
+            $out .= utf8((int) hexdec($hex));
+        }
+    }
+    return $out;
+}
+
+$upper = [];
+$lower = [];
+
+// Simple mappings from UnicodeData.txt (fields 12 upper, 13 lower).
+foreach (file("$ucdDir/UnicodeData.txt") as $line) {
+    $line = trim($line);
+    if ($line === '' || $line[0] === '#') {
+        continue;
+    }
+    $f = explode(';', $line);
+    if (str_contains($f[0], '..')) {
+        continue;
+    }
+    $cp = (int) hexdec($f[0]);
+    if (($f[12] ?? '') !== '') {
+        $upper[$cp] = utf8((int) hexdec($f[12]));
+    }
+    if (($f[13] ?? '') !== '') {
+        $lower[$cp] = utf8((int) hexdec($f[13]));
+    }
+}
+
+// Full unconditional mappings from SpecialCasing.txt override the simple ones.
+foreach (file("$ucdDir/SpecialCasing.txt") as $line) {
+    $comment = strpos($line, '#');
+    if ($comment !== false) {
+        $line = substr($line, 0, $comment);
+    }
+    $line = trim($line);
+    if ($line === '') {
+        continue;
+    }
+    $f = array_map('trim', explode(';', $line));
+    // Drop trailing empty fields; a non-empty 5th field is a condition.
+    while ($f !== [] && end($f) === '') {
+        array_pop($f);
+    }
+    if (count($f) < 4 || (isset($f[4]) && $f[4] !== '')) {
+        continue; // conditional (language / context) — not locale-independent
+    }
+    $cp = (int) hexdec($f[0]);
+    if ($f[1] !== '') {
+        $lower[$cp] = seq($f[1]);
+    }
+    if ($f[3] !== '') {
+        $upper[$cp] = seq($f[3]);
+    }
+}
+
+// Final sigma is handled in code; keep the default lower mapping for sigma.
+// (U+03A3 lower is U+03C3 from UnicodeData; the conditional Final_Sigma entry
+// in SpecialCasing was skipped above.)
+
+$cased = [];
+$caseIgnorable = [];
+foreach (file("$ucdDir/DerivedCoreProperties.txt") as $line) {
+    $comment = strpos($line, '#');
+    if ($comment !== false) {
+        $line = substr($line, 0, $comment);
+    }
+    $line = trim($line);
+    if ($line === '') {
+        continue;
+    }
+    [$range, $prop] = array_map('trim', explode(';', $line, 2));
+    $prop = trim($prop);
+    if ($prop !== 'Cased' && $prop !== 'Case_Ignorable') {
+        continue;
+    }
+    if (str_contains($range, '..')) {
+        [$a, $b] = array_map('hexdec', explode('..', $range));
+        for ($cp = (int) $a; $cp <= (int) $b; $cp++) {
+            if ($prop === 'Cased') {
+                $cased[$cp] = true;
+            } else {
+                $caseIgnorable[$cp] = true;
+            }
+        }
+    } else {
+        $cp = (int) hexdec($range);
+        if ($prop === 'Cased') {
+            $cased[$cp] = true;
+        } else {
+            $caseIgnorable[$cp] = true;
+        }
+    }
+}
+
+ksort($upper);
+ksort($lower);
+ksort($cased);
+ksort($caseIgnorable);
+
+function exportMap(array $map): string
+{
+    $out = "[\n";
+    foreach ($map as $cp => $v) {
+        $key = '0x' . strtoupper(dechex($cp));
+        if ($v === true) {
+            $out .= "    $key => true,\n";
+        } else {
+            $out .= "    $key => " . var_export($v, true) . ",\n";
+        }
+    }
+    return $out . ']';
+}
+
+$php = "<?php\n\ndeclare(strict_types=1);\n\n"
+    . "// Generated by php/tools/gen_unicode.php from Unicode $version data files.\n"
+    . "// Do not edit by hand. Case mapping for §5.5 (downcase, upcase, capitalize)\n"
+    . "// and the Cased / Case_Ignorable properties for the final-sigma rule.\n\n"
+    . "return [\n"
+    . "    'upper' => " . exportMap($upper) . ",\n"
+    . "    'lower' => " . exportMap($lower) . ",\n"
+    . "    'cased' => " . exportMap($cased) . ",\n"
+    . "    'caseIgnorable' => " . exportMap($caseIgnorable) . ",\n"
+    . "];\n";
+
+$dest = dirname(__DIR__) . '/src/unicode_tables.php';
+file_put_contents($dest, $php);
+printf("wrote %s: %d upper, %d lower, %d cased, %d case-ignorable\n",
+    $dest, count($upper), count($lower), count($cased), count($caseIgnorable));
