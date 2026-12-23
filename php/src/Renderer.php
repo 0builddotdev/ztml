@@ -579,10 +579,14 @@ final class Renderer
     }
 
     /** Collect a push's content (§5.7). A name joins the left-over order when it
-     *  first gets non-empty content; empty content adds nothing. */
+     *  first gets non-empty content; empty content adds nothing. Appends in place
+     *  with .= so many pushes to one stack are linear, not quadratic (R3). */
     private function addPush(string $name, string $content): void
     {
-        $this->stackContent[$name] = ($this->stackContent[$name] ?? '') . $content;
+        if (!isset($this->stackContent[$name])) {
+            $this->stackContent[$name] = '';
+        }
+        $this->stackContent[$name] .= $content;
         if ($content !== '' && !isset($this->stackFirstNonEmpty[$name])) {
             $this->stackFirstNonEmpty[$name] = true;
             $this->stackOrder[] = $name;

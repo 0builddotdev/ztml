@@ -698,6 +698,19 @@ check($r2Ws === 'syntax-error 1:1', 'R2 whitespace-only stack with no end tag is
 $r2WithEnd = $compileErr('<template data-zt-stack="s"> x</template>');
 check($r2WithEnd === 'syntax-error 1:30', 'R2 stack body with its end tag still checked', var_export($r2WithEnd, true));
 
+// ---- R3. Many pushes to one stack are linear (§5.7) -------------------------
+// addPush appends in place with .=; 20,000 pushes to one stack must take less
+// than a second. Copying the whole stack for each push was quadratic (~4s here).
+$r3N = 20000;
+$r3Chunk = str_repeat('x', 200);
+$r3T = Ztml::compile('<!-- @props xs --><template data-zt-stack="s"></template>'
+    . '<template data-zt-for="i in xs"><template data-zt-push="s">' . $r3Chunk . '</template></template>');
+$r3Start = hrtime(true);
+$r3Res = Ztml::renderResult($r3T, ['xs' => range(1, $r3N)]);
+$r3Time = (hrtime(true) - $r3Start) / 1e9;
+check($r3Res->output === str_repeat($r3Chunk, $r3N), 'R3 20,000 pushes collect in order', 'len=' . strlen($r3Res->output));
+check($r3Time < 1.0, 'R3 20,000 pushes take less than a second', sprintf('%.3fs', $r3Time));
+
 
 // ---- Re-render one compiled template (blocks + files + $app) twice --------
 
