@@ -70,6 +70,83 @@ checkCase('F1 <!-- inside a string stays allowed', '<b onclick="f(\'<!--\', {{ 1
 checkCase('F1 <!-- inside a comment stays allowed', '<b onclick="/* <!-- */ {{ 1 | json }}">x</b>',
     $empty, 'strict', '<b onclick="/* <!-- */ 1">x</b>', null);
 
+// ---- E1. Units next to {{ }} (§5.2 Whitespace) -----------------------------
+
+checkCase('E1a newline after element', "<b data-zt-if=\"true\">x</b>\n{{ 1 }}\n",
+    $empty, 'strict', "<b>x</b>\n1\n", null);
+checkCase('E1b indentation before element', "{{ 1 }}\n  <b data-zt-if=\"true\">x</b>\n",
+    $empty, 'strict', "1\n  <b>x</b>\n", null);
+checkCase('E1c template around interpolation', "<template data-zt-if=\"true\">\n{{ 1 }}\n</template>\n",
+    $empty, 'strict', "1\n", null);
+
+// ---- E2. Chain whose last element ends the file (§5.2) ---------------------
+
+checkCase('E2 else at EOF', "<b data-zt-if=\"true\">x</b>\n<p data-zt-else></p>",
+    $empty, 'strict', "<b>x</b>\n", null);
+
+// ---- E3. for … else depends on L, not on output (§5.2 Loops) ---------------
+
+checkCase('E3 empty-body loop', '<template data-zt-for="i in (1..2)"></template><p data-zt-else>none</p>',
+    $empty, 'strict', '', null);
+checkCase('E3 loop ran but printed nothing', '<!-- @props xs --><template data-zt-for="x in xs">{{ nil }}</template><p data-zt-else>none</p>',
+    ['xs' => [1, 2]], 'strict', '', null);
+checkCase('E3 for with if prints nothing, no else allowed', '<!-- @props xs --><i data-zt-for="x in xs" data-zt-if="false">{{ x }}</i>',
+    ['xs' => [1, 2]], 'strict', '', null);
+checkCase('E3 empty sequence renders else', '<!-- @props xs --><template data-zt-for="x in xs">{{ x }}</template><p data-zt-else>none</p>',
+    ['xs' => []], 'strict', '<p>none</p>', null);
+
+// ---- E4. Elements inside a directive element need end tags (§5.2) ----------
+
+checkCase('E4a unclosed inner element', '<b data-zt-if="true"><b>x</b>',
+    $empty, 'strict', null, 'syntax-error 1:1');
+checkCase('E4b self-close outside svg/math', '<b data-zt-if="false"><i/>x</b>',
+    $empty, 'strict', null, 'syntax-error 1:28');
+checkCase('E4b self-close inside svg is fine', '<svg data-zt-if="true"><i/></svg>',
+    $empty, 'strict', '<svg><i/></svg>', null);
+
+// ---- E5. nil as an optional filter argument (§5.5) -------------------------
+
+checkCase('E5 join: nil', '{{ [1] | join: nil }}',
+    $empty, 'strict', null, 'type-error 1:10');
+checkCase('E5 sort: nil', '{{ [1] | sort: nil }}',
+    $empty, 'strict', null, 'type-error 1:10');
+checkCase('E5 sum: nil', '{{ [1] | sum: nil }}',
+    $empty, 'strict', null, 'type-error 1:10');
+checkCase('E5 round: nil', '{{ 1.5 | round: nil }}',
+    $empty, 'strict', null, 'type-error 1:10');
+checkCase('E5 slice length nil', '{{ [1, 2] | slice: 0, nil }}',
+    $empty, 'strict', null, 'type-error 1:13');
+checkCase('E5 truncate ellipsis nil', '{{ "abc" | truncate: 2, nil }}',
+    $empty, 'strict', null, 'type-error 1:12');
+checkCase('E5 truncatewords ellipsis nil', '{{ "a b" | truncatewords: 1, nil }}',
+    $empty, 'strict', null, 'type-error 1:12');
+checkCase('E5 default: nil stays allowed', '{{ nil | default: nil }}',
+    $empty, 'strict', '', null);
+checkCase('E5 where value nil stays allowed', '{{ [{ a: 1 }] | where: "a", nil }}',
+    $empty, 'strict', null, 'not-printable 1:4');
+checkCase('E5 nil input still propagates without checks', '{{ nil | join: nil }}',
+    $empty, 'strict', '', null);
+checkCase('E5 absent optional arguments still default', '{{ [1, 2] | join }} {{ 1.5 | round }} {{ "abcdef" | truncate: 5 }}',
+    $empty, 'strict', '1 2 2 ab...', null);
+
+// ---- E6. {{ directly after < in title/textarea (§6.3) ----------------------
+
+checkCase('E6 title', '<title><{{ 1 }}</title>',
+    $empty, 'strict', null, 'invalid-interpolation 1:9');
+checkCase('E6 textarea', '<textarea><{{ 1 }}</textarea>',
+    $empty, 'strict', null, 'invalid-interpolation 1:12');
+
+// ---- E7. Errors in directives (§5.2, §3) -----------------------------------
+
+checkCase('E7a orphan else with if', '<b data-zt-else data-zt-if="1">x</b>',
+    $empty, 'strict', null, 'invalid-directive 1:4');
+checkCase('E7b else with value and if', '<b data-zt-else="x" data-zt-if="1">x</b>',
+    $empty, 'strict', null, 'invalid-directive 1:4');
+checkCase('E7c loop var declared before broken collection', '<b title="{{ i }}" data-zt-for="i in (1..">x</b>',
+    $empty, 'strict', null, 'syntax-error 1:42');
+checkCase('E7d for without value', '<b data-zt-for>x</b>',
+    $empty, 'strict', null, 'syntax-error 1:4');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

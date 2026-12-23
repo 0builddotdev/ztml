@@ -115,7 +115,8 @@ final class Filters
                 if (!$num($input)) {
                     $type('round needs a number');
                 }
-                $precision = $args[0] ?? 0.0;
+                // A written nil is a type-error; only an absent argument defaults (§5.5).
+                $precision = array_key_exists(0, $args) ? $args[0] : 0.0;
                 if (!$safe($precision)) {
                     $type('round precision must be a safe integer');
                 }
@@ -190,10 +191,10 @@ final class Filters
                 }
                 return new ZtmlList(explode($args[0], $input));
             case 'truncate':
-                if (!$str($input) || !$safe($args[0]) || (isset($args[1]) && !$str($args[1]))) {
+                if (!$str($input) || !$safe($args[0]) || (array_key_exists(1, $args) && !$str($args[1]))) {
                     $type('truncate needs a string, a safe integer length and a string ellipsis');
                 }
-                $ellipsis = $args[1] ?? '...';
+                $ellipsis = array_key_exists(1, $args) ? $args[1] : '...';
                 $len = (int) $args[0];
                 if (Utf8::count($input) <= $len) {
                     return $input;
@@ -201,10 +202,10 @@ final class Filters
                 $keep = max(0, $len - Utf8::count($ellipsis));
                 return Utf8::substr($input, 0, $keep) . $ellipsis;
             case 'truncatewords':
-                if (!$str($input) || !$safe($args[0]) || (isset($args[1]) && !$str($args[1]))) {
+                if (!$str($input) || !$safe($args[0]) || (array_key_exists(1, $args) && !$str($args[1]))) {
                     $type('truncatewords needs a string, a safe integer count and a string ellipsis');
                 }
-                $ellipsis = $args[1] ?? '...';
+                $ellipsis = array_key_exists(1, $args) ? $args[1] : '...';
                 $words = (int) $args[0];
                 $trimmed = trim($input, self::ASCII_WS);
                 $parts = $trimmed === '' ? [] : preg_split('/[ \t\n\r\x0B\x0C]+/', $trimmed);
@@ -244,13 +245,13 @@ final class Filters
                 if (!$str($input) && !$input instanceof ZtmlList) {
                     $type('slice needs a string or list');
                 }
-                if (!$safe($args[0]) || (isset($args[1]) && !$safe($args[1]))) {
+                if (!$safe($args[0]) || (array_key_exists(1, $args) && !$safe($args[1]))) {
                     $type('slice offset and length must be safe integers');
                 }
                 $isStr = $str($input);
                 $n = $isStr ? Utf8::count($input) : $input->count();
                 $offset = (int) $args[0];
-                $length = isset($args[1]) ? (int) $args[1] : 1;
+                $length = array_key_exists(1, $args) ? (int) $args[1] : 1;
                 $start = $offset < 0 ? $n + $offset : $offset;
                 if ($start < 0 || $start >= $n || $length <= 0) {
                     return $isStr ? '' : new ZtmlList([]);
@@ -302,10 +303,10 @@ final class Filters
                 }
                 return new ZtmlList($out);
             case 'join':
-                if (!$input instanceof ZtmlList || (isset($args[0]) && !$str($args[0]))) {
+                if (!$input instanceof ZtmlList || (array_key_exists(0, $args) && !$str($args[0]))) {
                     $type('join needs a list and a string separator');
                 }
-                $sep = $args[0] ?? ' ';
+                $sep = array_key_exists(0, $args) ? $args[0] : ' ';
                 $parts = [];
                 foreach ($input->items as $item) {
                     if ($str($item)) {
@@ -354,15 +355,15 @@ final class Filters
                 }
                 return new ZtmlList($out);
             case 'sort':
-                if (!$input instanceof ZtmlList || (isset($args[0]) && !$str($args[0]))) {
+                if (!$input instanceof ZtmlList || (array_key_exists(0, $args) && !$str($args[0]))) {
                     $type('sort needs a list and an optional string key');
                 }
-                return self::sortList($input, $args[0] ?? null, $type);
+                return self::sortList($input, array_key_exists(0, $args) ? $args[0] : null, $type);
             case 'sum':
-                if (!$input instanceof ZtmlList || (isset($args[0]) && !$str($args[0]))) {
+                if (!$input instanceof ZtmlList || (array_key_exists(0, $args) && !$str($args[0]))) {
                     $type('sum needs a list and an optional string key');
                 }
-                return self::sumList($input, $args[0] ?? null, $type, $finite);
+                return self::sumList($input, array_key_exists(0, $args) ? $args[0] : null, $type, $finite);
             case 'date':
                 if (!$str($input) || !$str($args[0])) {
                     $type('date needs two strings');

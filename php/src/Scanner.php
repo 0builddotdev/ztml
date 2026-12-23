@@ -386,14 +386,21 @@ final class Scanner
         return $n;
     }
 
-    /** The unit of a construct (§5.2 whitespace "unit" rule). */
+    /**
+     * The unit of a construct (§5.2 whitespace "unit" rule). Returns
+     * [unitStart, unitEnd, wholeLine]; wholeLine is true when the whole-line
+     * rule applied, even if the widened range happens to equal [start, end)
+     * (an element alone on the last line, with no line ending after it).
+     *
+     * @return array{0: int, 1: int, 2: bool}
+     */
     public function unit(int $start, int $end): array
     {
         $lineStart = strrpos(substr($this->s, 0, $start), "\n");
         $lineStart = $lineStart === false ? 0 : $lineStart + 1;
         for ($j = $lineStart; $j < $start; $j++) {
             if ($this->s[$j] !== ' ' && $this->s[$j] !== "\t") {
-                return [$start, $end];
+                return [$start, $end, false];
             }
         }
         $p = $end;
@@ -401,15 +408,15 @@ final class Scanner
             $p++;
         }
         if ($p >= $this->n) {
-            return [$lineStart, $this->n];
+            return [$lineStart, $this->n, true];
         }
         if ($this->s[$p] === "\n") {
-            return [$lineStart, $p + 1];
+            return [$lineStart, $p + 1, true];
         }
         if ($this->s[$p] === "\r" && $p + 1 < $this->n && $this->s[$p + 1] === "\n") {
-            return [$lineStart, $p + 2];
+            return [$lineStart, $p + 2, true];
         }
-        return [$start, $end];
+        return [$start, $end, false];
     }
 
     private function statementComment(string $content, int $contentStart, int $atOffset, int $delimStart): void
@@ -774,6 +781,9 @@ final class Scanner
                     return;
                 }
                 if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
+                    if ($j > 0 && $this->s[$j - 1] === '<') {
+                        $this->err('invalid-interpolation', $j, '{{ }} directly after a text "<"');
+                    }
                     if ($j > $rawStart) {
                         $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $j];
                     }

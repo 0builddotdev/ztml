@@ -288,14 +288,16 @@ final class Expr
      * identifier other than `forloop`; the collection and the limit/offset
      * expressions use the enclosing scope. Errors are collected with offsets.
      *
-     * @return array{var: ?string, varOff: int, inOff: int, collection: ?array,
-     *     collOff: int, params: list<array>, reversed: bool, errors: list<array>}
+     * @return array{var: ?string, varOff: int, inOff: int, inSeen: bool,
+     *     collection: ?array, collOff: int, params: list<array>, reversed: bool,
+     *     errors: list<array>}
      */
     public function parseForClause(): array
     {
         $var = null;
         $varOff = 0;
         $inOff = 0;
+        $inSeen = false;
         $collection = null;
         $collOff = $this->exprEnd;
         $params = [];
@@ -318,6 +320,7 @@ final class Expr
                 $this->syntax($this->peek()['off'], 'expected "in" in for clause');
             }
             $inOff = $this->advance()['off'];
+            $inSeen = true; // the loop variable is declared from here (§5.2 Scope)
             $collOff = $this->peek()['off'];
             $collection = $this->parsePipe();
             $seen = [];
@@ -348,7 +351,7 @@ final class Expr
         } catch (ParseAbort) {
             // errors already recorded
         }
-        return ['var' => $var, 'varOff' => $varOff, 'inOff' => $inOff,
+        return ['var' => $var, 'varOff' => $varOff, 'inOff' => $inOff, 'inSeen' => $inSeen,
             'collection' => $collection, 'collOff' => $collOff,
             'params' => $params, 'reversed' => $reversed, 'errors' => $this->errors];
     }

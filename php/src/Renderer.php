@@ -72,11 +72,11 @@ final class Renderer
                 return $this->renderBranch($b, $scope); // fallback
             }
             if ($b['hasFor']) {
-                // for … else: render the loop; an empty sequence falls through
-                // to the else sibling (§5.2 Loops).
+                // for … else: the else renders only when L == 0, not when the
+                // loop ran but printed nothing (§5.2 Loops).
                 $result = $this->renderFor($b, $scope);
-                if ($result !== '') {
-                    return $result;
+                if ($result['L'] > 0) {
+                    return $result['out'];
                 }
                 continue;
             }
@@ -93,7 +93,7 @@ final class Renderer
     private function renderBranch(array $node, array $scope): string
     {
         if ($node['hasFor']) {
-            return $this->renderFor($node, $scope);
+            return $this->renderFor($node, $scope)['out'];
         }
         if ($node['condKind'] === 'if' || $node['condKind'] === 'unless' || $node['condKind'] === 'elsif') {
             $cond = $this->eval($node['condExpr'], $scope);
@@ -105,8 +105,13 @@ final class Renderer
         return $this->renderElementBody($node, $scope);
     }
 
-    /** The for loop (§5.2 Loops). */
-    private function renderFor(array $node, array $scope): string
+    /**
+     * The for loop (§5.2 Loops). Returns the rendered units and L, the length
+     * of the selected slice; a following else depends on L, not on the output.
+     *
+     * @return array{out: string, L: int}
+     */
+    private function renderFor(array $node, array $scope): array
     {
         $clause = $node['forDir']['clause'];
         $coll = $this->eval($clause['collection'], $scope);
@@ -138,7 +143,7 @@ final class Renderer
         }
         $L = count($items);
         if ($L === 0) {
-            return ''; // a following else sibling is rendered by the chain
+            return ['out' => '', 'L' => 0]; // a following else sibling is rendered by the chain
         }
         $out = '';
         for ($i = 0; $i < $L; $i++) {
@@ -161,7 +166,7 @@ final class Renderer
             }
             $out .= $this->renderElementBody($node, $iterScope);
         }
-        return $out;
+        return ['out' => $out, 'L' => $L];
     }
 
     /** The sequence a for collection evaluates to (§5.2). */

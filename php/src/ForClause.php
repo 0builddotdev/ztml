@@ -18,8 +18,9 @@ final class ForClause
      * @param list<string> $chars decoded code points of the directive value
      * @param list<int> $offs original byte offset of each code point
      * @param array $decls enclosing declaration groups
-     * @return array{var: ?string, varOff: int, inOff: int, collection: ?array,
-     *     collOff: int, params: list<array>, reversed: bool, errors: list<array>}
+     * @return array{var: ?string, varOff: int, inOff: int, inSeen: bool,
+     *     collection: ?array, collOff: int, params: list<array>, reversed: bool,
+     *     errors: list<array>}
      */
     public static function parse(array $chars, array $offs, int $exprEnd, array $decls): array
     {

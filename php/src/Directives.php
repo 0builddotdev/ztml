@@ -148,7 +148,9 @@ final class Directives
             if ($attr['hasEquals'] && $attr['quote'] !== '') {
                 [$chars, $offs, $decErrs, $brace] = self::decodeValue($src->text, $attr['valueStart'], $attr['valueEnd']);
                 $forClause = ForClause::parse($chars, $offs, $attr['valueEnd'], $decls);
-                if ($forClause['var'] !== null && $forClause['collection'] !== null) {
+                // Declared once "<identifier> in" has been parsed, even when
+                // the collection expression then fails (§5.2 Scope).
+                if ($forClause['var'] !== null && $forClause['inSeen']) {
                     $loopDecls[] = ['names' => [$forClause['var'], 'forloop'], 'from' => 0];
                 }
             }
@@ -170,12 +172,14 @@ final class Directives
             }
             if (!$attr['hasEquals']) {
                 $errors[] = self::err('syntax-error', $nameOff, 'directive needs a value');
-                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'], 'expr' => null, 'exprOff' => $nameOff];
+                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
+                    'expr' => null, 'exprOff' => $nameOff, 'clause' => null];
                 continue;
             }
             if ($attr['quote'] === '') {
                 $errors[] = self::err('syntax-error', $attr['valueStart'], 'directive value must be quoted');
-                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'], 'expr' => null, 'exprOff' => $nameOff];
+                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => $d['target'],
+                    'expr' => null, 'exprOff' => $nameOff, 'clause' => null];
                 continue;
             }
             $vs = $attr['valueStart'];

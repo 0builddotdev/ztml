@@ -16,6 +16,7 @@ final class TreeBuilder
 {
     private array $errors = [];
     private bool $mismatch = false;
+    private bool $badSelfClose = false;
     private array $removed = [];
     private array $propsDecls;
     private int $n;
@@ -62,7 +63,7 @@ final class TreeBuilder
                 $this->svgCtx[$k] = $ctx;
                 $this->scEff[$k] = $t['selfClose'] && $this->selfCloses($t['lname'], $ctx);
                 $this->isDir[$k] = $this->isDirectiveToken($t);
-                if (!$t['void'] && !$t['selfClose']) {
+                if (!$t['void'] && !$this->scEff[$k]) {
                     $stack[] = $t['lname'];
                 }
             } elseif ($t['kind'] === 'end') {
@@ -181,6 +182,8 @@ final class TreeBuilder
         // '/' directly before '>' (§5.2). <template> never self-closes.
         if ($isDirective && !$t['void'] && $t['selfClose'] && !$selfCloseEff) {
             $this->err('syntax-error', $t['slashOff'], 'directive element cannot self-close here');
+            // The element's structure is unknown, so the EOF check is skipped (§5.2).
+            $this->badSelfClose = true;
         }
 
         // Loop scope: the loop variable and forloop are declared for the other
@@ -193,11 +196,14 @@ final class TreeBuilder
             }
         }
         $innerDecls = $decls;
-        if ($forDir !== null && $forDir['clause']['var'] !== null && $forDir['clause']['collection'] !== null) {
+        if ($forDir !== null && $forDir['clause'] !== null
+            && $forDir['clause']['var'] !== null && $forDir['clause']['inSeen']) {
             $innerDecls[] = ['names' => [$forDir['clause']['var'], 'forloop'], 'from' => 0];
         }
 
-        $noContent = $t['void'] || $t['selfClose'];
+        // A '/' only self-closes in svg/math context (§5.2); elsewhere the
+        // element stays open and needs a matching end tag inside a directive.
+        $noContent = $t['void'] || $selfCloseEff;
         $children = [];
         $endTag = null;
         if (!$noContent) {
@@ -283,13 +289,14 @@ final class TreeBuilder
             }
         }
         // The attribute that gives this element its branch identity (§3 position).
-        $branchDir = $condDir ?? $elseDir ?? $forDir;
+        // An else attribute decides placement even when the tag also carries an
+        // (invalid) if/unless/for combination: the placement error points at it.
+        $branchDir = $elseDir ?? $condDir ?? $forDir;
         $branchAttrOff = $branchDir !== null ? $branchDir['attr']['nameStart'] : $t['start'];
 
         $start = $t['start'];
         $end = $endTag !== null ? $endTag['end'] : $t['end'];
-        [$uStart, $uEnd] = $this->scanner->unit($start, $end);
-        $wholeLine = ($uStart !== $start || $uEnd !== $end);
+        [$uStart, $uEnd, $wholeLine] = $this->scanner->unit($start, $end);
 
         $startPlan = $this->buildStartPlan($t, $dirs, $innerDecls);
 
@@ -297,7 +304,7 @@ final class TreeBuilder
             'kind' => 'element', 'lname' => $t['lname'], 'isTemplate' => $isTemplate,
             'start' => $start, 'end' => $end, 'unitStart' => $uStart, 'unitEnd' => $uEnd,
             'wholeLine' => $wholeLine, 'dirs' => $dirs, 'hasFor' => $forDir !== null,
-            'condKind' => $condDir !== null ? $condDir['kind'] : ($isElse ? 'else' : null),
+            'condKind' => $isElse ? 'else' : ($condDir !== null ? $condDir['kind'] : null),
             'condExpr' => $condDir !== null ? $condDir['expr'] : null,
             'branchAttrOff' => $branchAttrOff,
             'forDir' => $forDir, 'htmlDir' => $htmlDir,
@@ -861,7 +868,9 @@ final class TreeBuilder
                 }
                 unset($b);
             } elseif ($node['kind'] === 'text') {
-                $this->applyCoverage($node['nodes']);
+                // A text token with interpolations keeps its raw parts nested;
+                // sibling directive units must clip them too (§5.2 Whitespace).
+                $this->applyCoverage($node['nodes'], $covered);
             }
         }
         unset($node);
@@ -905,19 +914,21 @@ final class TreeBuilder
         return ['kind' => 'text', 'nodes' => $nodes];
     }
 
-    /** Report the earliest unclosed directive element at EOF (§5.2). */
+    /**
+     * Report the earliest unclosed directive element at EOF (§5.2). All open
+     * elements are tracked, not only directive ones: an end tag closes the
+     * innermost open element with its name, so a non-directive element opened
+     * inside a directive element can consume the end tag the directive needs.
+     */
     private function eofCheck(): void
     {
-        if ($this->aborted || $this->mismatch) {
+        if ($this->aborted || $this->mismatch || $this->badSelfClose) {
             return;
         }
         $stack = [];
         foreach ($this->tokens as $k => $t) {
             if ($t['kind'] === 'start') {
-                if (!$this->isDir[$k]) {
-                    continue;
-                }
-                if (!$t['void'] && !$t['selfClose']) {
+                if (!$t['void'] && !$this->scEff[$k]) {
                     $stack[] = $t;
                 }
             } elseif ($t['kind'] === 'end') {
@@ -930,8 +941,11 @@ final class TreeBuilder
                 }
             }
         }
-        if ($stack !== []) {
-            $this->err('syntax-error', $stack[0]['start'], 'unclosed directive element');
+        foreach ($stack as $t) {
+            if ($this->isDirectiveToken($t)) {
+                $this->err('syntax-error', $t['start'], 'unclosed directive element');
+                return;
+            }
         }
     }
 
