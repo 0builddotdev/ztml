@@ -7,7 +7,7 @@ ztml is a server-side template language. It is defined by a
 program. Any language can implement it, and the same template with the same data
 should produce the same HTML, byte for byte.
 
-> **Status: early.** Spec version 0.1.0 is released, and 0.2.0 is being written.
+> **Status: early.** Spec version 0.2.0 is released.
 > Values, expressions, filters, escaping, conditions, loops, attribute directives,
 > fragments, partials, slots, layouts and JSON scripts work in the Go engine.
 > The next 0.x version can still break templates, so don't use this in production.
@@ -210,7 +210,7 @@ the [changelog](CHANGELOG.md).
 1. Values, lookups and errors *(done)*
 2. Expressions and filters *(done)*
 3. Conditions, loops, escaping and attribute directives *(done, released as 0.1.0)*
-4. Fragments, partials, slots and layouts *(done)*
-5. Safe server data for JavaScript, through JSON scripts *(done)*
-6. A second engine, in PHP, to test the zero-drift promise *(next)*
+4. Fragments, partials, slots and layouts *(done, released as 0.2.0)*
+5. Safe server data for JavaScript, through JSON scripts *(done, released as 0.2.0)*
+6. A second engine, in PHP, to test the zero-drift promise *(in progress)*
 7. Version 1.0.0, once both engines agree

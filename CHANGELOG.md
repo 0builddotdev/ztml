@@ -6,7 +6,7 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
-## 0.2.0-draft (not released)
+## 0.2.0 (2026-12-23)
 
 Templates that work in 0.1.0 give the same result. Everything new was an error
 before.
@@ -19,8 +19,8 @@ before.
 - Global data in `$app` (§4.7)
 - JSON in a `<script>`: `data-zt-json` and `data-zt-json-merge` (§7.2)
 - New error codes `unknown-block`, `missing-input`, `unknown-input`, `unknown-slot`
-  and `invalid-layout`. An error in
-  another file than the template also has the path of that file (§3).
+  and `invalid-layout`. An error in another file than the template also has the path
+  of that file (§3).
 
 For engine authors: a test case can have an `app.json`, more `.html` files, and a
 `block` in `meta.json`.

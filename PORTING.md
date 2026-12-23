@@ -249,7 +249,7 @@ results with another engine. This finds differences nobody thought to test.
 Your engine has its own version number. Separately, it states the one spec
 version it implements (§2):
 
-> Implements ztml spec 0.1.0. Passes all conformance cases.
+> Implements ztml spec 0.2.0. Passes all conformance cases.
 
 - **Name one exact version**, never "0.1 or later". A newer version may have rules
   your engine doesn't know.
