@@ -18,6 +18,9 @@ final class Expr
     private int $pos = 0;
     /** @var list<array{code: string, offset: int, message: string}> */
     private array $errors = [];
+    /** When set, variable declarations are exactly these names (used for @props
+     *  defaults, which see only the names before them; §5.3). */
+    private ?array $scopeOverride = null;
 
     /**
      * @param list<string> $chars decoded code points
@@ -30,6 +33,7 @@ final class Expr
      *     in the interpolation (e.g. an unsupported reference), or -1. A filter
      *     whose arguments contain that error does not report its name/arity note,
      *     so the earlier argument error is reported (§5.4; review H4).
+     * @param list<string> $appKeys the registered keys of $app (§4.7).
      */
     public function __construct(
         private readonly array $chars,
@@ -37,6 +41,7 @@ final class Expr
         private readonly int $exprEnd,
         private readonly array $decls,
         private readonly int $decodeErrorOff = -1,
+        private readonly array $appKeys = [],
     ) {
         $this->tokens = $this->lex();
     }
@@ -100,6 +105,23 @@ final class Expr
                 $i = $j;
                 continue;
             }
+            if ($c === '$') {
+                // $app (§4.7, §5.4): '$' followed directly by the whole word 'app'.
+                // Any other '$' outside a string is a syntax-error at the '$'.
+                $j = $i + 1;
+                while ($j < $n && self::identChar($this->chars[$j])) {
+                    $j++;
+                }
+                $word = implode('', array_slice($this->chars, $i + 1, $j - $i - 1));
+                if ($word === 'app') {
+                    $tokens[] = ['kind' => 'app', 'value' => '$app', 'off' => $off];
+                } else {
+                    $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'only $app is allowed'];
+                    $tokens[] = ['kind' => 'bad', 'value' => '$', 'off' => $off];
+                }
+                $i = $j;
+                continue;
+            }
             // Operators, longest first.
             $two = $c . ($i + 1 < $n ? $this->chars[$i + 1] : '');
             if (in_array($two, ['==', '!=', '<=', '>=', '..'], true)) {
@@ -107,7 +129,7 @@ final class Expr
                 $i += 2;
                 continue;
             }
-            if (in_array($c, ['<', '>', '.', '[', ']', '(', ')', '{', '}', ':', ',', '|', '?'], true)) {
+            if (in_array($c, ['<', '>', '.', '[', ']', '(', ')', '{', '}', ':', ',', '|', '?', '='], true)) {
                 $tokens[] = ['kind' => $c, 'value' => $c, 'off' => $off];
                 $i++;
                 continue;
@@ -280,8 +302,11 @@ final class Expr
 
     private function declared(string $name, int $off): bool
     {
+        if ($this->scopeOverride !== null) {
+            return in_array($name, $this->scopeOverride, true);
+        }
         foreach ($this->decls as $d) {
-            if ($off >= $d['from'] && in_array($name, $d['names'], true)) {
+            if ($off >= $d['from'] && $off < ($d['to'] ?? PHP_INT_MAX) && in_array($name, $d['names'], true)) {
                 return true;
             }
         }
@@ -359,6 +384,102 @@ final class Expr
         return ['var' => $var, 'varOff' => $varOff, 'inOff' => $inOff, 'inSeen' => $inSeen,
             'collection' => $collection, 'collOff' => $collOff,
             'params' => $params, 'reversed' => $reversed, 'errors' => $this->errors];
+    }
+
+    // ---- Statement-comment lists (§5.3) ------------------------------------
+
+    /**
+     * Parse the @props declaration list: declaration { "," declaration }, where
+     * declaration = identifier [ ":" no_pipe_expr ]. Each default sees only the
+     * names before it (and $app), not its own name or later ones (§5.3). Returns
+     * the declarations (name, offset, default node or null), all names, errors.
+     *
+     * @return array{decls: list<array>, names: list<string>, errors: list<array>}
+     */
+    public function parseProps(): array
+    {
+        $decls = [];
+        $names = [];
+        $earlier = [];
+        try {
+            while (true) {
+                $t = $this->peek();
+                if ($t['kind'] !== 'word') {
+                    $this->syntax($t['off'], 'expected a name in @props');
+                }
+                $name = $t['value'];
+                $nameOff = $t['off'];
+                if (Scanner::reserved($name)) {
+                    $this->syntax($nameOff, 'reserved word in @props: ' . $name);
+                }
+                if (in_array($name, $names, true)) {
+                    $this->note('duplicate-declaration', $nameOff, 'duplicate name in @props: ' . $name);
+                }
+                $names[] = $name;
+                $this->advance();
+                $default = null;
+                if ($this->isOp(':')) {
+                    $this->advance();
+                    $this->scopeOverride = $earlier; // only the names before this one
+                    $default = $this->parseNoPipe();
+                    $this->scopeOverride = null;
+                }
+                $decls[] = ['name' => $name, 'off' => $nameOff, 'default' => $default];
+                $earlier[] = $name;
+                if ($this->isOp(',')) {
+                    $this->advance();
+                    continue;
+                }
+                break;
+            }
+            if ($this->peek()['kind'] !== 'eof') {
+                $this->syntax($this->peek()['off'], 'expected "," or end of @props');
+            }
+        } catch (ParseAbort) {
+            // errors already recorded
+        }
+        $this->scopeOverride = null;
+        return ['decls' => $decls, 'names' => $names, 'errors' => $this->errors];
+    }
+
+    /**
+     * Parse @assign name = expr (§5.3). The name is an identifier, not forloop and
+     * not reserved; the expression is parsed in the enclosing scope (it does not
+     * see the name being assigned). Returns name, nameOff, expr node, errors.
+     *
+     * @return array{name: ?string, nameOff: int, expr: ?array, errors: list<array>}
+     */
+    public function parseAssign(): array
+    {
+        $name = null;
+        $nameOff = 0;
+        $expr = null;
+        try {
+            $t = $this->peek();
+            if ($t['kind'] !== 'word') {
+                $this->syntax($t['off'], 'expected a name in @assign');
+            }
+            $name = $t['value'];
+            $nameOff = $t['off'];
+            if ($name === 'forloop') {
+                $this->syntax($nameOff, 'the assigned name cannot be forloop');
+            }
+            if (Scanner::reserved($name)) {
+                $this->syntax($nameOff, 'reserved word in @assign: ' . $name);
+            }
+            $this->advance();
+            if (!$this->isOp('=')) {
+                $this->syntax($this->peek()['off'], 'expected "=" in @assign');
+            }
+            $this->advance();
+            $expr = $this->parsePipe();
+            if ($this->peek()['kind'] !== 'eof') {
+                $this->syntax($this->peek()['off'], 'unexpected token after @assign');
+            }
+        } catch (ParseAbort) {
+            // errors already recorded
+        }
+        return ['name' => $name, 'nameOff' => $nameOff, 'expr' => $expr, 'errors' => $this->errors];
     }
 
     // ---- Grammar rules ----------------------------------------------------
@@ -553,6 +674,25 @@ final class Expr
             case 'string':
                 $this->advance();
                 return ['kind' => 'lit', 'value' => $t['value'], 'off' => $off];
+            case 'app':
+                // $app must be followed by '.' and a registered key (§4.7). It is
+                // not a value by itself, so $app | json, $app["k"] and $app? are
+                // syntax-errors at the token that is not the required '.'.
+                $this->advance();
+                if (!$this->isOp('.')) {
+                    $this->syntax($this->peek()['off'], '$app must be followed by .key');
+                }
+                $this->advance();
+                $kt = $this->peek();
+                if ($kt['kind'] !== 'word') {
+                    $this->syntax($kt['off'], 'expected a key after $app.');
+                }
+                $key = $kt['value'];
+                $this->advance();
+                if (!in_array($key, $this->appKeys, true)) {
+                    $this->note('undeclared-variable', $off, 'unregistered $app key: ' . $key);
+                }
+                return ['kind' => 'app', 'key' => $key, 'off' => $off];
             case '[':
                 return $this->parseList();
             case '{':

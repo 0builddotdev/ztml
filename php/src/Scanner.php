@@ -44,6 +44,7 @@ final class Scanner
     private bool $breakOff = false;
     private bool $outputSeen = false;
     private bool $propsSeen = false;
+    private bool $assignSeen = false;
     private ?array $props = null;
 
     public function __construct(private readonly Source $src)
@@ -408,11 +409,13 @@ final class Scanner
 
         if ($isStatement) {
             $atOffset = $after + $this->firstNonWsIndex($content);
-            $this->statementComment($content, $after, $atOffset, $delimStart);
+            $info = $this->statementComment($content, $after, $atOffset, $delimStart);
             [$uStart, $uEnd] = $this->unit($start, $end);
             $this->tokens[] = [
                 'kind' => 'comment', 'start' => $start, 'end' => $end,
                 'statement' => true, 'unitStart' => $uStart, 'unitEnd' => $uEnd,
+                'stmt' => $info['stmt'], 'stmtContentStart' => $info['contentStart'],
+                'stmtContentEnd' => $info['contentEnd'], 'atOffset' => $atOffset,
             ];
         } else {
             $this->tokens[] = ['kind' => 'comment', 'start' => $start, 'end' => $end, 'statement' => false];
@@ -473,11 +476,18 @@ final class Scanner
         return [$start, $end, false];
     }
 
-    private function statementComment(string $content, int $contentStart, int $atOffset, int $delimStart): void
+    /**
+     * Identify a statement comment (§5.3) and capture its argument region. The
+     * declaration/expression content is parsed later (TreeBuilder) with the right
+     * scope; here only the statement name, its place, and the region are decided.
+     * Returns ['stmt' => name, 'contentStart' => off, 'contentEnd' => off].
+     *
+     * @return array{stmt: string, contentStart: int, contentEnd: int}
+     */
+    private function statementComment(string $content, int $contentStart, int $atOffset, int $delimStart): array
     {
         // The @ must be followed directly by a statement name, read as a whole
-        // word (§5.3, §5.4), so @props1 / @props_x are unknown statements. The
-        // name is checked before the place of @props (§5.3; review A4).
+        // word (§5.3, §5.4), so @props1 / @props_x are unknown statements.
         $j = $atOffset + 1 - $contentStart; // index into content after '@'
         $nameStart = $j;
         $cn = strlen($content);
@@ -485,60 +495,25 @@ final class Scanner
             $j++;
         }
         $name = substr($content, $nameStart, $j - $nameStart);
-        if ($name !== 'props') {
-            $this->err('syntax-error', $atOffset, 'unknown statement @' . $name);
+        $nameEndOff = $contentStart + $j;
+        $info = ['stmt' => 'unknown', 'contentStart' => $nameEndOff, 'contentEnd' => $delimStart];
+        if ($name === 'props') {
+            // @props is invalid after output or @assign, or repeated (§5.3).
+            if ($this->propsSeen || $this->outputSeen || $this->assignSeen) {
+                $this->err('invalid-props', $atOffset, '@props after output/@assign or repeated');
+            }
             if (!$this->propsSeen) {
-                $this->props = ['names' => [], 'offset' => $atOffset];
+                $this->props = ['offset' => $atOffset, 'contentStart' => $nameEndOff, 'contentEnd' => $delimStart];
                 $this->propsSeen = true;
             }
-            return;
+            $info['stmt'] = 'props';
+        } elseif ($name === 'assign') {
+            $this->assignSeen = true;
+            $info['stmt'] = 'assign';
+        } else {
+            $this->err('syntax-error', $atOffset, 'unknown statement @' . $name);
         }
-        if ($this->propsSeen || $this->outputSeen) {
-            $this->err('invalid-props', $atOffset, '@props after output or repeated');
-        }
-        // Parse the identifier list; the region ends at the closing delimiter.
-        $pos = $contentStart + $j;
-        $names = [];
-        $listEnd = $delimStart;
-        while (true) {
-            $pos = $this->skipWsAt($pos, $listEnd);
-            if ($pos >= $listEnd) {
-                $this->err('syntax-error', $listEnd, 'expected a name in @props');
-                break;
-            }
-            if (!$this->identStart($this->s[$pos])) {
-                $this->err('syntax-error', $pos, 'expected a name in @props');
-                break;
-            }
-            $idStart = $pos;
-            while ($pos < $listEnd && $this->identChar($this->s[$pos])) {
-                $pos++;
-            }
-            $ident = substr($this->s, $idStart, $pos - $idStart);
-            if (self::reserved($ident)) {
-                $this->err('syntax-error', $idStart, 'reserved word in @props: ' . $ident);
-                break;
-            }
-            if (in_array($ident, $names, true)) {
-                $this->err('duplicate-declaration', $idStart, 'duplicate name in @props: ' . $ident);
-                break;
-            }
-            $names[] = $ident;
-            $pos = $this->skipWsAt($pos, $listEnd);
-            if ($pos >= $listEnd) {
-                break;
-            }
-            if ($this->s[$pos] === ',') {
-                $pos++;
-                continue;
-            }
-            $this->err('syntax-error', $pos, 'expected "," or end of @props');
-            break;
-        }
-        if (!$this->propsSeen) {
-            $this->props = ['names' => $names, 'offset' => $atOffset];
-            $this->propsSeen = true;
-        }
+        return $info;
     }
 
     /** Skip statement-comment whitespace (§5.3: no form feed) in [$pos, $end). */

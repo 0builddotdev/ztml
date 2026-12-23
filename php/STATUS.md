@@ -5,12 +5,11 @@ all 461 original cases pass, plus the beyond-suite engine tests. `main` (spec
 0.3.0-draft, 907 cases in 43 groups) has been merged into `php` with no conflicts.
 The 0.3.0-draft audit is written in `php/GAPS.md` ("Audit of 0.3.0-draft").
 
-Current suite: **537 passed, 370 failed (907 cases)**. Every case that fails for a
-reason other than a missing 0.2.0/0.3.0 feature now passes (step 4 done). The 370
-failures are all the not-yet-implemented features — app, assign, fill, fragment,
-json-merge, json-script, layout, render, slot, snippet (slices 7–9) — plus
-`statement-comment/form-feed-in-statement` and the 11 `props` default/`@assign`
-cases, which need `@assign`/defaults from slice 7.
+Current suite: **580 passed, 327 failed (907 cases)**. Slice 7 part 1 is done:
+`$app` (§4.7), `@props` defaults and `@assign` (§5.3). The `assign` (18) and `props`
+(26) groups are fully green; `app` is 17/20 (its 3 remaining cases need
+fragments/render, part 2). Every case that fails now does so only for a missing
+block/JSON feature (slices 7 part 2, 8, 9). No slice 1–6 case regressed.
 
 **Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
 suite run after each. H5 is applied with the merged spec (step 4).
@@ -192,6 +191,31 @@ previously passing case changed.
   - `array_splice` on the open-element stacks replaced with `array_pop` loops.
   20,000 nested directive elements: ~10s → ~1s; 8,000 `data-zt-if` lines: ~1.3s →
   ~0.4s (and ~2× per doubling, i.e. linear).
+
+## Slice 7 — part 1 (`$app`, `@props` defaults, `@assign`)
+
+- **`$app` (§4.7):** the lexer accepts `$` only when directly followed by the whole
+  word `app`; the primary then requires `.` and a key. A key not registered is
+  `undeclared-variable` at the `$`; `$app` alone / `$app[…]` / `$app?` are
+  `syntax-error` at the offending token. Registered keys are passed to
+  `Ztml::compile($template, $appKeys)`; values are supplied per render via
+  `Ztml::render($t, $data, $mode, $app)`. A registered key without a value is nil,
+  never missing; lookups follow §4.3. The app map lives only in the per-render
+  `Renderer`, never in the compiled template.
+- **`@props` defaults (§5.3):** `declaration = identifier [":" no_pipe_expr]`.
+  `Expr::parseProps` parses the list; each default sees only the names before it
+  (a scope override) plus `$app`. Defaults are evaluated in order at render, only
+  when the caller did not supply the input; a supplied nil stays nil.
+- **`@assign` (§5.3):** `Expr::parseAssign` parses `name = expr` (name not
+  `forloop`/reserved; the expr does not see the name). The declaration is added to
+  the running scope, which is threaded **by reference**: a directive element copies
+  the scope (so assigns are confined to its content), an ordinary element shares it
+  (so assigns leak out). Rendering mirrors this with a by-reference running scope.
+  Statement comments now end a sibling chain (§5.2).
+- Statement-comment expressions are **not** reference-decoded (§6.4); `rawChars`
+  splits code points without decoding.
+- API: `Ztml::compile` gained `$appKeys`, `Ztml::render` gained `$app` (both
+  optional, so all 0.1.0 calls are unchanged). The runner reads `app.json`.
 
 ## Step 4 — new cases for features already implemented (0.3.0-draft)
 

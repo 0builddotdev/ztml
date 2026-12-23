@@ -28,6 +28,8 @@ final class TreeBuilder
     private array $scEff = [];
     /** @var array<int, bool> per start-token: carries a known directive */
     private array $isDir = [];
+    /** @var ?array the parsed @props declarations (names + defaults) for render. */
+    private ?array $propsInfo = null;
 
     public function __construct(
         private readonly Source $src,
@@ -36,11 +38,12 @@ final class TreeBuilder
         ?array $props,
         private readonly bool $aborted,
         private readonly bool $breakOff = false,
+        private readonly array $appKeys = [],
     ) {
         $this->n = count($tokens);
         $this->s = $src->text;
         $this->len = strlen($this->s);
-        $this->propsDecls = $props === null ? [] : [['names' => $props['names'], 'from' => $props['offset']]];
+        $this->parseProps($props);
         foreach ($tokens as $t) {
             if ($t['kind'] === 'comment' && $t['statement']) {
                 $this->removed[] = [$t['unitStart'], $t['unitEnd']];
@@ -48,6 +51,59 @@ final class TreeBuilder
         }
         usort($this->removed, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
         $this->precompute();
+    }
+
+    /**
+     * Parse the @props declaration list (§5.3) in its own region. Defaults see
+     * $app and the names before them. The names are declared from the @props
+     * offset onward; the defaults are kept for render-time evaluation.
+     */
+    private function parseProps(?array $props): void
+    {
+        if ($props === null) {
+            $this->propsDecls = [];
+            return;
+        }
+        [$chars, $offs] = $this->rawChars($props['contentStart'], $props['contentEnd']);
+        $expr = new Expr($chars, $offs, $props['contentEnd'], [], -1, $this->appKeys);
+        $r = $expr->parseProps();
+        foreach ($r['errors'] as $e) {
+            $this->errors[] = $e;
+        }
+        $this->propsDecls = [['names' => $r['names'], 'from' => $props['offset']]];
+        $this->propsInfo = ['names' => $r['names'], 'decls' => $r['decls'], 'offset' => $props['offset']];
+    }
+
+    /**
+     * Split raw template bytes in [$start,$end) into code points with their byte
+     * offsets, WITHOUT decoding character references: statement comments are not
+     * reference-decoded (§6.4).
+     *
+     * @return array{0: list<string>, 1: list<int>}
+     */
+    private function rawChars(int $start, int $end): array
+    {
+        $chars = [];
+        $offs = [];
+        $i = $start;
+        while ($i < $end) {
+            $b = ord($this->s[$i]);
+            $len = $b < 0x80 ? 1 : ($b < 0xE0 ? 2 : ($b < 0xF0 ? 3 : 4));
+            if ($b < 0x80 || $b > 0xF4) {
+                $len = 1;
+            }
+            $len = min($len, $end - $i);
+            $chars[] = substr($this->s, $i, $len);
+            $offs[] = $i;
+            $i += $len;
+        }
+        return [$chars, $offs];
+    }
+
+    /** The declaration groups an expression sees (the running scope, by value). */
+    private function exprDecls(array $decls): array
+    {
+        return $decls;
     }
 
     /** One forward pass: svg/math context, effective self-close, directive-ness. */
@@ -95,11 +151,12 @@ final class TreeBuilder
     public function build(): array
     {
         $pos = 0;
-        $nodes = $this->children($pos, null, $this->propsDecls, false);
+        $decls = $this->propsDecls;
+        $nodes = $this->children($pos, null, $decls, false);
         $nodes = $this->buildChains($nodes);
         $this->applyCoverage($nodes);
         $this->eofCheck();
-        return ['nodes' => $nodes, 'errors' => $this->errors];
+        return ['nodes' => $nodes, 'errors' => $this->errors, 'props' => $this->propsInfo];
     }
 
     private function err(string $code, int $off, string $msg): void
@@ -114,8 +171,8 @@ final class TreeBuilder
             return ['kind' => 'interp', 'node' => $interp['node'], 'off' => $interp['off'],
                 'attrName' => $interp['attrName']];
         }
-        $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
-            $interp['decodeErrorOff'] ?? -1);
+        $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $this->exprDecls($decls),
+            $interp['decodeErrorOff'] ?? -1, $this->appKeys);
         $r = $expr->parse();
         foreach ($r['errors'] as $e) {
             $this->errors[] = $e;
@@ -128,8 +185,8 @@ final class TreeBuilder
     private function parseStartInterps(array &$t, array $decls): void
     {
         foreach ($t['interps'] as &$interp) {
-            $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
-                $interp['decodeErrorOff'] ?? -1);
+            $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $this->exprDecls($decls),
+                $interp['decodeErrorOff'] ?? -1, $this->appKeys);
             $r = $expr->parse();
             $syntaxError = false;
             foreach ($r['errors'] as $e) {
@@ -149,7 +206,7 @@ final class TreeBuilder
      * Parse siblings until EOF or the end tag closing $stopName. $inDirective
      * is true inside a directive element (proper nesting required).
      */
-    private function children(int &$pos, ?string $stopName, array $decls, bool $inDirective): array
+    private function children(int &$pos, ?string $stopName, array &$decls, bool $inDirective): array
     {
         $nodes = [];
         while ($pos < $this->n) {
@@ -177,7 +234,7 @@ final class TreeBuilder
     }
 
     /** Parse one element (start tag at $pos). Consumes its end tag when present. */
-    private function element(int &$pos, array $decls, bool $inDirective): array
+    private function element(int &$pos, array &$decls, bool $inDirective): array
     {
         $idx = $pos;
         $t = $this->tokens[$pos];
@@ -185,7 +242,7 @@ final class TreeBuilder
         $lname = $t['lname'];
         $selfCloseEff = $this->scEff[$idx];
 
-        $dirsRes = Directives::parse($t['attrs'], $lname, $selfCloseEff, $decls, $this->src);
+        $dirsRes = Directives::parse($t['attrs'], $lname, $selfCloseEff, $decls, $this->src, $this->appKeys);
         foreach ($dirsRes['errors'] as $e) {
             $this->errors[] = $e;
         }
@@ -210,10 +267,17 @@ final class TreeBuilder
                 break;
             }
         }
-        $innerDecls = $decls;
-        if ($forDir !== null && $forDir['clause'] !== null
-            && $forDir['clause']['var'] !== null && $forDir['clause']['inSeen']) {
-            $innerDecls[] = ['names' => [$forDir['clause']['var'], 'forloop'], 'from' => 0];
+        // A directive element scopes @assign to its content (a copy of the scope);
+        // an ordinary element does not, so assigns inside it leak to the enclosing
+        // scope (§5.3). The loop variable is added only for a directive element.
+        if ($isDirective) {
+            $innerDecls = $decls;
+            if ($forDir !== null && $forDir['clause'] !== null
+                && $forDir['clause']['var'] !== null && $forDir['clause']['inSeen']) {
+                $innerDecls[] = ['names' => [$forDir['clause']['var'], 'forloop'], 'from' => 0];
+            }
+        } else {
+            $innerDecls = &$decls;
         }
 
         // A '/' only self-closes in svg/math context (§5.2); elsewhere the
@@ -936,13 +1000,13 @@ final class TreeBuilder
     }
 
     /** A text/comment/declaration token. */
-    private function nonElement(int &$pos, array $decls): array
+    private function nonElement(int &$pos, array &$decls): array
     {
         $t = $this->tokens[$pos];
         $pos++;
         if ($t['kind'] === 'comment') {
             if ($t['statement']) {
-                return ['kind' => 'text', 'nodes' => []]; // removed with its unit
+                return $this->statementNode($t, $decls);
             }
             return $this->rawNode($t['start'], $t['end']);
         }
@@ -961,6 +1025,30 @@ final class TreeBuilder
             return $nodes[0];
         }
         return ['kind' => 'text', 'nodes' => $nodes];
+    }
+
+    /**
+     * A statement comment node (§5.3). @assign declares a name from after the
+     * statement until the end of the innermost directive element (structural: the
+     * group is added to this scope's running declarations). @props was parsed in
+     * the constructor. Both output nothing but end a sibling chain (§5.2).
+     */
+    private function statementNode(array $t, array &$decls): array
+    {
+        if ($t['stmt'] === 'assign') {
+            [$chars, $offs] = $this->rawChars($t['stmtContentStart'], $t['stmtContentEnd']);
+            // The expression does not see the name being assigned (§5.3).
+            $expr = new Expr($chars, $offs, $t['stmtContentEnd'], $decls, -1, $this->appKeys);
+            $r = $expr->parseAssign();
+            foreach ($r['errors'] as $e) {
+                $this->errors[] = $e;
+            }
+            if ($r['name'] !== null) {
+                $decls[] = ['names' => [$r['name']], 'from' => $t['end']];
+                return ['kind' => 'assign', 'name' => $r['name'], 'expr' => $r['expr'], 'off' => $t['atOffset']];
+            }
+        }
+        return ['kind' => 'statement'];
     }
 
     /**

@@ -12,12 +12,12 @@ namespace Ztml;
  */
 final class Compiler
 {
-    public static function compile(Source $src): CompiledTemplate
+    public static function compile(Source $src, array $appKeys = []): CompiledTemplate
     {
         $scanner = new Scanner($src);
         $res = $scanner->scan();
 
-        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff']);
+        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff'], $appKeys);
         $tree = $builder->build();
 
         $errors = array_merge($res['errors'], $tree['errors']);
@@ -53,6 +53,6 @@ final class Compiler
             throw $src->error($first['code'], $first['offset'], $first['message']);
         }
 
-        return new CompiledTemplate($src, $tree['nodes'], $res['props']);
+        return new CompiledTemplate($src, $tree['nodes'], $tree['props'], $appKeys);
     }
 }

@@ -24,7 +24,7 @@ final class Directives
      *
      * @return array{dirs: list<array>, errors: list<array>}
      */
-    public static function parse(array $attrs, string $lname, bool $selfCloseEffective, array $decls, Source $src): array
+    public static function parse(array $attrs, string $lname, bool $selfCloseEffective, array $decls, Source $src, array $appKeys = []): array
     {
         $errors = [];
         $raw = [];
@@ -147,7 +147,7 @@ final class Directives
             $attr = $d['attr'];
             if ($attr['hasEquals'] && $attr['quote'] !== '') {
                 [$chars, $offs, $decErrs, $brace] = self::decodeValue($src->text, $attr['valueStart'], $attr['valueEnd']);
-                $forClause = ForClause::parse($chars, $offs, $attr['valueEnd'], $decls, $decErrs[0]['offset'] ?? -1);
+                $forClause = ForClause::parse($chars, $offs, $attr['valueEnd'], $decls, $decErrs[0]['offset'] ?? -1, $appKeys);
                 // Declared once "<identifier> in" has been parsed, even when
                 // the collection expression then fails (§5.2 Scope).
                 if ($forClause['var'] !== null && $forClause['inSeen']) {
@@ -194,7 +194,7 @@ final class Directives
             // The expression is always parsed so an earlier error inside it
             // (e.g. an unclosed string) is still reported (§3 earliest wins).
             if ($kind === 'for') {
-                $clause = $forClause ?? ForClause::parse($chars, $offs, $ve, $decls, $decodeErrors[0]['offset'] ?? -1);
+                $clause = $forClause ?? ForClause::parse($chars, $offs, $ve, $decls, $decodeErrors[0]['offset'] ?? -1, $appKeys);
                 foreach ($clause['errors'] as $e) {
                     $errors[] = $e;
                 }
@@ -202,7 +202,7 @@ final class Directives
                     'exprOff' => $vs, 'clause' => $clause];
                 continue;
             }
-            $expr = new Expr($chars, $offs, $ve, $loopDecls, $decodeErrors[0]['offset'] ?? -1);
+            $expr = new Expr($chars, $offs, $ve, $loopDecls, $decodeErrors[0]['offset'] ?? -1, $appKeys);
             $r = $expr->parse();
             foreach ($r['errors'] as $e) {
                 $errors[] = $e;

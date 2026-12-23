@@ -22,8 +22,8 @@ final class ForClause
      *     collection: ?array, collOff: int, params: list<array>, reversed: bool,
      *     errors: list<array>}
      */
-    public static function parse(array $chars, array $offs, int $exprEnd, array $decls, int $decodeErrorOff = -1): array
+    public static function parse(array $chars, array $offs, int $exprEnd, array $decls, int $decodeErrorOff = -1, array $appKeys = []): array
     {
-        return (new Expr($chars, $offs, $exprEnd, $decls, $decodeErrorOff))->parseForClause();
+        return (new Expr($chars, $offs, $exprEnd, $decls, $decodeErrorOff, $appKeys))->parseForClause();
     }
 }

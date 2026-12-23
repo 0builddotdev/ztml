@@ -14,6 +14,7 @@ final class Renderer
     public function __construct(
         private readonly Source $src,
         private readonly string $mode,
+        private readonly ZtmlMap $app,
     ) {
     }
 
@@ -22,19 +23,41 @@ final class Renderer
     {
         $scope = [];
         if ($props !== null) {
-            foreach ($props['names'] as $name) {
+            // Inputs are resolved in order (§5.3): a supplied value (even nil) is
+            // used; otherwise the default is evaluated, seeing $app and the names
+            // resolved before it; otherwise the input is missing.
+            foreach ($props['decls'] as $d) {
+                $name = $d['name'];
                 if ($data->has($name)) {
                     $scope[$name] = $data->get($name);
+                } elseif ($d['default'] !== null) {
+                    $scope[$name] = $this->eval($d['default'], $scope);
                 }
             }
         }
         return $this->renderNodes($ast, $scope);
     }
 
-    private function renderNodes(array $nodes, array $scope): string
+    private function renderNodes(array $nodes, array &$scope): string
     {
         $out = '';
         foreach ($nodes as $node) {
+            if ($node['kind'] === 'assign') {
+                // @assign evaluates where it stands and stores the value for the
+                // rest of this scope (§5.3). Ordinary elements share this scope;
+                // directive elements render their content in their own.
+                $scope[$node['name']] = $this->eval($node['expr'], $scope);
+                continue;
+            }
+            if ($node['kind'] === 'statement') {
+                continue; // a statement comment outputs nothing
+            }
+            if ($node['kind'] === 'text') {
+                // Inline: an ordinary element's content shares the running scope,
+                // so an @assign inside it leaks out (§5.3).
+                $out .= $this->renderNodes($node['nodes'], $scope);
+                continue;
+            }
             $out .= $this->renderNode($node, $scope);
         }
         return $out;
@@ -45,8 +68,6 @@ final class Renderer
         switch ($node['kind']) {
             case 'raw':
                 return substr($this->src->text, $node['start'], $node['end'] - $node['start']);
-            case 'text':
-                return $this->renderNodes($node['nodes'], $scope);
             case 'interp':
                 return $this->output($this->eval($node['node'], $scope), $node);
             case 'attrvalue':
@@ -619,6 +640,9 @@ final class Renderer
         switch ($node['kind']) {
             case 'lit':
                 return $node['value'];
+            case 'app':
+                // A registered key without a value is nil, never missing (§4.7).
+                return $this->app->has($node['key']) ? $this->app->get($node['key']) : null;
             case 'var':
                 if (array_key_exists($node['name'], $scope)) {
                     return $scope[$node['name']];

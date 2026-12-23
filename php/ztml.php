@@ -36,10 +36,11 @@ final class Ztml
     /** The one spec version this engine implements (§2). */
     public const SPEC_VERSION = '0.1.0';
 
-    /** Compile a template string. Throws ZtmlError on any compile error (§3). */
-    public static function compile(string $template): CompiledTemplate
+    /** Compile a template string. Throws ZtmlError on any compile error (§3).
+     *  $appKeys are the registered keys of $app (§4.7), known before compile. */
+    public static function compile(string $template, array $appKeys = []): CompiledTemplate
     {
-        return Compiler::compile(new Source($template));
+        return Compiler::compile(new Source($template), $appKeys);
     }
 
     /**
@@ -47,8 +48,9 @@ final class Ztml
      * Throws ZtmlError on a render error and ZtmlDataError on invalid data. The
      * template is not modified. An empty array at the top level is an empty
      * map (so render($t) and render($t, []) work); nested [] still bind to lists.
+     * $app holds the values of the registered $app keys for this render (§4.7).
      */
-    public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict'): string
+    public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = []): string
     {
         if (is_array($data) && $data === []) {
             $data = new ZtmlMap();
@@ -57,7 +59,15 @@ final class Ztml
         if (!$bound instanceof ZtmlMap) {
             throw new ZtmlDataError('render data must bind to a map');
         }
-        return $template->render($bound, $mode);
+        $appBound = new ZtmlMap();
+        if (!($app === [] || $app === null)) {
+            $b = Host::bind($app);
+            if (!$b instanceof ZtmlMap) {
+                throw new ZtmlDataError('$app values must bind to a map');
+            }
+            $appBound = $b;
+        }
+        return $template->render($bound, $mode, $appBound);
     }
 
     /** Decode a JSON data string with the ztml decoder (§4.1). */

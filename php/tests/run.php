@@ -85,8 +85,15 @@ foreach ($groups as $group) {
         $gotError = null;
         try {
             $data = Json::decode((string) $dataJson);
-            $compiled = Ztml::compile((string) $template);
-            $got = Ztml::render($compiled, $data, $mode);
+            $app = is_file("$dir/app.json")
+                ? Json::decode((string) file_get_contents("$dir/app.json"))
+                : new \Ztml\ZtmlMap();
+            $appKeys = [];
+            foreach ($app->entries() as [$k, $v]) {
+                $appKeys[] = $k;
+            }
+            $compiled = Ztml::compile((string) $template, $appKeys);
+            $got = Ztml::render($compiled, $data, $mode, $app);
         } catch (ZtmlError $e) {
             $gotError = $e->toCodeLineColumn() . "\n";
         } catch (\Throwable $e) {
