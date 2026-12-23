@@ -39,6 +39,12 @@ Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 `"code line:column"`. (`errorLine`/`errorColumn` are named so because PHP's
 `Exception` already declares `$line`.)
 
+Invalid **data** is not a template error: `Ztml::render`, `Ztml\Host::bind` and
+`Ztml\Json::decode` throw a separate `Ztml\ZtmlDataError` (a `RuntimeException`,
+no §3 code or template position). For JSON input it also exposes `->jsonLine`
+and `->jsonColumn` in the JSON text. Catch `ZtmlError` for template compile/render
+errors and `ZtmlDataError` for bad data.
+
 `Ztml::render` accepts any host value and binds it (§4.2); it must bind to a map.
 `CompiledTemplate::render(ZtmlMap $data, string $mode)` renders already-bound
 ztml data.
@@ -58,6 +64,20 @@ ztml data.
 | `float` | `number`; non-finite rejected |
 | `string` | `string`; invalid UTF-8 rejected |
 | `null`, `bool` | `nil`, `bool` |
+
+Details worth knowing:
+
+- **Empty containers.** `array_is_list` is true for `[]`, so a *nested* `[]`
+  binds to a `list`. At the **top level** `Ztml::render` treats an empty array
+  as an empty **map**, so `render($t)` and `render($t, [])` work. `new stdClass`
+  binds to an empty map (its public properties are read). To pass an empty map
+  explicitly to `CompiledTemplate::render`, use `new Ztml\ZtmlMap()`.
+- **Keys.** Array keys and object property names become map keys and are
+  checked for valid UTF-8 like string values; an invalid key throws
+  `ZtmlDataError`. Integer array keys are cast to string.
+- **Depth limit.** Binding recurses at most `Host::MAX_DEPTH` (1024) levels; a
+  deeper value or a self-referential structure throws `ZtmlDataError` instead of
+  exhausting memory. `Json::decode` has the same documented nesting limit.
 
 The conformance suite does not cover host binding; `php/tests/engine` tests it.
 

@@ -15,6 +15,7 @@ require dirname(__DIR__, 2) . '/ztml.php';
 use Ztml\Host;
 use Ztml\Json;
 use Ztml\Ztml;
+use Ztml\ZtmlDataError;
 use Ztml\ZtmlError;
 use Ztml\ZtmlList;
 use Ztml\ZtmlMap;
@@ -93,19 +94,99 @@ check($nested instanceof ZtmlMap && $nested->get('items') instanceof ZtmlList, '
 try {
     Host::bind("\xB1\x31");
     check(false, 'host invalid UTF-8 rejected');
-} catch (ZtmlError $e) {
+} catch (ZtmlDataError $e) {
     check(true, 'host invalid UTF-8 rejected');
 }
 try {
     Host::bind(INF);
     check(false, 'host non-finite rejected');
-} catch (ZtmlError $e) {
+} catch (ZtmlDataError $e) {
     check(true, 'host non-finite rejected');
 }
 
 // Render through the public API with a host array.
 $out = renderOk('<!-- @props user -->{{ user.name }} is {{ user.age }}', ['user' => ['name' => 'Ada', 'age' => 36]]);
 check($out === 'Ada is 36', 'render with host array', var_export($out, true));
+
+// ---- C1. Empty data is an empty map at the top level ----------------------
+
+$noProps = Ztml::compile('hello');
+check($noProps->render(new ZtmlMap()) === 'hello', 'render empty map');
+check(Ztml::render($noProps) === 'hello', 'C1 render with no data');
+check(Ztml::render($noProps, []) === 'hello', 'C1 render with empty array');
+check(Ztml::render($noProps, new stdClass()) === 'hello', 'C1 render with empty stdClass');
+// A nested [] is still a list, not a map (C5).
+$nestedList = Host::bind(['xs' => []]);
+check($nestedList instanceof ZtmlMap && $nestedList->get('xs') instanceof ZtmlList, 'C1/C5 nested [] is a list');
+check(Host::bind([]) instanceof ZtmlList, 'C1 Host::bind([]) alone is still a list');
+// A non-map top level is a data error, not a template error (C4).
+try {
+    Ztml::render($noProps, [1, 2]);
+    check(false, 'C1 non-map top level rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C1 non-map top level rejected');
+}
+
+// ---- C2. Map keys and property names are checked for valid UTF-8 ----------
+
+try {
+    Host::bind(["\xB1\x31" => 1]);
+    check(false, 'C2 invalid UTF-8 array key rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C2 invalid UTF-8 array key rejected');
+}
+$badKeyObj = new stdClass();
+$badKeyObj->{"\xB1\x31"} = 1;
+try {
+    Host::bind($badKeyObj);
+    check(false, 'C2 invalid UTF-8 property name rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C2 invalid UTF-8 property name rejected');
+}
+// A valid non-ASCII key is kept.
+$utf8Key = Host::bind(['clé' => 1]);
+check($utf8Key instanceof ZtmlMap && $utf8Key->get('clé') === 1.0, 'C2 valid UTF-8 key kept');
+
+// ---- C3. Self-referential structures are stopped at a depth limit ---------
+
+$cycle = new stdClass();
+$cycle->self = $cycle;
+try {
+    Host::bind($cycle);
+    check(false, 'C3 object cycle rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C3 object cycle rejected');
+}
+$cycleArr = [];
+$cycleArr['self'] = &$cycleArr;
+try {
+    Host::bind($cycleArr);
+    check(false, 'C3 array cycle rejected');
+} catch (ZtmlDataError $e) {
+    check(true, 'C3 array cycle rejected');
+}
+// Deep-but-finite nesting within the limit still binds.
+$deep = 1;
+for ($i = 0; $i < 100; $i++) {
+    $deep = [$deep];
+}
+check(Host::bind($deep) instanceof ZtmlList, 'C3 finite deep nesting binds');
+
+// ---- C4. Invalid JSON is a data error, not a template error ---------------
+
+foreach (['"\ud800"', '1e999', 'NaN', '{"a":1,}', "\xB1\x31", '[1,]'] as $badJson) {
+    try {
+        Json::decode($badJson);
+        check(false, 'C4 invalid JSON rejected: ' . $badJson);
+    } catch (ZtmlDataError $e) {
+        check(true, 'C4 invalid JSON rejected: ' . $badJson);
+    } catch (ZtmlError $e) {
+        check(false, 'C4 invalid JSON must not be a ZtmlError: ' . $badJson);
+    }
+}
+// A valid decode still works and keeps order.
+$okJson = Json::decode('{"b":1,"a":2}');
+check($okJson instanceof ZtmlMap && array_map(fn($e) => $e[0], $okJson->entries()) === ['b', 'a'], 'C4 valid JSON keeps order');
 
 // ---- Re-render one compiled template with different data ------------------
 

@@ -14,8 +14,8 @@ namespace Ztml;
  * - Every number becomes a float; NaN, infinities and overflow are rejected.
  * - Invalid UTF-8 and unpaired surrogate escapes are rejected.
  *
- * Errors are ZtmlError with code "syntax-error" and a line:column in the JSON
- * text (the spec does not name a code for invalid data; see php/GAPS.md).
+ * Invalid data throws ZtmlDataError (not a template error), optionally with a
+ * line:column in the JSON text (review C4, settling php/GAPS.md G1).
  */
 final class Json
 {
@@ -32,7 +32,7 @@ final class Json
     public static function decode(string $json): mixed
     {
         if (!Utf8::isValid($json)) {
-            throw new ZtmlError('syntax-error', 1, 1, 'data is not valid UTF-8');
+            throw new ZtmlDataError('data is not valid UTF-8', 1, 1);
         }
         $d = new self($json);
         $d->skipWs();
@@ -284,7 +284,7 @@ final class Json
         $line = substr_count($before, "\n") + 1;
         $lastNl = strrpos($before, "\n");
         $lineText = $lastNl === false ? $before : substr($before, $lastNl + 1);
-        throw new ZtmlError('syntax-error', $line, Utf8::count($lineText) + 1, 'invalid JSON: ' . $message);
+        throw new ZtmlDataError('invalid JSON: ' . $message, $line, Utf8::count($lineText) + 1);
     }
 
     /**

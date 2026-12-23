@@ -10,8 +10,10 @@ declare(strict_types=1);
  *   echo Ztml\Ztml::render($t, $hostData);             // strict by default
  *   echo Ztml\Ztml::render($t, $hostData, 'lax');
  *
- * Errors are Ztml\ZtmlError with ->errorCode, ->line, ->column. Data may be any
- * host value (see Ztml\Host) or a JSON string decoded with Ztml\Json::decode.
+ * Template errors are Ztml\ZtmlError with ->errorCode, ->errorLine,
+ * ->errorColumn. Invalid host data or JSON throws Ztml\ZtmlDataError (a
+ * separate class, not a template error). Data may be any host value (see
+ * Ztml\Host) or a JSON string decoded with Ztml\Json::decode.
  * Implements ztml spec 0.1.0 (Ztml\Ztml::SPEC_VERSION). No Composer packages;
  * see php/README.md for the PHP extensions used.
  */
@@ -42,13 +44,18 @@ final class Ztml
 
     /**
      * Render a compiled template with host data (§4.2) in strict or lax mode.
-     * Throws ZtmlError on a render error. The template is not modified.
+     * Throws ZtmlError on a render error and ZtmlDataError on invalid data. The
+     * template is not modified. An empty array at the top level is an empty
+     * map (so render($t) and render($t, []) work); nested [] still bind to lists.
      */
     public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict'): string
     {
+        if (is_array($data) && $data === []) {
+            $data = new ZtmlMap();
+        }
         $bound = Host::bind($data);
         if (!$bound instanceof ZtmlMap) {
-            throw new ZtmlError('type-error', 1, 1, 'render data must bind to a map');
+            throw new ZtmlDataError('render data must bind to a map');
         }
         return $template->render($bound, $mode);
     }
