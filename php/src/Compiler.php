@@ -37,6 +37,15 @@ final class Compiler
         }
         unset($token);
 
+        // Attribute escaping checks (§8.2–8.4): compile-time invalid-interpolation
+        // and URL prefix decisions, plus attrvalue spans for render-time checks.
+        foreach ($tokens as &$token) {
+            if ($token['kind'] === 'start') {
+                self::attributePass($token, $src, $errors);
+            }
+        }
+        unset($token);
+
         if ($errors !== []) {
             usort($errors, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
             $first = $errors[0];
@@ -74,13 +83,30 @@ final class Compiler
                     self::addRaw($ast, $token['start'], $token['end'], $removed);
                     break;
                 case 'start':
-                    $cursor = $token['start'];
+                    $events = [];
+                    foreach ($token['spans'] as $span) {
+                        $events[] = ['start' => $span['start'], 'end' => $span['end'], 'span' => $span];
+                    }
                     foreach ($token['interps'] as $interp) {
-                        if ($interp['start'] > $cursor) {
-                            self::addRaw($ast, $cursor, $interp['start'], $removed);
+                        if (!isset($token['consumed'][$interp['start']])) {
+                            $events[] = ['start' => $interp['start'], 'end' => $interp['end'], 'interp' => $interp];
                         }
-                        $ast[] = self::interpNode($interp);
-                        $cursor = $interp['end'];
+                    }
+                    usort($events, static fn(array $a, array $b): int => $a['start'] <=> $b['start']);
+                    $cursor = $token['start'];
+                    foreach ($events as $event) {
+                        if ($event['start'] > $cursor) {
+                            self::addRaw($ast, $cursor, $event['start'], $removed);
+                        }
+                        if (isset($event['span'])) {
+                            $ast[] = [
+                                'kind' => 'attrvalue', 'check' => $event['span']['check'],
+                                'renderCheck' => $event['span']['renderCheck'], 'parts' => $event['span']['parts'],
+                            ];
+                        } else {
+                            $ast[] = self::interpNode($event['interp']);
+                        }
+                        $cursor = $event['end'];
                     }
                     if ($cursor < $token['end']) {
                         self::addRaw($ast, $cursor, $token['end'], $removed);
@@ -108,6 +134,94 @@ final class Compiler
             'kind' => 'interp', 'node' => $interp['node'], 'off' => $interp['off'],
             'attrName' => $interp['attrName'],
         ];
+    }
+
+    /**
+     * Classify each attribute (§8.2), record compile-time invalid-interpolation
+     * errors (§8.2 srcdoc/animate, §8.3 URL prefix), and build attrvalue spans
+     * for URL/CSS render-time checks. Interpolations inside a span are marked
+     * consumed so they are not also emitted flat.
+     */
+    private static function attributePass(array &$token, Source $src, array &$errors): void
+    {
+        $spans = [];
+        $consumed = [];
+        $text = $src->text;
+        foreach ($token['attrs'] as $attr) {
+            if (!$attr['hasEquals'] || $attr['quote'] === '') {
+                continue;
+            }
+            $vs = $attr['valueStart'];
+            $ve = $attr['valueEnd'];
+            $attrInterps = [];
+            foreach ($token['interps'] as $interp) {
+                if ($interp['start'] >= $vs && $interp['end'] <= $ve) {
+                    $attrInterps[] = $interp;
+                }
+            }
+            if ($attrInterps === []) {
+                continue;
+            }
+            $check = AttributeCheck::classify($attr['name'], $token['lname']);
+            if ($check === 'srcdoc' || $check === 'animate') {
+                $errors[] = ['code' => 'invalid-interpolation', 'offset' => $attrInterps[0]['start'],
+                    'message' => '{{ }} not allowed in ' . $attr['name']];
+                continue;
+            }
+            if ($check === 'url') {
+                $first = $attrInterps[0];
+                $prefix = substr($text, $vs, $first['start'] - $vs);
+                $amps = [];
+                for ($k = 0; $k < strlen($prefix); $k++) {
+                    if ($prefix[$k] === '&') {
+                        $amps[$k] = true;
+                    }
+                }
+                $result = AttributeCheck::detectScheme($prefix, $amps);
+                if (AttributeCheck::prefixInvalid($result)) {
+                    $errors[] = ['code' => 'invalid-interpolation', 'offset' => $first['start'],
+                        'message' => 'javascript or unclear URL scheme before {{ }}'];
+                    continue;
+                }
+                $spans[] = [
+                    'start' => $vs, 'end' => $ve, 'check' => 'url',
+                    'renderCheck' => AttributeCheck::prefixNeedsRenderCheck($result),
+                    'parts' => self::spanParts($vs, $ve, $attrInterps),
+                ];
+                foreach ($attrInterps as $interp) {
+                    $consumed[$interp['start']] = true;
+                }
+            } elseif ($check === 'css') {
+                $spans[] = [
+                    'start' => $vs, 'end' => $ve, 'check' => 'css', 'renderCheck' => false,
+                    'parts' => self::spanParts($vs, $ve, $attrInterps),
+                ];
+                foreach ($attrInterps as $interp) {
+                    $consumed[$interp['start']] = true;
+                }
+            }
+            // 'js' (§8.5) is handled in slice 6; 'none' stays flat HTML escaping.
+        }
+        $token['spans'] = $spans;
+        $token['consumed'] = $consumed;
+    }
+
+    /** Raw runs and interpolations inside an attribute value span. */
+    private static function spanParts(int $vs, int $ve, array $interps): array
+    {
+        $parts = [];
+        $cursor = $vs;
+        foreach ($interps as $interp) {
+            if ($interp['start'] > $cursor) {
+                $parts[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $interp['start']];
+            }
+            $parts[] = $interp;
+            $cursor = $interp['end'];
+        }
+        if ($cursor < $ve) {
+            $parts[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $ve];
+        }
+        return $parts;
     }
 
     /** Add raw bytes, subtracting any removed unit ranges. */

@@ -21,13 +21,16 @@ Implements ztml spec **0.1.0**. Suite: 461 cases in 34 groups.
    conversion), `json` (§7.1), and Unicode 17.0 case mapping (downcase/upcase/
    capitalize + final sigma) from generated tables. Generator committed at
    `php/tools/gen_unicode.php`; tables at `php/src/unicode_tables.php`.
-4. Next — HTML scanner verification + escaping checks (§8.2–8.4: URL, CSS).
-5. Conditions, loops, whitespace (§5.2).
+4. **Done** — escaping checks (§8.2–8.4): attribute classification, URL scheme
+   check (compile-time prefix + render-time whole value, template '&' vs data
+   '&', `about:invalid#ztml`), CSS check (`ztml-invalid`). Scanner verified
+   (`html`, `interpolation-place` fully pass). §8.5 JavaScript check is slice 6.
+5. Next — conditions, loops, whitespace (§5.2).
 6. `bind`, `class`, `html`, `json`, `on*` (§5.2, §7.1, §8.5).
 
 ## Exact pass count
 
-**298 passed, 163 failed (461 cases).**
+**307 passed, 154 failed (461 cases).**
 
 Slice-1 groups all pass:
 
@@ -46,11 +49,11 @@ Slice-1 groups all pass:
 Also fully passing: `html` 28/28, `interpolation-place` 9/9, `compare` 10/10,
 `contains` 6/6, `logic` 4/4, `reference` 9/9, `expr` 19/19, `range` 6/6,
 `filter` 13/13, `filter-string` 20/20, `filter-math` 17/17, `filter-list` 18/18,
-`filter-date` 12/12, `filter-json` 3/3. Remaining failures are all in later
-slices: escaping checks (`escape` 2/5, `escape-url` 3/9, `escape-css` 0/1,
-`escape-js` 5/35), directives (`directive` 8/45, `if` 1/13, `for` 0/21,
-`whitespace` 0/7), and attribute directives (`bind` 1/22, `class` 0/13,
-`raw-html` 0/12).
+`filter-date` 12/12, `filter-json` 3/3, `escape-url` 9/9, `escape-css` 1/1.
+Remaining failures are all in later slices: JavaScript escaping (`escape` 4/5 —
+only `event-handler` left, `escape-js` 5/35, both §8.5 slice 6), directives
+(`directive` 8/45, `if` 1/13, `for` 0/21, `whitespace` 0/7), and attribute
+directives (`bind` 1/22, `class` 0/13, `raw-html` 0/12).
 
 No case is skipped; every case runs. Failures in later-slice groups are expected
 at this boundary.
@@ -70,4 +73,5 @@ at this boundary.
 
 ## Next
 
-Slice 4: escaping checks (§8.2–8.4: URL scheme, CSS) and scanner verification.
+Slice 5: conditions, loops and whitespace (§5.2) — directive elements, sibling
+chains, `for`/`forloop`, the unit rule for elements, and nesting checks.

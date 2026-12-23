@@ -35,6 +35,8 @@ final class Renderer
         foreach ($ast as $node) {
             if ($node['kind'] === 'raw') {
                 $out .= substr($this->src->text, $node['start'], $node['end'] - $node['start']);
+            } elseif ($node['kind'] === 'attrvalue') {
+                $out .= $this->renderAttrValue($node, $scope);
             } else {
                 $value = $this->eval($node['node'], $scope);
                 $out .= $this->output($value, $node);
@@ -45,11 +47,17 @@ final class Renderer
 
     private function output(mixed $value, array $node): string
     {
+        return $this->asString($value, $node, true);
+    }
+
+    /** The printed form of a value (§4.5); $escape applies §8.1 to strings. */
+    private function asString(mixed $value, array $node, bool $escape): string
+    {
         if ($value === null) {
             return '';
         }
         if (is_string($value)) {
-            return Escape::html($value);
+            return $escape ? Escape::html($value) : $value;
         }
         if (is_float($value)) {
             return Number::toString($value);
@@ -62,6 +70,56 @@ final class Renderer
             throw $this->src->error('not-printable', $node['off'], 'cannot print a list or map in strict mode');
         }
         return '';
+    }
+
+    /**
+     * Render an attribute value with its URL (§8.3) or CSS (§8.4) check.
+     * Literal template bytes are output unchanged (references not decoded);
+     * only interpolated values are escaped. The URL check runs on the whole
+     * value before escaping, with template '&' marked for the "unclear" rule.
+     */
+    private function renderAttrValue(array $node, array $scope): string
+    {
+        $text = $this->src->text;
+        // Evaluate each interpolation once; keep the raw value for both forms.
+        $values = [];
+        foreach ($node['parts'] as $idx => $part) {
+            if ($part['kind'] === 'interp') {
+                $values[$idx] = $this->eval($part['node'], $scope);
+            }
+        }
+        if ($node['check'] === 'url' && $node['renderCheck']) {
+            $checkValue = '';
+            $amps = [];
+            foreach ($node['parts'] as $idx => $part) {
+                if ($part['kind'] === 'raw') {
+                    $lit = substr($text, $part['start'], $part['end'] - $part['start']);
+                    for ($k = 0; $k < strlen($lit); $k++) {
+                        if ($lit[$k] === '&') {
+                            $amps[strlen($checkValue) + $k] = true;
+                        }
+                    }
+                    $checkValue .= $lit;
+                } else {
+                    $checkValue .= $this->asString($values[$idx], $part, false);
+                }
+            }
+            if (AttributeCheck::valueRefused(AttributeCheck::detectScheme($checkValue, $amps))) {
+                return 'about:invalid#ztml';
+            }
+        }
+        $out = '';
+        foreach ($node['parts'] as $idx => $part) {
+            if ($part['kind'] === 'raw') {
+                $out .= substr($text, $part['start'], $part['end'] - $part['start']);
+            } elseif ($node['check'] === 'css' && is_string($values[$idx])) {
+                // CSS (§8.4): a printed string with any other character is refused.
+                $out .= AttributeCheck::cssAllowed($values[$idx]) ? Escape::html($values[$idx]) : 'ztml-invalid';
+            } else {
+                $out .= $this->asString($values[$idx], $part, true);
+            }
+        }
+        return $out;
     }
 
     private function eval(array $node, array $scope): mixed
