@@ -2,7 +2,7 @@
 
 A PHP engine for the [ztml](../README.md) template language, written from
 [SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
-`5c1f090`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1055
+`56a9fc4`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1065
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -63,7 +63,7 @@ $result->stacks;                               // ZtmlMap name => content, in or
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
 Ztml::SPEC_VERSION;                   // "0.3.0-draft"
-Ztml::SPEC_COMMIT;                    // "5c1f090" (the suite commit for a draft)
+Ztml::SPEC_COMMIT;                    // "56a9fc4" (the suite commit for a draft)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 
@@ -154,7 +154,7 @@ The conformance suite does not cover host binding; `php/tests/engine` tests it.
   pushes after it, in other files and in slots — replacing its unit; the first
   rendered one wins, later ones output nothing. A stack reached inside a running
   push is a render `invalid-directive`. Both are `invalid-directive` inside an open
-  `<noscript>` or where the innermost svg/math/foreignObject is svg/math.
+  `<noscript>` or in SVG or MathML (§5.2).
 - **Left-over stacks.** Something pushed to a stack that is never rendered (a host
   block render, or a misspelled name) is returned next to the output by
   `renderResult()`, by name in the order they first got non-empty content

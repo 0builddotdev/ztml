@@ -1,13 +1,46 @@
 # PHP engine status
 
-**Complete for the current spec 0.3.0-draft at commit `5c1f090`.** Every
-conformance case passes: **1055 passed, 0 failed (1055 cases)** — no case is
+**Complete for the current spec 0.3.0-draft at commit `56a9fc4`.** Every
+conformance case passes: **1065 passed, 0 failed (1065 cases)** — no case is
 skipped. Beyond the suite: engine tests **149 passed, 0 failed**, review
-regression tests **128 passed, 0 failed**. `SPEC_VERSION` is `0.3.0-draft` with
-`SPEC_COMMIT = 5c1f090` (the last commit that changed SPEC.md or tests/); it
-matches the worktree's `VERSION`. The review fixes R1–R3 (below) are applied;
-steps 1–6 brought the engine from the earlier 913-case state up to the draft,
-and the older record is kept as history.
+regression tests **135 passed, 0 failed**. `SPEC_VERSION` is `0.3.0-draft` with
+`SPEC_COMMIT = 56a9fc4` (the last commit that changed SPEC.md or tests/); it
+matches the worktree's `VERSION`. The security fixes T1/T2 and the review fixes
+R1–R3 (below) are applied; steps 1–6 brought the engine from the earlier 913-case
+state up to the draft, and the older record is kept as history.
+
+## Security fixes — T1/T2 (done)
+
+Two gaps a reviewer found in the spec itself, fixed in `56a9fc4` with ten new
+cases (1065 in all). One commit each, the whole suite run after each; no
+previously passing case changed (the spec changed what `noscript/other-names`
+tests).
+
+- **T1 (`45cb22d`) — `<` in an attribute inside `<noscript>` (§6.2).** With
+  JavaScript on, a printed value could complete the `</noscript` end tag
+  (`title="</{{ x }}"`). Now any `<` written outside `{{ }}` in a non-directive
+  attribute value inside an open `noscript` is a `syntax-error` at that `<`
+  (quoted and unquoted); inside `{{ }}` nothing is checked anymore. The scanner
+  collects the value's interpolations first, then looks for a `<` in the gaps
+  between them (`findLessOutsideInterps`); a `<` read before a `{{` that breaks an
+  unquoted value is reported too. Directive values and statement comments stay
+  exempt; `noscript`'s own start-tag attributes are not inside it yet. The
+  `</noscript` checks for special content, comments and declarations are unchanged.
+- **T2 (`b1b48b1`) — `foreignObject` in `<math>` (§5.2).** A `foreignObject` only
+  resets to the HTML content model when the innermost open `svg` or `math` around
+  it is `svg`; in `math` browsers don't know it, so it is transparent there. The
+  "in SVG or MathML" context now reflects this in all three places it is used:
+  self-closing tags (`TreeBuilder::precompute`, still O(1) per start tag via a
+  parallel svg/math stack), raw text (§6.2, `Scanner::inSvgMath`) and the
+  push/stack place rule (§5.7, the start-token `inSvgMath`).
+
+Seven edge cases the suite does not cover (unquoted `<` before `{{`, static
+`&lt;`, `<` only inside `{{ }}`, top-level `foreignObject`, push in a math/svg
+`foreignObject`, nested `math>svg>foreignObject`) are regression tests in
+`php/tests/review.php` (128 → **135**).
+
+After the fixes: suite **1065/1065**, engine **149/149**, review **135/135**.
+`SPEC_COMMIT` set to `56a9fc4`; README and STATUS updated. No new GAPS entries.
 
 ## Review fixes — R1/R2/R3 (done)
 
