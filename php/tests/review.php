@@ -200,6 +200,15 @@ checkCase('A3 nbsp joins nothing', '<!-- @props e -->{{ e&nbsp;1 }}',
 checkCase('A4 unknown statement after output', 'x<!-- @z -->',
     $empty, 'strict', null, 'syntax-error 1:7');
 
+// ---- G1. `\` before {{ must not turn off the on* check (§8.5, review 2) ----
+
+checkCase('G1 backslash-escaped {{ in string', "<!-- @props x --><b onclick=\"f('\\{{ x | json }}')\">x</b>",
+    ['x' => "');alert(1)//"], 'strict', null, 'invalid-interpolation 1:34');
+checkCase('G1 later {{ also checked', "<!-- @props x --><b onclick=\"f('\\{{ x | json }}'); g({{ x }})\">x</b>",
+    ['x' => "');alert(1)//"], 'strict', null, 'invalid-interpolation 1:34');
+checkCase('G1 backslash before reference then {{', "<!-- @props x --><b onclick=\"'\\&nbsp;{{ x }}'; {{ x }}\">x</b>",
+    ['x' => "');alert(1)//"], 'strict', null, 'invalid-interpolation 1:38');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

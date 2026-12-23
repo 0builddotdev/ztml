@@ -61,7 +61,12 @@ final class JsCheck
         while ($j < $n) {
             $c = $chars[$j];
             // An interpolation starts here (detected by offset, in any state)?
-            if ($interpIdx < $interpCount && $offs[$j] === $interps[$interpIdx]['start']) {
+            // Use >= not ===: a `\` in a string skips the next character, and if
+            // that is the first `{` of a `{{` the lexer lands just past the
+            // start. The interpolation must still be found whatever comes before
+            // it (review G1). `{` never changes the lexer state, so the state at
+            // the position reached is the state at the interpolation's start.
+            if ($interpIdx < $interpCount && $offs[$j] >= $interps[$interpIdx]['start']) {
                 $interp = $interps[$interpIdx];
                 while ($problemIdx < $problemCount && $problemOffsets[$problemIdx] < $interp['start']) {
                     $fatal = true;
@@ -141,6 +146,13 @@ final class JsCheck
                 $prevMinus = true;
             }
             $j++;
+        }
+        // Fail safe (review G1): every interpolation of the attribute must have
+        // been checked. If one was not, the lexer missed it — an engine bug that
+        // could let unchecked code through, so throw rather than report "no
+        // errors". With the >= detection above this is unreachable.
+        if ($interpIdx < $interpCount) {
+            throw new \LogicException('JsCheck: an interpolation was not checked');
         }
         return $errors;
     }
