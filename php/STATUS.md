@@ -21,6 +21,20 @@ earlier 913-case state up to the current draft; the older record is kept as hist
 
 After step 5: suite **1053/1053**, engine **135/135**, review **128/128**.
 
+## Step 6 — review (done)
+
+`php/GAPS.md` gains "Audit of §4.2, §5.7 and §6.2": for each new rule, whether it is
+clear or can be read in two ways. Most rules are clear and pinned by the suite; the
+two §4.2 readings are HB1/HB2. Findings from hunting for unsafe/surprising output:
+**F1** — `data-zt-html` raw output inside `<noscript>` bypasses the §6.2 compile
+check (the directive exemption's "not output" rationale fails for content-setting
+directives); a concrete template compiles and would run a script in a browser. The
+engine follows the spec as written; the gap is reported, not silently patched.
+**F2** — left-over stacks are rendered HTML (host context responsibility). **F3** —
+the stack placeholder uses a 128-bit per-render nonce (implementation choice).
+
+After step 6: suite **1053/1053**, engine **135/135**, review **128/128** (unchanged).
+
 ## Step 1 — host binding §4.2 (done)
 
 Rewrote `Host.php` for the rewritten §4.2 (the suite doesn't cover it; engine

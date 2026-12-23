@@ -273,3 +273,113 @@ For now: **Reading A** — rows are tried in table order (DateTimeInterface,
 JsonSerializable, enum, Traversable, other object), so `jsonSerialize()` wins. This
 also makes "other Traversable"/"other object" read naturally as "not matched above".
 No conformance case covers host enums, so this does not affect the suite.
+
+## Audit of §4.2, §5.7 and §6.2
+
+Second-reader audit of the new rules (commits `27ef197`, `6816330`, `f56beae`),
+written while implementing them independently from the spec. For each rule: is it
+clear enough to build from, or can it be read in two ways? Findings from trying to
+make a push, a stack or `data-zt-once` give unsafe or surprising output are at the
+end. The engine implements the spec as written; the gaps below are reported, not
+silently resolved (HB1/HB2 above are the §4.2 ones).
+
+### §4.2 Host binding
+
+- **Error that says where it is.** Clear. The example `posts[1].author` fixes the
+  shape; the exact grammar for non-identifier keys and the root is implementation
+  freedom (§4.1 "how it is reported is up to the implementation"). The engine uses
+  `.name`, `["first name"]`, `[0]` and "the top level".
+- **Integer outside ±(2^53 − 1).** Clear, boundary inclusive: `2^53 − 1` binds,
+  `2^53` is an error; JSON *text* still rounds (§4.1). No two readings.
+- **Date with a time.** Clear: whole seconds (fraction dropped, not rounded), the
+  value's zone, `+00:00` for UTC, year 0000–9999. PHP `DateTimeInterface` always
+  has a time, so the "with a time" form always applies; year 0 (`0000`) is in range.
+- **Enums / Traversable / closures / resources.** Clear, except row precedence when
+  one value matches two rows — see **HB2** (backed enum that is also
+  `JsonSerializable`). A backed enum's int value still obeys the integer rule (the
+  value is bound, not copied), which the spec implies but does not spell out.
+- **Object with no public properties.** Clear, except an uninitialized typed public
+  property — see **HB1** (the engine errors rather than silently drop it).
+- **Data can't contain itself; same object in several places is allowed.** Clear.
+  The spec does not say *how* to detect it; a depth limit alone is insufficient
+  (two self-references give 2^depth paths), so the engine tracks the current path
+  (objects by identity, arrays by a temporary marker). Not a gap — the requirement
+  is unambiguous, only the method is left open.
+- **`jsonSerialize()` result is checked.** Clear: "→ its result" plus "what can't be
+  converted is an error" means the result is bound like any value (cycles, integers,
+  UTF-8, closures all apply).
+
+### §6.2 Markup browsers read differently
+
+- **`<noscript>` places** (attribute value, special content, comment, declaration;
+  case-insensitive `</noscript` + whitespace/`/`/`>`; also inside `{{ }}`). Clear.
+- **noscript's own start-tag attributes.** Read one way: while the start tag is being
+  read the element is not open yet, so `</noscript` in its own attribute is not
+  "inside an open noscript" and is safe (a browser parses the start tag as a tag).
+  The engine takes this reading; it matches browser behaviour. Could be read the
+  other way, but this one is the safe and natural one.
+- **Directive / statement-comment exemption.** See finding **F1** — the rationale
+  "directives aren't output" is not true of `data-zt-html`/`data-zt-render`.
+- **Open-element model.** The rules "look only at the file itself and its open
+  elements (§5.2)". §5.2 does not define the stack for mismatched end tags; the
+  engine pops to the nearest matching name (a stray end tag pops nothing). Minor
+  freedom; every conformance case is well-formed, so it does not affect the suite.
+- **`<svg>`/`<math>` raw-text rule.** Clear: only the *raw text* elements (not
+  text-only, which already error on any markup); a `<` + letter/`/`/`!`/`?` is the
+  trigger (`<` + space/quote is safe); `foreignObject` resets the context. No two
+  readings.
+
+### §5.7 Once, push and stack
+
+- **once semantics** (first render marks the key even with empty output; later ones
+  remove the unit and evaluate nothing; after the loop/condition; a skipped branch
+  still counts as taken; fresh per host render; keys shared by all files). Clear,
+  and the conformance cases pin each clause.
+- **push content** ("what the `<template>` would output with only `data-zt-if=true`,
+  which includes its unit"; nested push added first; render order; layout before
+  slot content; fill rendered per slot render). Clear.
+- **stack deferred fill** (first rendered wins; outputs every push in the whole
+  render, also after it; later ones output nothing; body must be whitespace). Clear.
+  The spec does not say *how* to output pushes that come later; the engine leaves a
+  unique placeholder and fills it after the render (finding **F3**).
+- **stack inside a running push** is a render `invalid-directive` (can be across
+  files); a stack in a *skipped* push is never reached, so no error. Clear.
+- **left-over stacks** (order of first non-empty content; empty-only left out; none
+  on error). Clear. How the host receives them is left open — the engine's choice is
+  `renderResult()` (finding **F2**).
+- **push as unnamed-slot content** (§5.6): a push counts as content, so the slot is
+  filled by it (it outputs nothing, pushes to its stack) and `unknown-slot` applies
+  when the block has no unnamed slot. Clear once §5.6 and §5.7 are read together.
+
+### Findings (unsafe or surprising output)
+
+- **F1 — `data-zt-html` raw output inside `<noscript>` bypasses the §6.2 check.**
+  The noscript rule exempts directive values because "directives … aren't output",
+  but `data-zt-html` *is* output, raw. Template:
+  `<noscript><p data-zt-html="'</noscript><script>x</script>'"></p></noscript>`.
+  The engine compiles it (the `</noscript>` is in a directive value, exempt) and
+  outputs `<noscript><p></noscript><script>x</script></p></noscript>`; with JavaScript
+  on a browser ends the noscript at the first `</noscript` and runs the script. The
+  engine follows the spec as written; the gap is the spec's blanket directive
+  exemption, whose rationale does not hold for content-setting directives.
+  `data-zt-json` is safe (JSON escapes `<` to `\u003c`); `data-zt-render` could carry
+  `</noscript>` text from another file the same way (the rule looks only at the file
+  itself). `data-zt-html` is for trusted HTML, so this is only a surprise when its
+  value is taken to be checked by the noscript rule — it is not. Suggested fix:
+  exempt only directives that produce no output, or also scan content-setting
+  directive values / rendered content for `</noscript` when inside a noscript.
+- **F2 — left-over stacks are rendered HTML, not raw data.** `renderResult()->stacks`
+  holds the already-rendered (escaped) push content. A host that inserts a left-over
+  stack into a different context than it was rendered in must treat it as HTML; the
+  engine cannot know the host's context. Not a bug, but worth stating: the engine
+  returns markup, and §5.7's "must mean the same there" is the host's responsibility
+  for left-over stacks. The engine never drops them silently (`render()` throws).
+- **F3 — stack placeholder uniqueness.** A first-rendered stack leaves a placeholder
+  in the output, replaced after the whole render. The placeholder wraps a 128-bit
+  random per-render nonce, so a collision with template text or data is effectively
+  impossible; a stack's collected content never contains another stack's placeholder
+  (a stack inside a push is an error), so replacement is order-independent. This is
+  an implementation choice the spec leaves open, not a gap.
+
+No conformance case changed; all 1053 pass with these readings.
+
