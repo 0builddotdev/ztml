@@ -248,7 +248,9 @@ func (p *parser) assign() error {
 	if err == nil && name == "forloop" {
 		err = p.fail(offset, SyntaxError, "forloop can't be assigned")
 	}
-	if err == nil && !p.accept("=") {
+	// == is one token, so it isn't the = of the statement.
+	p.skipSpace()
+	if err == nil && (strings.HasPrefix(p.rest(), "==") || !p.accept("=")) {
 		err = p.unexpected()
 	}
 	if err != nil {

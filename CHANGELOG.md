@@ -21,6 +21,8 @@ Settled:
   (§6.4): `reference/unsupported-outside-string`
 - A `syntax-error` in an argument is reported instead of `unknown-filter`, as it already
   was for `wrong-arity` (§5.4): `syntax/unknown-filter-with-bad-argument`
+- `==` is one token, so in `@assign a == 1` the error is at its first character (§5.4):
+  `assign/double-equals`
 - `@props1` and `@props_x` are unknown statements (§5.3): `statement-comment/name-*`
 - An error inside a special element doesn't hide an unclosed directive element before it
   (§5.2): `directive/unclosed-before-special-content-error`
