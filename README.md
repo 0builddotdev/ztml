@@ -133,8 +133,8 @@ Every file declares the names it uses. A name with a value has a default.
 - `forloop` has `index`, `index0`, `first`, `last` and `length`.
 - Looping over a map gives `[key, value]` pairs.
 - `for` and `if` on one element: the condition is checked for each item.
-- Elements with directives, and the elements inside them, need their end tags, except void ones
-  such as `<img>`.
+- Elements with directives, and the elements inside them, need their end tags,
+  except void ones such as `<img>`.
 
 ### Attributes and content
 
@@ -191,8 +191,8 @@ A page that uses it:
 <h1>Posts</h1>
 ```
 
-`@props`, `@assign` and `@layout` come first in a file, before any output. Other comments
-count as output.
+Put `@props` first in a file and `@layout` right after it. Only `@assign` can stand
+between them: ordinary comments count as output.
 
 Fills also work inside a `data-zt-render` element. A slot can hand data back:
 `data-zt-slot="row, item: post"` is filled by `data-zt-fill="row, item"`.
