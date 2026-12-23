@@ -845,6 +845,20 @@ final class Renderer
         if ($node['slotDir'] !== null) {
             return $this->renderSlotContent($node, $scope);
         }
+        if ($node['jsonDir'] !== null) {
+            // data-zt-json: any value serialized as §7.1 JSON, not HTML-escaped.
+            $v = $this->eval($node['jsonDir']['expr'], $scope);
+            return Json::encode($v);
+        }
+        if ($node['mergeDir'] !== null) {
+            // data-zt-json-merge: the value must be a map or nil (§7.2); apply it
+            // as a merge patch to the compile-time body, then serialize (§7.1).
+            $v = $this->eval($node['mergeDir']['expr'], $scope);
+            if ($v !== null && !$v instanceof ZtmlMap) {
+                throw $this->src->error('type-error', $node['mergeDir']['exprOff'], 'data-zt-json-merge needs a map or nil');
+            }
+            return Json::encode(JsonScript::mergePatch($node['mergeBody'], $v));
+        }
         return $this->renderNodes($node['children'], $scope);
     }
 

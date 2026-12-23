@@ -5,12 +5,11 @@ all 461 original cases pass, plus the beyond-suite engine tests. `main` (spec
 0.3.0-draft, 907 cases in 43 groups) has been merged into `php` with no conflicts.
 The 0.3.0-draft audit is written in `php/GAPS.md` ("Audit of 0.3.0-draft").
 
-Current suite: **796 passed, 112 failed (908 cases)**. Slices 1–8 are done:
-`$app`, `@props` defaults, `@assign`, blocks (fragments/snippets/`data-zt-render`
-with files), and slots/fills/`@layout` (§5.3, §5.6). The `fragment`, `snippet`,
-`render`, `app`, `slot` (39), `fill` (32) and `layout` (31) groups are fully green.
-Every case that fails now does so only for a missing JSON-script feature (slice 9).
-No slice 1–7 case regressed.
+Current suite: **908 passed, 0 failed (908 cases)** — every group green. Slices 1–9
+are done: values/JSON/escaping/expressions/filters, conditions/loops/whitespace,
+`bind`/`class`/`html`, `$app`/`@props` defaults/`@assign`, blocks
+(fragments/snippets/`data-zt-render` with files), slots/fills/`@layout`, and JSON
+scripts (`data-zt-json`/`data-zt-json-merge`, §7.2). No case is skipped.
 
 **Review 2 parts G and H1–H4 are applied** (see below), one commit per part, whole
 suite run after each. H5 is applied with the merged spec (step 4).
@@ -418,10 +417,26 @@ Design notes (kept as the record):
 - The block registry already stores `slots => []`; fill it in `TreeBuilder` and use
   it in `Compiler::resolveRender` (unknown-slot / unknown-input) and the Renderer.
 
-## Next
+## Slice 9 — JSON scripts (done)
 
-**Slice 9 — JSON scripts (§7.2).** Groups: `json-script` (44), `json-merge` (70).
-Read those cases and §7.2 first. Notes:
+**Done.** Groups `json-script` (44) and `json-merge` (70) all pass. Implementation:
+- `data-zt-json`/`data-zt-json-merge` are content-setting directives allowed only on
+  a `<script>` with exactly one `type` attribute whose raw value (before reference
+  decoding, ASCII-case-insensitive) is one of the four JSON types; the check uses
+  only attributes read before a tag syntax error and runs before the value.
+- `data-zt-json` serializes any value with `Json::encode` (§7.1, not HTML-escaped);
+  its body must be empty/whitespace (`{{` → invalid-interpolation, `<!--`/other →
+  syntax-error at the first offending byte).
+- `data-zt-json-merge` parses its body at compile time with `JsonScript::parseBody`
+  (one JSON object; token rule for bare words/numbers, errors at the token / opening
+  quote / end-tag `<`; `{{`/`<!--` are errors even in strings), then applies
+  `JsonScript::mergePatch` (RFC 7396) to the value (map/nil) at render and encodes.
+  The merge never mutates the body, so a loop starts fresh each iteration.
+- The scanner skips its raw-text `{{`/`<!--` check for JSON scripts (the body parser
+  finds the earliest error) and records the special-content end so a body error wins
+  over a malformed end tag.
+
+Design notes (kept as the record):
 - `data-zt-json` / `data-zt-json-merge` on a `<script>` with exactly one `type`
   attribute whose value (before reference decoding, ASCII-case-insensitive) is
   `application/json`, `application/ld+json`, `importmap` or `speculationrules`;
@@ -437,6 +452,11 @@ Read those cases and §7.2 first. Notes:
 - Reuse the §4.1 JSON decoder for the body; the merge must not mutate its input
   (a loop starts from the same body each time).
 
-After slice 9: set `SPEC_VERSION` to `0.3.0-draft` (+ the suite commit) per
-PORTING.md, and extend the engine tests (files, `$app`, blocks, slots, JSON scripts;
-random input without PHP errors/warnings; rendering twice with different data).
+## Next
+
+Step 6 (all 908 cases pass): set `SPEC_VERSION` to `0.3.0-draft` (naming the suite
+commit, per PORTING.md "Saying what you support"), and extend the engine tests to
+files, `$app`, blocks, slots and JSON scripts — random input without PHP errors or
+warnings, and rendering one compiled template twice with different data. Then stop
+(blocks/slots/layouts/JSON scripts are now all implemented; nothing further is
+pending for 0.3.0-draft).

@@ -364,6 +364,8 @@ final class TreeBuilder
         $renderDir = null;
         $slotDir = null;
         $fillDir = null;
+        $jsonDir = null;
+        $mergeDir = null;
         foreach ($dirs as $d) {
             if (($d['kind'] === 'fragment' || $d['kind'] === 'snippet') && $blockDir === null) {
                 $blockDir = $d;
@@ -376,6 +378,12 @@ final class TreeBuilder
             }
             if ($d['kind'] === 'fill' && $fillDir === null) {
                 $fillDir = $d;
+            }
+            if ($d['kind'] === 'json' && $jsonDir === null) {
+                $jsonDir = $d;
+            }
+            if ($d['kind'] === 'json-merge' && $mergeDir === null) {
+                $mergeDir = $d;
             }
         }
 
@@ -433,6 +441,38 @@ final class TreeBuilder
             array_pop($this->blockStack);
         }
 
+        // JSON script bodies (§7.2): data-zt-json needs an empty/whitespace body;
+        // data-zt-json-merge's body is one JSON object parsed at compile time.
+        $mergeBody = null;
+        if (($jsonDir !== null || $mergeDir !== null) && ($t['specialEnd'] ?? -1) >= 0) {
+            $cs = $t['end'];
+            $ce = $t['specialEnd'];
+            if ($jsonDir !== null) {
+                for ($j = $cs; $j < $ce; $j++) {
+                    $c = $this->s[$j];
+                    if ($c === '{' && $j + 1 < $ce && $this->s[$j + 1] === '{') {
+                        $this->err('invalid-interpolation', $j, '{{ }} in a JSON script body');
+                        break;
+                    }
+                    if ($c === '<' && substr($this->s, $j, 4) === '<!--') {
+                        $this->err('syntax-error', $j, '<!-- in a JSON script body');
+                        break;
+                    }
+                    if (!Scanner::ws($c)) {
+                        $this->err('syntax-error', $j, 'data-zt-json body must be whitespace');
+                        break;
+                    }
+                }
+            }
+            if ($mergeDir !== null) {
+                $r = JsonScript::parseBody($this->s, $cs, $ce, $ce);
+                foreach ($r['errors'] as $e) {
+                    $this->errors[] = $e;
+                }
+                $mergeBody = $r['value'];
+            }
+        }
+
         // A directive element's start tag directly after a '<' in text (§5.2).
         if ($isDirective && $t['start'] > 0 && $this->s[$t['start'] - 1] === '<') {
             $this->err('syntax-error', $t['start'], 'directive element directly after "<"');
@@ -460,6 +500,9 @@ final class TreeBuilder
         $node['fillDir'] = $fillDir;
         $node['fillTarget'] = $fillTarget;
         $node['fillOk'] = $fillOk;
+        $node['jsonDir'] = $jsonDir;
+        $node['mergeDir'] = $mergeDir;
+        $node['mergeBody'] = $mergeBody;
         return $node;
     }
 
@@ -1349,7 +1392,7 @@ final class TreeBuilder
             }
             if (in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
                 'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
-                'data-zt-render', 'data-zt-slot', 'data-zt-fill'], true)) {
+                'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge'], true)) {
                 return true;
             }
         }

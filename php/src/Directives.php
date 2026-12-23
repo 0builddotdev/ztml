@@ -39,7 +39,7 @@ final class Directives
             }
             $kind = substr($lower, strlen('data-zt-'));
             if (!in_array($kind, ['if', 'elsif', 'else', 'unless', 'for', 'class', 'html',
-                'fragment', 'snippet', 'render', 'slot', 'fill'], true)) {
+                'fragment', 'snippet', 'render', 'slot', 'fill', 'json', 'json-merge'], true)) {
                 continue; // unknown-directive already reported by the scanner (§6.2)
             }
             $raw[] = ['kind' => $kind, 'attr' => $attr, 'target' => null];
@@ -126,7 +126,17 @@ final class Directives
                     $errors[] = self::err('invalid-directive', $nameOff, $kind . ' on an element without content');
                 }
                 if ($seenContent !== null) {
-                    $errors[] = self::err('invalid-directive', $nameOff, 'more than one of html/render/slot');
+                    $errors[] = self::err('invalid-directive', $nameOff, 'more than one content directive');
+                }
+                $seenContent = $kind;
+            } elseif ($kind === 'json' || $kind === 'json-merge') {
+                // A JSON script must be a <script> with exactly one allowed type
+                // (§7.2); at most one content directive on the tag (§5.2).
+                if (!self::validJsonScript($lname, $attrs, $src->text)) {
+                    $errors[] = self::err('invalid-directive', $nameOff, $kind . ' needs a script with a JSON type');
+                }
+                if ($seenContent !== null) {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'more than one content directive');
                 }
                 $seenContent = $kind;
             } elseif ($kind === 'fragment' || $kind === 'snippet' || $kind === 'fill') {
@@ -474,6 +484,33 @@ final class Directives
             $dir['inputs'] = [];
         }
         return $dir;
+    }
+
+    /** Whether a start tag is a <script> with exactly one type attribute whose
+     *  raw value (before reference decoding, ASCII-case-insensitive) is one of the
+     *  JSON script types (§7.2). Only attributes read before a tag syntax error
+     *  are in $attrs. */
+    private static function validJsonScript(string $lname, array $attrs, string $text): bool
+    {
+        if ($lname !== 'script') {
+            return false;
+        }
+        $count = 0;
+        $value = null;
+        foreach ($attrs as $a) {
+            $lower = strtolower($a['name']);
+            if (str_starts_with($lower, 'data-zt-')) {
+                continue;
+            }
+            if ($lower === 'type') {
+                $count++;
+                $value = $a['hasEquals'] ? substr($text, $a['valueStart'], $a['valueEnd'] - $a['valueStart']) : '';
+            }
+        }
+        if ($count !== 1) {
+            return false;
+        }
+        return in_array(strtolower($value), ['application/json', 'application/ld+json', 'importmap', 'speculationrules'], true);
     }
 
     private static function err(string $code, int $offset, string $message): array

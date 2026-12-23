@@ -793,7 +793,19 @@ final class Scanner
         $this->outputSeen = true;
 
         if ($special !== null && !$this->aborted) {
-            $this->specialContent($lname, $special, $start, $end);
+            $jsonScript = false;
+            if ($lname === 'script') {
+                foreach ($attrs as $a) {
+                    $l = strtolower($a['name']);
+                    if ($l === 'data-zt-json' || $l === 'data-zt-json-merge') {
+                        $jsonScript = true;
+                        break;
+                    }
+                }
+            }
+            $startIdx = count($this->tokens) - 1;
+            $se = $this->specialContent($lname, $special, $start, $end, $jsonScript);
+            $this->tokens[$startIdx]['specialEnd'] = $se;
         }
     }
 
@@ -809,7 +821,7 @@ final class Scanner
         }
         return !in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
             'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
-            'data-zt-render', 'data-zt-slot', 'data-zt-fill'], true);
+            'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge'], true);
     }
 
     /** Find {{ }} inside a quoted attribute value (§6.3 allows them there). */
@@ -838,25 +850,29 @@ final class Scanner
         return true;
     }
 
-    private function specialContent(string $lname, string $kind, int $tagStart, int $contentStart): void
+    private function specialContent(string $lname, string $kind, int $tagStart, int $contentStart, bool $jsonScript = false): int
     {
         $endTagStart = $this->findSpecialEnd($lname, $contentStart);
         if ($endTagStart < 0) {
             $this->abort('syntax-error', $tagStart, 'special element without a matching end tag');
-            return;
+            return -1;
         }
         if ($kind === 'raw') {
             $bad = false;
-            for ($j = $contentStart; $j < $endTagStart; $j++) {
-                if (substr($this->s, $j, 4) === '<!--') {
-                    $this->err('syntax-error', $j, '<!-- inside raw text');
-                    $bad = true;
-                    break;
-                }
-                if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
-                    $this->err('invalid-interpolation', $j, '{{ }} inside raw text');
-                    $bad = true;
-                    break;
+            // A JSON script's body is checked by the §7.2 parser instead, which
+            // finds the earliest of the JSON mistakes and the {{ / <!-- errors.
+            if (!$jsonScript) {
+                for ($j = $contentStart; $j < $endTagStart; $j++) {
+                    if (substr($this->s, $j, 4) === '<!--') {
+                        $this->err('syntax-error', $j, '<!-- inside raw text');
+                        $bad = true;
+                        break;
+                    }
+                    if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
+                        $this->err('invalid-interpolation', $j, '{{ }} inside raw text');
+                        $bad = true;
+                        break;
+                    }
                 }
             }
             if (!$bad && $endTagStart > $contentStart) {
@@ -921,6 +937,7 @@ final class Scanner
         // end of the file (§5.2, §3; review J1). The earliest error still wins.
         $this->i = $endTagStart;
         $this->endTag();
+        return $endTagStart;
     }
 
     /** First </name (ASCII case-insensitive) followed by whitespace, / or >. */

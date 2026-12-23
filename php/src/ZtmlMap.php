@@ -38,6 +38,11 @@ final class ZtmlMap
         return $this->entries["\0" . $key][1] ?? null;
     }
 
+    public function remove(string $key): void
+    {
+        unset($this->entries["\0" . $key]);
+    }
+
     public function count(): int
     {
         return count($this->entries);
