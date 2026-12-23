@@ -35,4 +35,15 @@ final class Filters
         [$min, $max] = self::ARITY[$name];
         return $argc >= $min && $argc <= $max;
     }
+
+    /**
+     * Apply a filter. Evaluation is implemented in slice 3; the arity and
+     * unknown-filter checks above already run at compile time (§5.4).
+     *
+     * @param list<mixed> $args
+     */
+    public static function apply(string $name, mixed $input, array $args, int $off, Source $src, string $mode): mixed
+    {
+        throw new \RuntimeException('filter not implemented in this slice: ' . $name);
+    }
 }

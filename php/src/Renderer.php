@@ -81,9 +81,153 @@ final class Renderer
                 return $this->eval($node['inner'], $scope);
             case 'postfix':
                 return $this->evalPostfix($node, $scope);
+            case 'cmp':
+                return $this->evalCmp($node, $scope);
+            case 'logic':
+                return $this->evalLogic($node, $scope);
+            case 'not':
+                return !Value::truthy($this->eval($node['inner'], $scope));
+            case 'range':
+                return $this->evalRange($node, $scope);
+            case 'list':
+                $items = [];
+                foreach ($node['items'] as $item) {
+                    $items[] = $this->eval($item, $scope);
+                }
+                return new ZtmlList($items);
+            case 'map':
+                $map = new ZtmlMap();
+                foreach ($node['entries'] as [$key, $valueExpr]) {
+                    $map->set($key, $this->eval($valueExpr, $scope));
+                }
+                return $map;
+            case 'pipe':
+                $value = $this->eval($node['input'], $scope);
+                foreach ($node['filters'] as $filter) {
+                    $args = [];
+                    foreach ($filter['args'] as $arg) {
+                        $args[] = $this->eval($arg, $scope);
+                    }
+                    $value = Filters::apply($filter['name'], $value, $args, $filter['off'], $this->src, $this->mode);
+                }
+                return $value;
             default:
                 throw new \RuntimeException('expression not implemented in this slice: ' . $node['kind']);
         }
+    }
+
+    private function evalCmp(array $node, array $scope): mixed
+    {
+        $op = $node['op'];
+        $leftEmpty = $node['left']['kind'] === 'empty';
+        $rightEmpty = $node['right']['kind'] === 'empty';
+        $left = $leftEmpty ? null : $this->eval($node['left'], $scope);
+        $right = $rightEmpty ? null : $this->eval($node['right'], $scope);
+
+        if ($op === '==' || $op === '!=') {
+            if ($leftEmpty && $rightEmpty) {
+                $eq = true;
+            } elseif ($leftEmpty) {
+                $eq = Value::isEmpty($right);
+            } elseif ($rightEmpty) {
+                $eq = Value::isEmpty($left);
+            } else {
+                $eq = Value::equals($left, $right);
+            }
+            return $op === '==' ? $eq : !$eq;
+        }
+        if ($op === 'contains') {
+            return $this->evalContains($left, $right, $node['off']);
+        }
+        // Ordering (§5.4): only number/number or string/string.
+        if (is_float($left) && is_float($right)) {
+            return match ($op) {
+                '<' => $left < $right,
+                '<=' => $left <= $right,
+                '>' => $left > $right,
+                '>=' => $left >= $right,
+            };
+        }
+        if (is_string($left) && is_string($right)) {
+            $c = $left <=> $right; // UTF-8 byte order is code-point order
+            return match ($op) {
+                '<' => $c < 0,
+                '<=' => $c <= 0,
+                '>' => $c > 0,
+                '>=' => $c >= 0,
+            };
+        }
+        throw $this->src->error('type-error', $node['off'], 'ordering needs two numbers or two strings');
+    }
+
+    private function evalContains(mixed $a, mixed $b, int $off): bool
+    {
+        if (is_string($a)) {
+            if (is_string($b)) {
+                return strpos($a, $b) !== false; // "" is a substring of every string
+            }
+            if ($b === null) {
+                return false;
+            }
+            throw $this->src->error('type-error', $off, 'string contains needs a string or nil');
+        }
+        if ($a instanceof ZtmlList) {
+            foreach ($a->items as $item) {
+                if (Value::equals($item, $b)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if ($a instanceof ZtmlMap) {
+            if (is_string($b)) {
+                return $a->has($b);
+            }
+            if ($b === null) {
+                return false;
+            }
+            throw $this->src->error('type-error', $off, 'map contains needs a string or nil');
+        }
+        if ($a === null) {
+            return false;
+        }
+        throw $this->src->error('type-error', $off, 'contains needs a string, list, map or nil on the left');
+    }
+
+    private function evalLogic(array $node, array $scope): bool
+    {
+        $left = $this->eval($node['left'], $scope);
+        if ($node['op'] === 'and') {
+            if (!Value::truthy($left)) {
+                return false;
+            }
+            return Value::truthy($this->eval($node['right'], $scope));
+        }
+        if (Value::truthy($left)) {
+            return true;
+        }
+        return Value::truthy($this->eval($node['right'], $scope));
+    }
+
+    private function evalRange(array $node, array $scope): ZtmlList
+    {
+        $start = $this->eval($node['start'], $scope);
+        $end = $this->eval($node['end'], $scope);
+        if (!is_float($start) || !is_float($end)
+            || !Number::isSafeInteger($start) || !Number::isSafeInteger($end)) {
+            throw $this->src->error('type-error', $node['off'], 'range bounds must be safe integers');
+        }
+        if ($start > $end) {
+            return new ZtmlList([]);
+        }
+        if ($end - $start + 1 > 10000) {
+            throw $this->src->error('limit-exceeded', $node['off'], 'range exceeds 10000 items');
+        }
+        $items = [];
+        for ($v = $start; $v <= $end; $v += 1.0) {
+            $items[] = $v;
+        }
+        return new ZtmlList($items);
     }
 
     private function evalPostfix(array $node, array $scope): mixed
