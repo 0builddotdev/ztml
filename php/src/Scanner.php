@@ -172,8 +172,12 @@ final class Scanner
         return in_array('noscript', $this->openStack, true);
     }
 
-    /** The innermost open svg/math/foreignObject is svg or math (foreignObject
-     *  resets to the HTML content model, so the rule does not apply inside it). */
+    /**
+     * Whether the element is in SVG or MathML (§5.2): the innermost open
+     * svg/math/foreignObject around it is svg or math. A foreignObject only
+     * counts as the HTML boundary when the innermost open svg/math around it is
+     * svg; in math browsers don't know it, so it is transparent there.
+     */
     private function inSvgMath(): bool
     {
         for ($k = count($this->openStack) - 1; $k >= 0; $k--) {
@@ -182,6 +186,16 @@ final class Scanner
                 return true;
             }
             if ($e === 'foreignobject') {
+                // The innermost open svg/math around this foreignObject decides:
+                // svg -> HTML (false), math -> still MathML (true), none -> HTML.
+                for ($m = $k - 1; $m >= 0; $m--) {
+                    if ($this->openStack[$m] === 'svg') {
+                        return false;
+                    }
+                    if ($this->openStack[$m] === 'math') {
+                        return true;
+                    }
+                }
                 return false;
             }
         }

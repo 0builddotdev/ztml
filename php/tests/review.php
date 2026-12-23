@@ -484,6 +484,33 @@ checkCase('6.2 svg less-than space/quote safe', '<svg><style>a < b { c: "< 1" }<
     [], 'strict', '<svg><style>a < b { c: "< 1" }</style></svg>', null);
 
 
+// ---- T1/T2: the security fixes of 56a9fc4 (§6.2, §5.2) --------------------
+// Edge cases the conformance suite does not cover.
+
+// T1: a '<' already read in an unquoted noscript value is an earlier
+// syntax-error than the {{ that breaks the value (§3).
+checkCase('T1 noscript unquoted < before {{', '<noscript><p title=<{{ x }}>x</p></noscript>',
+    [], 'strict', null, 'syntax-error 1:20');
+// T1: the &lt; workaround is a literal reference, not a '<' byte, so it is safe.
+checkCase('T1 noscript static &lt; safe', '<noscript><p title="&lt;">x</p></noscript>',
+    [], 'strict', '<noscript><p title="&lt;">x</p></noscript>', null);
+// T1: a '<' only inside {{ }} is not checked; the printed value is escaped.
+checkCase('T1 noscript < only inside interpolation', '<noscript><p title="{{ \'</noscript>\' }}">x</p></noscript>',
+    [], 'strict', '<noscript><p title="&lt;/noscript&gt;">x</p></noscript>', null);
+// T2: a foreignObject with no svg/math around it is an ordinary HTML element.
+checkCase('T2 top-level foreignObject is HTML', '<foreignObject><style>"<b>"</style></foreignObject>',
+    [], 'strict', '<foreignObject><style>"<b>"</style></foreignObject>', null);
+// T2: a foreignObject in math is transparent, so a push there is in MathML.
+checkCase('T2 push in math foreignObject', '<math><foreignObject><template data-zt-push="s">x</template></foreignObject></math>',
+    [], 'strict', null, 'invalid-directive 1:32');
+// T2: a foreignObject in svg (even inside math) resets to HTML.
+checkCase('T2 math>svg>foreignObject is HTML', '<math><svg><foreignObject><style>"<b>"</style></foreignObject></svg></math>',
+    [], 'strict', '<math><svg><foreignObject><style>"<b>"</style></foreignObject></svg></math>', null);
+// T2: push/stack in a foreignObject that is in svg are allowed (HTML).
+checkCase('T2 push/stack in svg foreignObject allowed', '<svg><foreignObject><template data-zt-stack="s"></template></foreignObject></svg><template data-zt-push="s">x</template>',
+    [], 'strict', '<svg><foreignObject>x</foreignObject></svg>', null);
+
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

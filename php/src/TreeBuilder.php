@@ -22,7 +22,7 @@ final class TreeBuilder
     private int $n;
     private int $len;
     private string $s;
-    /** @var array<int, bool> per start-token: innermost svg/math context */
+    /** @var array<int, bool> per start-token: in SVG or MathML (§5.2) */
     private array $svgCtx = [];
     /** @var array<int, bool> per start-token: effective self-close */
     private array $scEff = [];
@@ -131,25 +131,33 @@ final class TreeBuilder
     private function precompute(): void
     {
         $stack = [];
-        // The innermost open svg/math/foreignObject is tracked incrementally as a
-        // stack of [main-stack index, name], so each start tag is O(1) instead of
-        // scanning the whole open-element stack (which was O(n^2); review K).
+        // The open svg/math/foreignObject elements are tracked incrementally as a
+        // stack of [main-stack index, name, context], so each start tag is O(1)
+        // instead of scanning the whole open-element stack (O(n^2); review K).
+        // context is the "in SVG or MathML" value (§5.2) an element directly inside
+        // this one sees: svg/math -> true; a foreignObject -> true only when the
+        // innermost open svg/math around it is math (in svg it resets to HTML; in
+        // math browsers don't know it, so it is transparent). $svgMathStack holds
+        // just the open svg/math names so a foreignObject's surrounding svg/math is
+        // known in O(1) when it is pushed.
         $ctxStack = [];
+        $svgMathStack = [];
         foreach ($this->tokens as $k => $t) {
             if ($t['kind'] === 'start') {
-                $ctx = false;
-                if ($ctxStack !== []) {
-                    $top = $ctxStack[count($ctxStack) - 1][1];
-                    $ctx = $top === 'svg' || $top === 'math';
-                }
+                $ctx = $ctxStack !== [] ? $ctxStack[count($ctxStack) - 1][2] : false;
                 $this->svgCtx[$k] = $ctx;
                 $this->scEff[$k] = $t['selfClose'] && $this->selfCloses($t['lname'], $ctx);
                 $this->isDir[$k] = $this->isDirectiveToken($t);
                 if (!$t['void'] && !$this->scEff[$k]) {
-                    if ($t['lname'] === 'svg' || $t['lname'] === 'math' || $t['lname'] === 'foreignobject') {
-                        $ctxStack[] = [count($stack), $t['lname']];
+                    $ln = $t['lname'];
+                    if ($ln === 'svg' || $ln === 'math') {
+                        $ctxStack[] = [count($stack), $ln, true];
+                        $svgMathStack[] = $ln;
+                    } elseif ($ln === 'foreignobject') {
+                        $around = $svgMathStack !== [] ? $svgMathStack[count($svgMathStack) - 1] : '';
+                        $ctxStack[] = [count($stack), $ln, $around === 'math'];
                     }
-                    $stack[] = $t['lname'];
+                    $stack[] = $ln;
                 }
             } elseif ($t['kind'] === 'end') {
                 $ln = strtolower($t['name']);
@@ -159,7 +167,10 @@ final class TreeBuilder
                             array_pop($stack);
                         }
                         while ($ctxStack !== [] && $ctxStack[count($ctxStack) - 1][0] >= $j) {
-                            array_pop($ctxStack);
+                            $popped = array_pop($ctxStack);
+                            if ($popped[1] === 'svg' || $popped[1] === 'math') {
+                                array_pop($svgMathStack);
+                            }
                         }
                         break;
                     }
@@ -404,8 +415,8 @@ final class TreeBuilder
         }
 
         // §5.7: push/stack move markup to another place, so they are not allowed
-        // inside an open <noscript> or where the innermost svg/math/foreignObject
-        // is svg or math (§6.2). This looks only at the file itself.
+        // inside an open <noscript> or in SVG or MathML (§5.2, §6.2). This looks
+        // only at the file itself.
         foreach ([$pushDir, $stackDir] as $pd) {
             if ($pd !== null && (($t['inNoscript'] ?? false) || ($t['inSvgMath'] ?? false))) {
                 $this->err('invalid-directive', $pd['attr']['nameStart'], 'push/stack in noscript or svg/math');
