@@ -1,0 +1,812 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ztml;
+
+/**
+ * The HTML scanner (§6). Splits the template into tokens without repairing
+ * anything: everything ztml does not remove or replace is output byte for
+ * byte. Expressions are read afterwards, only where §6.3 allows them.
+ *
+ * Whitespace here means TAB, LF, FF, CR and SPACE (§6); letters are [A-Za-z];
+ * names are compared without regard to ASCII case.
+ *
+ * The scanner collects compile errors with their offsets instead of throwing,
+ * so the earliest-position rule of §3 can be applied once parsing is done.
+ */
+final class Scanner
+{
+    private const RAW_TEXT = ['iframe', 'noembed', 'noframes', 'script', 'style', 'xmp'];
+    private const TEXT_ONLY = ['textarea', 'title'];
+    private const VOID = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+        'link', 'meta', 'source', 'track', 'wbr'];
+
+    private readonly string $s;
+    private readonly int $n;
+    private int $i = 0;
+    private array $tokens = [];
+    private array $errors = [];
+    private bool $aborted = false;
+    private bool $outputSeen = false;
+    private bool $propsSeen = false;
+    private ?array $props = null;
+
+    public function __construct(private readonly Source $src)
+    {
+        $this->s = $src->text;
+        $this->n = strlen($this->s);
+    }
+
+    /** @return array{tokens: list<array>, errors: list<array>, props: ?array} */
+    public function scan(): array
+    {
+        while ($this->i < $this->n && !$this->aborted) {
+            if ($this->markupStart($this->i)) {
+                $d = $this->s[$this->i + 1];
+                if ($d === '/') {
+                    $this->endTag();
+                } elseif ($d === '!') {
+                    $this->bang();
+                } elseif ($d === '?') {
+                    $this->declaration();
+                } else {
+                    $this->startTag();
+                }
+            } else {
+                $this->text();
+            }
+        }
+        return ['tokens' => $this->tokens, 'errors' => $this->errors, 'props' => $this->props];
+    }
+
+    private function err(string $code, int $offset, string $message): void
+    {
+        $this->errors[] = ['code' => $code, 'offset' => $offset, 'message' => $message];
+    }
+
+    private function abort(string $code, int $offset, string $message): void
+    {
+        $this->err($code, $offset, $message);
+        $this->aborted = true;
+    }
+
+    private static function ws(string $c): bool
+    {
+        return $c === ' ' || $c === "\t" || $c === "\n" || $c === "\f" || $c === "\r";
+    }
+
+    private static function letter(string $c): bool
+    {
+        return ($c >= 'A' && $c <= 'Z') || ($c >= 'a' && $c <= 'z');
+    }
+
+    private function markupStart(int $j): bool
+    {
+        if ($this->s[$j] !== '<' || $j + 1 >= $this->n) {
+            return false;
+        }
+        $d = $this->s[$j + 1];
+        return self::letter($d) || $d === '/' || $d === '!' || $d === '?';
+    }
+
+    private function findMarkupStart(int $from): int
+    {
+        for ($j = $from; $j < $this->n; $j++) {
+            if ($this->markupStart($j)) {
+                return $j;
+            }
+        }
+        return $this->n;
+    }
+
+    // ---- Text and interpolations -----------------------------------------
+
+    private function text(): void
+    {
+        $start = $this->i;
+        $end = $this->findMarkupStart($start);
+        $this->textParts($start, $end, null);
+        $this->i = $end;
+    }
+
+    /**
+     * Scan [$start, $end) as text: literal raw runs and {{ }} interpolations.
+     * $attrName is null in text, or the attribute name inside a quoted value.
+     */
+    private function textParts(int $start, int $end, ?string $attrName): array
+    {
+        $parts = [];
+        $rawStart = $start;
+        $j = $start;
+        $hasInterp = false;
+        $hasOutput = false;
+        while ($j < $end) {
+            if ($this->s[$j] === '{' && $j + 1 < $end && $this->s[$j + 1] === '{') {
+                if ($j > 0 && $this->s[$j - 1] === '<') {
+                    $this->err('invalid-interpolation', $j, '{{ }} directly after a text "<"');
+                }
+                if ($j > $rawStart) {
+                    $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $j];
+                }
+                [$tok, $next, $ok] = $this->scanInterp($j, $end, $attrName);
+                if (!$ok) {
+                    $this->aborted = true;
+                    if ($rawStart < $end) {
+                        $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $end];
+                    }
+                    $this->emitText($parts, $start, $end, true, true);
+                    return $parts;
+                }
+                $parts[] = $tok;
+                $hasInterp = true;
+                $j = $next;
+                $rawStart = $next;
+                continue;
+            }
+            $j++;
+        }
+        if ($rawStart < $end) {
+            $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $end];
+        }
+        foreach ($parts as $p) {
+            if ($p['kind'] === 'interp') {
+                $hasOutput = true;
+            } elseif (!$this->allPropsWhitespace($p['start'], $p['end'])) {
+                $hasOutput = true;
+            }
+        }
+        $this->emitText($parts, $start, $end, $hasInterp, $hasOutput);
+        return $parts;
+    }
+
+    private function emitText(array $parts, int $start, int $end, bool $hasInterp, bool $hasOutput): void
+    {
+        if ($parts !== []) {
+            $this->tokens[] = ['kind' => 'text', 'start' => $start, 'end' => $end, 'parts' => $parts];
+        }
+        if ($hasOutput) {
+            $this->outputSeen = true;
+        }
+    }
+
+    /** Only spaces, tabs, CR and LF (§5.3 "whitespace" before @props). */
+    private function allPropsWhitespace(int $start, int $end): bool
+    {
+        for ($j = $start; $j < $end; $j++) {
+            $c = $this->s[$j];
+            if ($c !== ' ' && $c !== "\t" && $c !== "\r" && $c !== "\n") {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Scan one interpolation from its {{ at $open, bounded by $regionEnd
+     * (end of the text token or the quoted attribute value). Character
+     * references are decoded once (§6.4); the interpolation ends at the first
+     * }} outside a string literal (§4.5).
+     *
+     * @return array{0: ?array, 1: int, 2: bool}
+     */
+    private function scanInterp(int $open, int $regionEnd, ?string $attrName): array
+    {
+        $chars = [];
+        $offs = [];
+        $i = $open + 2;
+        $inString = false;
+        $quote = '';
+        $strStart = 0;
+        $escaped = false;
+        $prevBrace = false;
+        while ($i < $regionEnd) {
+            [$c, $off, $bad, $i] = References::at($this->s, $i, $regionEnd);
+            if ($bad) {
+                $this->err('syntax-error', $inString ? $strStart : $off, 'unsupported character reference');
+                $prevBrace = false;
+                continue;
+            }
+            if ($inString) {
+                $chars[] = $c;
+                $offs[] = $off;
+                $prevBrace = false;
+                if ($c === "\r" || $c === "\n") {
+                    $this->err('syntax-error', $strStart, 'unclosed string (line break)');
+                    return [null, $regionEnd, false];
+                }
+                if ($escaped) {
+                    $escaped = false;
+                } elseif ($c === '\\') {
+                    $escaped = true;
+                } elseif ($c === $quote) {
+                    $inString = false;
+                }
+                continue;
+            }
+            if ($c === '"' || $c === "'") {
+                $inString = true;
+                $quote = $c;
+                $strStart = $off;
+                $chars[] = $c;
+                $offs[] = $off;
+                $prevBrace = false;
+                continue;
+            }
+            if ($c === '}') {
+                if ($prevBrace) {
+                    $firstBraceOff = $offs[count($offs) - 1];
+                    array_pop($chars);
+                    array_pop($offs);
+                    $tok = [
+                        'kind' => 'interp', 'start' => $open, 'end' => $i,
+                        'chars' => $chars, 'offsets' => $offs,
+                        'exprEnd' => $firstBraceOff, 'attrName' => $attrName,
+                    ];
+                    return [$tok, $i, true];
+                }
+                $chars[] = $c;
+                $offs[] = $off;
+                $prevBrace = true;
+                continue;
+            }
+            $chars[] = $c;
+            $offs[] = $off;
+            $prevBrace = false;
+        }
+        if ($inString) {
+            $this->err('syntax-error', $strStart, 'unclosed string');
+        } else {
+            $this->err('syntax-error', $open, 'unclosed interpolation');
+        }
+        return [null, $regionEnd, false];
+    }
+
+    // ---- Comments and declarations ---------------------------------------
+
+    private function bang(): void
+    {
+        $start = $this->i;
+        if (substr($this->s, $start, 4) === '<!--') {
+            $this->comment();
+            return;
+        }
+        if (substr($this->s, $start, 9) === '<![CDATA[') {
+            $this->abort('syntax-error', $start, '<![CDATA[ is not allowed');
+            return;
+        }
+        $this->declaration();
+    }
+
+    private function declaration(): void
+    {
+        $start = $this->i;
+        $j = strpos($this->s, '>', $start);
+        if ($j === false) {
+            $this->abort('syntax-error', $start, 'declaration without ">"');
+            return;
+        }
+        $this->tokens[] = ['kind' => 'decl', 'start' => $start, 'end' => $j + 1];
+        $this->outputSeen = true;
+        $this->i = $j + 1;
+    }
+
+    private function comment(): void
+    {
+        $start = $this->i;
+        $after = $start + 4;
+        $closed = false;
+        $delimLen = 0;
+        if ($after < $this->n && $this->s[$after] === '>') {
+            $end = $after + 1; // <!-->
+            $closed = true;
+            $content = '';
+            $delimStart = $after;
+        } elseif ($after + 1 < $this->n && $this->s[$after] === '-' && $this->s[$after + 1] === '>') {
+            $end = $after + 2; // <!--->
+            $closed = true;
+            $content = '';
+            $delimStart = $after;
+        } else {
+            $end = $this->n;
+            $delimStart = $this->n;
+            for ($j = $after; $j < $this->n; $j++) {
+                if (substr($this->s, $j, 3) === '-->') {
+                    $end = $j + 3;
+                    $delimStart = $j;
+                    $delimLen = 3;
+                    $closed = true;
+                    break;
+                }
+                if (substr($this->s, $j, 4) === '--!>') {
+                    $end = $j + 4;
+                    $delimStart = $j;
+                    $delimLen = 4;
+                    $closed = true;
+                    break;
+                }
+            }
+            $content = substr($this->s, $after, $delimStart - $after);
+        }
+
+        $isStatement = $this->firstNonWs($content) === '@';
+
+        // A statement comment directly after a "<" could turn it into a tag (§5.3).
+        if ($isStatement && $start > 0 && $this->s[$start - 1] === '<') {
+            $this->err('syntax-error', $start, 'statement comment directly after "<"');
+        }
+
+        if (!$closed) {
+            if ($isStatement) {
+                $this->abort('syntax-error', $start, 'unclosed statement comment');
+                return;
+            }
+            $this->tokens[] = ['kind' => 'comment', 'start' => $start, 'end' => $this->n, 'statement' => false];
+            $this->outputSeen = true;
+            $this->i = $this->n;
+            return;
+        }
+
+        if ($isStatement) {
+            $atOffset = $after + $this->firstNonWsIndex($content);
+            $this->statementComment($content, $after, $atOffset, $delimStart);
+            [$uStart, $uEnd] = $this->unit($start, $end);
+            $this->tokens[] = [
+                'kind' => 'comment', 'start' => $start, 'end' => $end,
+                'statement' => true, 'unitStart' => $uStart, 'unitEnd' => $uEnd,
+            ];
+        } else {
+            $this->tokens[] = ['kind' => 'comment', 'start' => $start, 'end' => $end, 'statement' => false];
+            $this->outputSeen = true;
+        }
+        $this->i = $end;
+    }
+
+    private function firstNonWs(string $content): string
+    {
+        $idx = $this->firstNonWsIndex($content);
+        return $idx < strlen($content) ? $content[$idx] : '';
+    }
+
+    private function firstNonWsIndex(string $content): int
+    {
+        $n = strlen($content);
+        for ($j = 0; $j < $n; $j++) {
+            if (!self::ws($content[$j])) {
+                return $j;
+            }
+        }
+        return $n;
+    }
+
+    /** The unit of a construct (§5.2 whitespace "unit" rule). */
+    private function unit(int $start, int $end): array
+    {
+        $lineStart = strrpos(substr($this->s, 0, $start), "\n");
+        $lineStart = $lineStart === false ? 0 : $lineStart + 1;
+        for ($j = $lineStart; $j < $start; $j++) {
+            if ($this->s[$j] !== ' ' && $this->s[$j] !== "\t") {
+                return [$start, $end];
+            }
+        }
+        $p = $end;
+        while ($p < $this->n && ($this->s[$p] === ' ' || $this->s[$p] === "\t")) {
+            $p++;
+        }
+        if ($p >= $this->n) {
+            return [$lineStart, $this->n];
+        }
+        if ($this->s[$p] === "\n") {
+            return [$lineStart, $p + 1];
+        }
+        if ($this->s[$p] === "\r" && $p + 1 < $this->n && $this->s[$p + 1] === "\n") {
+            return [$lineStart, $p + 2];
+        }
+        return [$start, $end];
+    }
+
+    private function statementComment(string $content, int $contentStart, int $atOffset, int $delimStart): void
+    {
+        if ($this->propsSeen || $this->outputSeen) {
+            $this->err('invalid-props', $atOffset, '@props after output or repeated');
+        }
+        // The @ must be followed directly by a statement name.
+        $j = $atOffset + 1 - $contentStart; // index into content after '@'
+        $nameStart = $j;
+        $cn = strlen($content);
+        while ($j < $cn && self::letter($content[$j])) {
+            $j++;
+        }
+        $name = substr($content, $nameStart, $j - $nameStart);
+        if ($name !== 'props') {
+            $this->err('syntax-error', $atOffset, 'unknown statement @' . $name);
+            if (!$this->propsSeen) {
+                $this->props = ['names' => [], 'offset' => $atOffset];
+                $this->propsSeen = true;
+            }
+            return;
+        }
+        // Parse the identifier list; the region ends at the closing delimiter.
+        $pos = $contentStart + $j;
+        $names = [];
+        $listEnd = $delimStart;
+        while (true) {
+            $pos = $this->skipWsAt($pos, $listEnd);
+            if ($pos >= $listEnd) {
+                $this->err('syntax-error', $listEnd, 'expected a name in @props');
+                break;
+            }
+            if (!$this->identStart($this->s[$pos])) {
+                $this->err('syntax-error', $pos, 'expected a name in @props');
+                break;
+            }
+            $idStart = $pos;
+            while ($pos < $listEnd && $this->identChar($this->s[$pos])) {
+                $pos++;
+            }
+            $ident = substr($this->s, $idStart, $pos - $idStart);
+            if (self::reserved($ident)) {
+                $this->err('syntax-error', $idStart, 'reserved word in @props: ' . $ident);
+                break;
+            }
+            if (in_array($ident, $names, true)) {
+                $this->err('duplicate-declaration', $idStart, 'duplicate name in @props: ' . $ident);
+                break;
+            }
+            $names[] = $ident;
+            $pos = $this->skipWsAt($pos, $listEnd);
+            if ($pos >= $listEnd) {
+                break;
+            }
+            if ($this->s[$pos] === ',') {
+                $pos++;
+                continue;
+            }
+            $this->err('syntax-error', $pos, 'expected "," or end of @props');
+            break;
+        }
+        if (!$this->propsSeen) {
+            $this->props = ['names' => $names, 'offset' => $atOffset];
+            $this->propsSeen = true;
+        }
+    }
+
+    private function skipWsAt(int $pos, int $end): int
+    {
+        while ($pos < $end && self::ws($this->s[$pos])) {
+            $pos++;
+        }
+        return $pos;
+    }
+
+    private function identStart(string $c): bool
+    {
+        return self::letter($c) || $c === '_';
+    }
+
+    private function identChar(string $c): bool
+    {
+        return self::letter($c) || $c === '_' || ($c >= '0' && $c <= '9');
+    }
+
+    public static function reserved(string $word): bool
+    {
+        return in_array($word, ['true', 'false', 'nil', 'empty', 'and', 'or', 'not', 'contains', 'in'], true);
+    }
+
+    // ---- Tags -------------------------------------------------------------
+
+    private function endTag(): void
+    {
+        $start = $this->i;
+        $this->i += 2; // </
+        if ($this->i >= $this->n || !self::letter($this->s[$this->i])) {
+            $this->abort('syntax-error', $start, '</ not followed by a letter');
+            return;
+        }
+        $nameStart = $this->i;
+        while ($this->i < $this->n && !self::ws($this->s[$this->i])
+            && $this->s[$this->i] !== '/' && $this->s[$this->i] !== '>') {
+            if ($this->s[$this->i] === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
+                $this->abort('invalid-interpolation', $this->i, '{{ }} in an end tag name');
+                return;
+            }
+            $this->i++;
+        }
+        $name = substr($this->s, $nameStart, $this->i - $nameStart);
+        while ($this->i < $this->n && self::ws($this->s[$this->i])) {
+            $this->i++;
+        }
+        if ($this->i >= $this->n) {
+            $this->abort('syntax-error', $start, 'unclosed end tag');
+            return;
+        }
+        if ($this->s[$this->i] !== '>') {
+            $this->abort('syntax-error', $this->i, 'only whitespace is allowed before ">" in an end tag');
+            return;
+        }
+        $this->i++;
+        $this->tokens[] = ['kind' => 'end', 'name' => $name, 'start' => $start, 'end' => $this->i];
+        $this->outputSeen = true;
+    }
+
+    private function startTag(): void
+    {
+        $start = $this->i;
+        $this->i++; // < letter
+        $nameStart = $this->i;
+        while ($this->i < $this->n && !self::ws($this->s[$this->i])
+            && $this->s[$this->i] !== '/' && $this->s[$this->i] !== '>') {
+            if ($this->s[$this->i] === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
+                $this->err('invalid-interpolation', $this->i, '{{ }} in a tag name');
+                $this->aborted = true;
+                $this->tokens[] = ['kind' => 'start', 'name' => substr($this->s, $nameStart, $this->i - $nameStart),
+                    'lname' => '', 'start' => $start, 'end' => $this->i, 'attrs' => [], 'interps' => [],
+                    'selfClose' => false, 'void' => false, 'special' => null];
+                return;
+            }
+            $this->i++;
+        }
+        $name = substr($this->s, $nameStart, $this->i - $nameStart);
+        $lname = strtolower($name);
+
+        $attrs = [];
+        $interps = [];
+        $lastSlash = -1;
+        $selfClose = false;
+        // A tag syntax error stops the tag, but the expressions in attribute
+        // values before it are still checked (§6.2), so the token is emitted
+        // with the interpolations collected so far and §3 picks the earliest.
+        try {
+            while (true) {
+                while ($this->i < $this->n && (self::ws($this->s[$this->i]) || $this->s[$this->i] === '/')) {
+                    if ($this->s[$this->i] === '/') {
+                        $lastSlash = $this->i;
+                    }
+                    $this->i++;
+                }
+                if ($this->i >= $this->n) {
+                    $this->err('syntax-error', $start, 'unclosed start tag');
+                    throw new TagAbort();
+                }
+                if ($this->s[$this->i] === '>') {
+                    $selfClose = ($lastSlash === $this->i - 1);
+                    $this->i++;
+                    break;
+                }
+                $c = $this->s[$this->i];
+                if ($c === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
+                    $this->err('invalid-interpolation', $this->i, '{{ }} between attributes');
+                    throw new TagAbort();
+                }
+                if ($c === '=' || $c === '"' || $c === "'" || $c === '<') {
+                    $this->err('syntax-error', $this->i, 'invalid attribute name start');
+                    throw new TagAbort();
+                }
+                // Attribute name.
+                $aNameStart = $this->i;
+                while ($this->i < $this->n && !self::ws($this->s[$this->i])
+                    && $this->s[$this->i] !== '/' && $this->s[$this->i] !== '>' && $this->s[$this->i] !== '=') {
+                    $ch = $this->s[$this->i];
+                    if ($ch === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
+                        $this->err('invalid-interpolation', $this->i, '{{ }} in an attribute name');
+                        throw new TagAbort();
+                    }
+                    if ($ch === '"' || $ch === "'" || $ch === '<') {
+                        $this->err('syntax-error', $this->i, 'invalid character in attribute name');
+                        throw new TagAbort();
+                    }
+                    $this->i++;
+                }
+                $aName = substr($this->s, $aNameStart, $this->i - $aNameStart);
+                $aNameEnd = $this->i;
+                if ($this->unknownDirective($aName)) {
+                    $this->err('unknown-directive', $aNameStart, 'unknown directive: ' . $aName);
+                }
+                // Optional '=' and value, with whitespace around the '='.
+                while ($this->i < $this->n && self::ws($this->s[$this->i])) {
+                    $this->i++;
+                }
+                $hasEquals = false;
+                $valueStart = -1;
+                $valueEnd = -1;
+                $quote = '';
+                if ($this->i < $this->n && $this->s[$this->i] === '=') {
+                    $hasEquals = true;
+                    $this->i++;
+                    while ($this->i < $this->n && self::ws($this->s[$this->i])) {
+                        $this->i++;
+                    }
+                    if ($this->i >= $this->n) {
+                        $this->err('syntax-error', $start, 'unclosed attribute value');
+                        throw new TagAbort();
+                    }
+                    $ch = $this->s[$this->i];
+                    if ($ch === '"' || $ch === "'") {
+                        $quote = $ch;
+                        $this->i++;
+                        $valueStart = $this->i;
+                        while ($this->i < $this->n && $this->s[$this->i] !== $quote) {
+                            $this->i++;
+                        }
+                        if ($this->i >= $this->n) {
+                            $this->err('syntax-error', $start, 'unclosed quoted attribute value');
+                            throw new TagAbort();
+                        }
+                        $valueEnd = $this->i;
+                        $this->i++;
+                        if (!$this->collectValueInterps($valueStart, $valueEnd, $aName, $interps)) {
+                            throw new TagAbort();
+                        }
+                    } else {
+                        $valueStart = $this->i;
+                        if (self::ws($ch) || $ch === '>') {
+                            $this->err('syntax-error', $this->i, 'empty unquoted attribute value');
+                            throw new TagAbort();
+                        }
+                        while ($this->i < $this->n && !self::ws($this->s[$this->i]) && $this->s[$this->i] !== '>') {
+                            if ($this->s[$this->i] === '{' && $this->i + 1 < $this->n && $this->s[$this->i + 1] === '{') {
+                                $this->err('invalid-interpolation', $this->i, '{{ }} in an unquoted attribute value');
+                                throw new TagAbort();
+                            }
+                            $this->i++;
+                        }
+                        $valueEnd = $this->i;
+                    }
+                }
+                $attrs[] = [
+                    'name' => $aName, 'nameStart' => $aNameStart, 'nameEnd' => $aNameEnd,
+                    'hasEquals' => $hasEquals, 'valueStart' => $valueStart, 'valueEnd' => $valueEnd,
+                    'quote' => $quote,
+                ];
+            }
+        } catch (TagAbort) {
+            $this->aborted = true;
+        }
+        $end = $this->i;
+
+        // Special-content elements (§6.2).
+        $special = null;
+        if (in_array($lname, self::RAW_TEXT, true)) {
+            $special = 'raw';
+        } elseif (in_array($lname, self::TEXT_ONLY, true)) {
+            $special = 'text';
+        }
+        if ($special !== null && $selfClose) {
+            $this->err('syntax-error', $lastSlash, 'a special element cannot self-close');
+            $this->aborted = true;
+        }
+
+        $this->tokens[] = [
+            'kind' => 'start', 'name' => $name, 'lname' => $lname, 'start' => $start, 'end' => $end,
+            'attrs' => $attrs, 'interps' => $interps, 'selfClose' => $selfClose,
+            'void' => in_array($lname, self::VOID, true), 'special' => $special,
+        ];
+        $this->outputSeen = true;
+
+        if ($special !== null && !$this->aborted) {
+            $this->specialContent($lname, $special, $start, $end);
+        }
+    }
+
+    /** An attribute name starting with data-zt- that §5.2 does not define. */
+    private function unknownDirective(string $name): bool
+    {
+        $lower = strtolower($name);
+        if (!str_starts_with($lower, 'data-zt-')) {
+            return false;
+        }
+        if (str_starts_with($lower, 'data-zt-bind:')) {
+            return false;
+        }
+        return !in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
+            'data-zt-for', 'data-zt-class', 'data-zt-html'], true);
+    }
+
+    /** Find {{ }} inside a quoted attribute value (§6.3 allows them there). */
+    private function collectValueInterps(int $start, int $end, string $attrName, array &$interps): bool
+    {
+        $j = $start;
+        while ($j < $end) {
+            if ($this->s[$j] === '{' && $j + 1 < $end && $this->s[$j + 1] === '{') {
+                [$tok, $next, $ok] = $this->scanInterp($j, $end, $attrName);
+                if (!$ok) {
+                    $this->aborted = true;
+                    return false;
+                }
+                $interps[] = $tok;
+                $j = $next;
+                continue;
+            }
+            $j++;
+        }
+        return true;
+    }
+
+    private function specialContent(string $lname, string $kind, int $tagStart, int $contentStart): void
+    {
+        $endTagStart = $this->findSpecialEnd($lname, $contentStart);
+        if ($endTagStart < 0) {
+            $this->abort('syntax-error', $tagStart, 'special element without a matching end tag');
+            return;
+        }
+        if ($kind === 'raw') {
+            for ($j = $contentStart; $j < $endTagStart; $j++) {
+                if (substr($this->s, $j, 4) === '<!--') {
+                    $this->abort('syntax-error', $j, '<!-- inside raw text');
+                    return;
+                }
+                if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
+                    $this->abort('invalid-interpolation', $j, '{{ }} inside raw text');
+                    return;
+                }
+            }
+            if ($endTagStart > $contentStart) {
+                $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $endTagStart,
+                    'parts' => [['kind' => 'raw', 'start' => $contentStart, 'end' => $endTagStart]]];
+            }
+        } else {
+            // Text-only: markup inside is an error; {{ }} is allowed.
+            $j = $contentStart;
+            $rawStart = $contentStart;
+            $parts = [];
+            while ($j < $endTagStart) {
+                if ($this->markupStart($j)) {
+                    $this->abort('syntax-error', $j, 'markup inside a text-only element');
+                    return;
+                }
+                if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
+                    if ($j > $rawStart) {
+                        $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $j];
+                    }
+                    [$tok, $next, $ok] = $this->scanInterp($j, $endTagStart, null);
+                    if (!$ok) {
+                        $this->aborted = true;
+                        return;
+                    }
+                    $parts[] = $tok;
+                    $j = $next;
+                    $rawStart = $next;
+                    continue;
+                }
+                $j++;
+            }
+            if ($rawStart < $endTagStart) {
+                $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $endTagStart];
+            }
+            if ($parts !== []) {
+                $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $endTagStart, 'parts' => $parts];
+            }
+        }
+        $this->i = $endTagStart;
+        $this->endTag();
+    }
+
+    /** First </name (ASCII case-insensitive) followed by whitespace, / or >. */
+    private function findSpecialEnd(string $lname, int $from): int
+    {
+        for ($j = $from; $j + 1 < $this->n; $j++) {
+            if ($this->s[$j] !== '<' || $this->s[$j + 1] !== '/') {
+                continue;
+            }
+            $k = $j + 2;
+            $nameStart = $k;
+            while ($k < $this->n && !self::ws($this->s[$k]) && $this->s[$k] !== '/' && $this->s[$k] !== '>') {
+                $k++;
+            }
+            if ($k >= $this->n) {
+                continue;
+            }
+            $name = strtolower(substr($this->s, $nameStart, $k - $nameStart));
+            if ($name === $lname) {
+                return $j;
+            }
+        }
+        return -1;
+    }
+}
+
+/** Internal: unwinds start-tag parsing after a recorded syntax error. */
+final class TagAbort extends \Exception
+{
+}

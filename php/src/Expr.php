@@ -1,0 +1,535 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ztml;
+
+/**
+ * Expressions (§5.4): a lexer over the decoded interpolation characters and a
+ * recursive-descent parser, one method per grammar rule. The parser records
+ * compile errors with their original-template offsets (so §3 can report the
+ * earliest) and checks declarations, filter names and arity as it goes.
+ *
+ * AST nodes are arrays with a 'kind' and an 'off' (original byte offset).
+ */
+final class Expr
+{
+    private array $tokens;
+    private int $pos = 0;
+    /** @var list<array{code: string, offset: int, message: string}> */
+    private array $errors = [];
+
+    /**
+     * @param list<string> $chars decoded code points
+     * @param list<int> $offsets original byte offset of each code point
+     * @param int $exprEnd original offset just past the expression text
+     * @param ?array $props ['names' => list<string>, 'offset' => int]
+     */
+    public function __construct(
+        private readonly array $chars,
+        private readonly array $offsets,
+        private readonly int $exprEnd,
+        private readonly ?array $props,
+    ) {
+        $this->tokens = $this->lex();
+    }
+
+    /** @return array{node: array, errors: list<array>, startOff: int} */
+    public function parse(): array
+    {
+        $startOff = $this->tokens[0]['off'];
+        try {
+            $node = $this->parsePipe();
+            if ($this->peek()['kind'] !== 'eof') {
+                $this->syntax($this->peek()['off'], 'unexpected token after expression');
+            }
+        } catch (ParseAbort) {
+            $node = ['kind' => 'poison', 'off' => $this->exprEnd];
+        }
+        return ['node' => $node, 'errors' => $this->errors, 'startOff' => $startOff];
+    }
+
+    private function syntax(int $off, string $message): never
+    {
+        $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => $message];
+        throw new ParseAbort();
+    }
+
+    private function note(string $code, int $off, string $message): void
+    {
+        $this->errors[] = ['code' => $code, 'offset' => $off, 'message' => $message];
+    }
+
+    // ---- Lexer ------------------------------------------------------------
+
+    private function lex(): array
+    {
+        $tokens = [];
+        $n = count($this->chars);
+        $i = 0;
+        while ($i < $n) {
+            $c = $this->chars[$i];
+            $off = $this->offsets[$i];
+            if ($c === ' ' || $c === "\t" || $c === "\r" || $c === "\n") {
+                $i++;
+                continue;
+            }
+            if ($c === '"' || $c === "'") {
+                [$tok, $i] = $this->lexString($i);
+                $tokens[] = $tok;
+                continue;
+            }
+            if (($c >= '0' && $c <= '9') || $c === '-') {
+                [$tok, $i] = $this->lexNumber($i);
+                $tokens[] = $tok;
+                continue;
+            }
+            if (self::identStart($c)) {
+                $j = $i;
+                while ($j < $n && self::identChar($this->chars[$j])) {
+                    $j++;
+                }
+                $tokens[] = ['kind' => 'word', 'value' => implode('', array_slice($this->chars, $i, $j - $i)), 'off' => $off];
+                $i = $j;
+                continue;
+            }
+            // Operators, longest first.
+            $two = $c . ($i + 1 < $n ? $this->chars[$i + 1] : '');
+            if (in_array($two, ['==', '!=', '<=', '>=', '..'], true)) {
+                $tokens[] = ['kind' => $two, 'value' => $two, 'off' => $off];
+                $i += 2;
+                continue;
+            }
+            if (in_array($c, ['<', '>', '.', '[', ']', '(', ')', '{', '}', ':', ',', '|', '?'], true)) {
+                $tokens[] = ['kind' => $c, 'value' => $c, 'off' => $off];
+                $i++;
+                continue;
+            }
+            $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'unexpected character in expression'];
+            $tokens[] = ['kind' => 'bad', 'value' => $c, 'off' => $off];
+            $i++;
+        }
+        $tokens[] = ['kind' => 'eof', 'value' => '', 'off' => $this->exprEnd];
+        return $tokens;
+    }
+
+    private static function identStart(string $c): bool
+    {
+        return ($c >= 'A' && $c <= 'Z') || ($c >= 'a' && $c <= 'z') || $c === '_';
+    }
+
+    private static function identChar(string $c): bool
+    {
+        return self::identStart($c) || ($c >= '0' && $c <= '9');
+    }
+
+    /** @return array{0: array, 1: int} */
+    private function lexString(int $start): array
+    {
+        $n = count($this->chars);
+        $quote = $this->chars[$start];
+        $off = $this->offsets[$start];
+        $i = $start + 1;
+        $value = '';
+        $bad = false;
+        while ($i < $n) {
+            $c = $this->chars[$i];
+            if ($c === $quote) {
+                $i++;
+                if ($bad) {
+                    return [['kind' => 'bad', 'value' => '', 'off' => $off], $i];
+                }
+                return [['kind' => 'string', 'value' => $value, 'off' => $off], $i];
+            }
+            if ($c === "\r" || $c === "\n") {
+                $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'unclosed string (line break)'];
+                $bad = true;
+                $i++;
+                continue;
+            }
+            if ($c === '\\') {
+                $i++;
+                if ($i >= $n) {
+                    $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'unclosed string'];
+                    return [['kind' => 'bad', 'value' => '', 'off' => $off], $i];
+                }
+                $e = $this->chars[$i];
+                $mapped = match ($e) {
+                    '\\' => '\\', '"' => '"', "'" => "'", 'n' => "\n", 'r' => "\r", 't' => "\t",
+                    default => null,
+                };
+                if ($mapped === null) {
+                    $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'invalid string escape \\' . $e];
+                    $bad = true;
+                } else {
+                    $value .= $mapped;
+                }
+                $i++;
+                continue;
+            }
+            $value .= $c;
+            $i++;
+        }
+        $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'unclosed string'];
+        return [['kind' => 'bad', 'value' => '', 'off' => $off], $i];
+    }
+
+    /** @return array{0: array, 1: int} */
+    private function lexNumber(int $start): array
+    {
+        $n = count($this->chars);
+        $off = $this->offsets[$start];
+        $i = $start;
+        $bad = false;
+        if ($this->chars[$i] === '-') {
+            $i++;
+        }
+        $intStart = $i;
+        if ($i >= $n || !self::isDigit($this->chars[$i])) {
+            $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => '"-" not followed by a digit'];
+            return [['kind' => 'bad', 'value' => '', 'off' => $off], $i];
+        }
+        if ($this->chars[$i] === '0') {
+            $i++;
+            if ($i < $n && self::isDigit($this->chars[$i])) {
+                $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'leading zero in number'];
+                $bad = true;
+            }
+        }
+        while ($i < $n && self::isDigit($this->chars[$i])) {
+            $i++;
+        }
+        // Fraction: '.' only belongs to the number when a digit follows.
+        if ($i + 1 < $n && $this->chars[$i] === '.' && self::isDigit($this->chars[$i + 1])) {
+            $i++;
+            while ($i < $n && self::isDigit($this->chars[$i])) {
+                $i++;
+            }
+        }
+        // Exponent.
+        if ($i < $n && ($this->chars[$i] === 'e' || $this->chars[$i] === 'E')) {
+            $i++;
+            if ($i < $n && ($this->chars[$i] === '+' || $this->chars[$i] === '-')) {
+                $i++;
+            }
+            if ($i >= $n || !self::isDigit($this->chars[$i])) {
+                $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'incomplete exponent'];
+                $bad = true;
+            }
+            while ($i < $n && self::isDigit($this->chars[$i])) {
+                $i++;
+            }
+        }
+        $text = implode('', array_slice($this->chars, $start, $i - $start));
+        if (!$bad) {
+            $value = (float) $text;
+            if (!is_finite($value)) {
+                $this->errors[] = ['code' => 'syntax-error', 'offset' => $off, 'message' => 'number overflows a double'];
+                $bad = true;
+            }
+        }
+        if ($bad) {
+            return [['kind' => 'bad', 'value' => '', 'off' => $off], $i];
+        }
+        return [['kind' => 'number', 'value' => (float) $text, 'off' => $off], $i];
+    }
+
+    private static function isDigit(string $c): bool
+    {
+        return $c >= '0' && $c <= '9';
+    }
+
+    // ---- Parser helpers ---------------------------------------------------
+
+    private function peek(): array
+    {
+        return $this->tokens[$this->pos];
+    }
+
+    private function advance(): array
+    {
+        return $this->tokens[$this->pos++];
+    }
+
+    private function isOp(string $kind): bool
+    {
+        return $this->peek()['kind'] === $kind;
+    }
+
+    private function isWord(string $word): bool
+    {
+        $t = $this->peek();
+        return $t['kind'] === 'word' && $t['value'] === $word;
+    }
+
+    private function expect(string $kind): array
+    {
+        $t = $this->peek();
+        if ($t['kind'] !== $kind) {
+            $this->syntax($t['off'], 'expected ' . $kind);
+        }
+        return $this->advance();
+    }
+
+    private function declared(string $name, int $off): bool
+    {
+        if ($this->props === null) {
+            return false;
+        }
+        return $off >= $this->props['offset'] && in_array($name, $this->props['names'], true);
+    }
+
+    // ---- Grammar rules ----------------------------------------------------
+
+    private function parsePipe(): array
+    {
+        $input = $this->parseOr();
+        $filters = [];
+        while ($this->isOp('|')) {
+            $this->advance();
+            $t = $this->peek();
+            if ($t['kind'] !== 'word') {
+                $this->syntax($t['off'], 'expected a filter name');
+            }
+            $name = $t['value'];
+            $nameOff = $t['off'];
+            $this->advance();
+            $args = [];
+            if ($this->isOp(':')) {
+                $this->advance();
+                $args[] = $this->parseNoPipe();
+                while ($this->isOp(',')) {
+                    $this->advance();
+                    $args[] = $this->parseNoPipe();
+                }
+            }
+            if (!Filters::exists($name)) {
+                $this->note('unknown-filter', $nameOff, 'unknown filter: ' . $name);
+            } elseif (!Filters::accepts($name, count($args))) {
+                $this->note('wrong-arity', $nameOff, 'wrong number of arguments for ' . $name);
+            }
+            $filters[] = ['name' => $name, 'args' => $args, 'off' => $nameOff];
+        }
+        if ($filters === []) {
+            return $input;
+        }
+        return ['kind' => 'pipe', 'input' => $input, 'filters' => $filters, 'off' => $input['off']];
+    }
+
+    private function parseNoPipe(): array
+    {
+        return $this->parseOr();
+    }
+
+    private function parseOr(): array
+    {
+        $left = $this->parseAnd();
+        while ($this->isWord('or')) {
+            $off = $this->advance()['off'];
+            $right = $this->parseAnd();
+            $left = ['kind' => 'logic', 'op' => 'or', 'left' => $left, 'right' => $right, 'off' => $off];
+        }
+        return $left;
+    }
+
+    private function parseAnd(): array
+    {
+        $left = $this->parseNot();
+        while ($this->isWord('and')) {
+            $off = $this->advance()['off'];
+            $right = $this->parseNot();
+            $left = ['kind' => 'logic', 'op' => 'and', 'left' => $left, 'right' => $right, 'off' => $off];
+        }
+        return $left;
+    }
+
+    private function parseNot(): array
+    {
+        if ($this->isWord('not')) {
+            $off = $this->advance()['off'];
+            $inner = $this->parseNot();
+            return ['kind' => 'not', 'inner' => $inner, 'off' => $off];
+        }
+        return $this->parseComp();
+    }
+
+    private function parseComp(): array
+    {
+        $left = $this->parseOperand();
+        $t = $this->peek();
+        $op = $t['kind'];
+        if (!in_array($op, ['==', '!=', '<', '<=', '>', '>='], true) && !$this->isWord('contains')) {
+            if ($left['kind'] === 'empty') {
+                $this->syntax($left['off'], 'empty is only allowed with == or !=');
+            }
+            return $left;
+        }
+        $opOff = $t['off'];
+        $this->advance();
+        $right = $this->parseOperand();
+        if (($left['kind'] === 'empty' || $right['kind'] === 'empty') && !in_array($op, ['==', '!='], true)) {
+            $emptyOff = $left['kind'] === 'empty' ? $left['off'] : $right['off'];
+            $this->syntax($emptyOff, 'empty is only allowed with == or !=');
+        }
+        return ['kind' => 'cmp', 'op' => $op === 'word' ? 'contains' : $op,
+            'left' => $left, 'right' => $right, 'off' => $opOff];
+    }
+
+    private function parseOperand(): array
+    {
+        if ($this->isWord('empty')) {
+            return ['kind' => 'empty', 'off' => $this->advance()['off']];
+        }
+        return $this->parsePostfix();
+    }
+
+    private function parsePostfix(): array
+    {
+        $headOff = $this->peek()['off'];
+        $primary = $this->parsePrimary();
+        $primaryOptional = false;
+        if ($this->isOp('?')) {
+            $this->advance();
+            $primaryOptional = true;
+        }
+        $steps = [];
+        while (true) {
+            if ($this->isOp('.')) {
+                $this->advance();
+                $t = $this->peek();
+                if ($t['kind'] !== 'word') {
+                    $this->syntax($t['off'], 'expected a property name after "."');
+                }
+                $key = $t['value'];
+                $off = $t['off'];
+                $this->advance();
+                $optional = false;
+                if ($this->isOp('?')) {
+                    $this->advance();
+                    $optional = true;
+                }
+                $steps[] = ['op' => 'dot', 'key' => $key, 'optional' => $optional, 'off' => $off];
+            } elseif ($this->isOp('[')) {
+                $off = $this->advance()['off'];
+                $keyExpr = $this->parsePipe();
+                $this->expect(']');
+                $optional = false;
+                if ($this->isOp('?')) {
+                    $this->advance();
+                    $optional = true;
+                }
+                $steps[] = ['op' => 'index', 'key' => $keyExpr, 'optional' => $optional, 'off' => $off];
+            } else {
+                break;
+            }
+        }
+        if ($steps === [] && !$primaryOptional) {
+            return $primary;
+        }
+        return ['kind' => 'postfix', 'primary' => $primary, 'primaryOptional' => $primaryOptional,
+            'steps' => $steps, 'head' => $headOff, 'off' => $headOff];
+    }
+
+    private function parsePrimary(): array
+    {
+        $t = $this->peek();
+        $off = $t['off'];
+        switch ($t['kind']) {
+            case 'word':
+                $w = $t['value'];
+                if ($w === 'nil' || $w === 'true' || $w === 'false') {
+                    $this->advance();
+                    return ['kind' => 'lit', 'value' => $w === 'nil' ? null : ($w === 'true'), 'off' => $off];
+                }
+                if (Scanner::reserved($w)) {
+                    $this->syntax($off, 'unexpected keyword ' . $w);
+                }
+                $this->advance();
+                if (!$this->declared($w, $off)) {
+                    $this->note('undeclared-variable', $off, 'undeclared variable: ' . $w);
+                }
+                return ['kind' => 'var', 'name' => $w, 'off' => $off];
+            case 'number':
+                $this->advance();
+                return ['kind' => 'lit', 'value' => $t['value'], 'off' => $off];
+            case 'string':
+                $this->advance();
+                return ['kind' => 'lit', 'value' => $t['value'], 'off' => $off];
+            case '[':
+                return $this->parseList();
+            case '{':
+                return $this->parseMap();
+            case '(':
+                $this->advance();
+                $inner = $this->parsePipe();
+                if ($this->isOp('..')) {
+                    $rangeOff = $this->advance()['off'];
+                    $end = $this->parsePipe();
+                    $this->expect(')');
+                    return ['kind' => 'range', 'start' => $inner, 'end' => $end, 'off' => $rangeOff, 'head' => $off];
+                }
+                $this->expect(')');
+                return ['kind' => 'group', 'inner' => $inner, 'off' => $off];
+            default:
+                $this->syntax($off, 'expected an expression');
+        }
+    }
+
+    private function parseList(): array
+    {
+        $off = $this->expect('[')['off'];
+        $items = [];
+        if (!$this->isOp(']')) {
+            $items[] = $this->parseNoPipe();
+            while ($this->isOp(',')) {
+                $this->advance();
+                if ($this->isOp(']')) {
+                    break;
+                }
+                $items[] = $this->parseNoPipe();
+            }
+        }
+        $this->expect(']');
+        return ['kind' => 'list', 'items' => $items, 'off' => $off];
+    }
+
+    private function parseMap(): array
+    {
+        $off = $this->expect('{')['off'];
+        $entries = [];
+        if (!$this->isOp('}')) {
+            $entries[] = $this->parseMapEntry();
+            while ($this->isOp(',')) {
+                $this->advance();
+                if ($this->isOp('}')) {
+                    break;
+                }
+                $entries[] = $this->parseMapEntry();
+            }
+        }
+        $this->expect('}');
+        return ['kind' => 'map', 'entries' => $entries, 'off' => $off];
+    }
+
+    private function parseMapEntry(): array
+    {
+        $t = $this->peek();
+        if ($t['kind'] === 'word') {
+            $key = $t['value'];
+            $this->advance();
+        } elseif ($t['kind'] === 'string') {
+            $key = $t['value'];
+            $this->advance();
+        } else {
+            $this->syntax($t['off'], 'expected a map key');
+        }
+        $this->expect(':');
+        $value = $this->parseNoPipe();
+        return [$key, $value];
+    }
+}
+
+/** Internal: unwinds the parser after a recorded syntax error. */
+final class ParseAbort extends \Exception
+{
+}
