@@ -20,6 +20,7 @@ final class TreeBuilder
     private array $removed = [];
     private array $propsDecls;
     private int $n;
+    private int $len;
     private string $s;
     /** @var array<int, bool> per start-token: innermost svg/math context */
     private array $svgCtx = [];
@@ -37,6 +38,7 @@ final class TreeBuilder
     ) {
         $this->n = count($tokens);
         $this->s = $src->text;
+        $this->len = strlen($this->s);
         $this->propsDecls = $props === null ? [] : [['names' => $props['names'], 'from' => $props['offset']]];
         foreach ($tokens as $t) {
             if ($t['kind'] === 'comment' && $t['statement']) {
@@ -204,6 +206,27 @@ final class TreeBuilder
         // A '/' only self-closes in svg/math context (§5.2); elsewhere the
         // element stays open and needs a matching end tag inside a directive.
         $noContent = $t['void'] || $selfCloseEff;
+
+        // data-zt-html: only whitespace may stand between start and end tag.
+        // Checked on the raw bytes before children are parsed, so a tag that
+        // breaks off later can't hide an earlier content error (§3; review F3).
+        $htmlDir = null;
+        foreach ($dirs as $d) {
+            if ($d['kind'] === 'html') {
+                $htmlDir = $d;
+                break;
+            }
+        }
+        if ($htmlDir !== null && !$noContent) {
+            $j = $t['end'];
+            while ($j < $this->len && Scanner::ws($this->s[$j])) {
+                $j++;
+            }
+            if ($j < $this->len && !$this->isMatchingEndTag($j, $lname)) {
+                $this->err('syntax-error', $j, 'data-zt-html content must be whitespace');
+            }
+        }
+
         $children = [];
         $endTag = null;
         if (!$noContent) {
@@ -214,23 +237,6 @@ final class TreeBuilder
                 && strtolower($this->tokens[$pos]['name']) === $lname) {
                 $endTag = $this->tokens[$pos];
                 $pos++;
-            }
-        }
-
-        // data-zt-html: only whitespace may stand between start and end tag.
-        $htmlDir = null;
-        foreach ($dirs as $d) {
-            if ($d['kind'] === 'html') {
-                $htmlDir = $d;
-                break;
-            }
-        }
-        if ($htmlDir !== null && $endTag !== null) {
-            for ($j = $t['end']; $j < $endTag['start']; $j++) {
-                if (!Scanner::ws($this->s[$j])) {
-                    $this->err('syntax-error', $j, 'data-zt-html content must be whitespace');
-                    break;
-                }
             }
         }
 
@@ -247,6 +253,23 @@ final class TreeBuilder
         $this->parseStartInterps($t, $innerDecls);
         return $this->buildElementNode($t, $dirs, $isDirective, $isTemplate,
             $children, $endTag, $innerDecls, $forDir, $htmlDir);
+    }
+
+    /** Whether the raw bytes at $j start the end tag </$lname (ws, / or > after). */
+    private function isMatchingEndTag(int $j, string $lname): bool
+    {
+        if ($j + 1 >= $this->len || $this->s[$j] !== '<' || $this->s[$j + 1] !== '/') {
+            return false;
+        }
+        $k = $j + 2;
+        $nameStart = $k;
+        while ($k < $this->len && !Scanner::ws($this->s[$k]) && $this->s[$k] !== '/' && $this->s[$k] !== '>') {
+            $k++;
+        }
+        if ($k >= $this->len) {
+            return false;
+        }
+        return strtolower(substr($this->s, $nameStart, $k - $nameStart)) === $lname;
     }
 
     /** Whether a start tag self-closes in its context (§5.2). */

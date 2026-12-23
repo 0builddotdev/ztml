@@ -22,7 +22,23 @@ final class Compiler
 
         $errors = array_merge($res['errors'], $tree['errors']);
         if ($errors !== []) {
-            usort($errors, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
+            usort($errors, static function (array $a, array $b): int {
+                $c = $a['offset'] <=> $b['offset'];
+                if ($c !== 0) {
+                    return $c;
+                }
+                // At one {{ the place/safety check (invalid-interpolation) is
+                // decided before the content is parsed or whether it is closed,
+                // so it wins over a syntax-error at the same position (§6.3,
+                // §8.5; review A2/F2).
+                if ($a['code'] === 'invalid-interpolation' && $b['code'] === 'syntax-error') {
+                    return -1;
+                }
+                if ($b['code'] === 'invalid-interpolation' && $a['code'] === 'syntax-error') {
+                    return 1;
+                }
+                return 0;
+            });
             $first = $errors[0];
             throw $src->error($first['code'], $first['offset'], $first['message']);
         }

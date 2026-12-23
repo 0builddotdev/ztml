@@ -139,8 +139,8 @@ final class Scanner
                 [$tok, $next, $ok] = $this->scanInterp($j, $end, $attrName);
                 if (!$ok) {
                     $this->aborted = true;
-                    if ($rawStart < $end) {
-                        $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $end];
+                    if ($tok !== null) {
+                        $parts[] = $tok; // parse it so an earlier inner error is reported (§3)
                     }
                     $this->emitText($parts, $start, $end, true, true);
                     return $parts;
@@ -220,7 +220,7 @@ final class Scanner
                 $prevBrace = false;
                 if ($c === "\r" || $c === "\n") {
                     $this->err('syntax-error', $strStart, 'unclosed string (line break)');
-                    return [null, $regionEnd, false];
+                    return [$this->unclosedInterp($open, $regionEnd, $attrName, $chars, $offs), $regionEnd, false];
                 }
                 if ($escaped) {
                     $escaped = false;
@@ -266,7 +266,22 @@ final class Scanner
         } else {
             $this->err('syntax-error', $open, 'unclosed interpolation');
         }
-        return [null, $regionEnd, false];
+        return [$this->unclosedInterp($open, $regionEnd, $attrName, $chars, $offs), $regionEnd, false];
+    }
+
+    /**
+     * A partial token for an unclosed interpolation/string. It carries the
+     * characters decoded so far so the expression is still parsed and any
+     * earlier error inside it is reported (§3), and so the place of the {{ is
+     * checked even though it is unclosed (§6.3, §8.5; review F2/A1/A2).
+     */
+    private function unclosedInterp(int $open, int $regionEnd, ?string $attrName, array $chars, array $offs): array
+    {
+        return [
+            'kind' => 'interp', 'start' => $open, 'end' => $regionEnd,
+            'chars' => $chars, 'offsets' => $offs,
+            'exprEnd' => $regionEnd, 'attrName' => $attrName, 'unclosed' => true,
+        ];
     }
 
     // ---- Comments and declarations ---------------------------------------
@@ -628,6 +643,7 @@ final class Scanner
                 $valueStart = -1;
                 $valueEnd = -1;
                 $quote = '';
+                $collectValue = null;
                 if ($this->i < $this->n && $this->s[$this->i] === '=') {
                     $hasEquals = true;
                     $equalsOff = $this->i;
@@ -655,9 +671,8 @@ final class Scanner
                         $this->i++;
                         // Directive values are expressions, not interpolation
                         // hosts (§5.2); their {{ }} check is in Directives.
-                        if (!str_starts_with(strtolower($aName), 'data-zt-')
-                            && !$this->collectValueInterps($valueStart, $valueEnd, $aName, $interps)) {
-                            throw new TagAbort();
+                        if (!str_starts_with(strtolower($aName), 'data-zt-')) {
+                            $collectValue = [$valueStart, $valueEnd, $aName];
                         }
                     } else {
                         $valueStart = $this->i;
@@ -681,6 +696,12 @@ final class Scanner
                     'valueStart' => $valueStart, 'valueEnd' => $valueEnd,
                     'quote' => $quote,
                 ];
+                // Collect after the attribute is recorded, so a broken value
+                // still leaves its metadata for the §8 checks (review F2/A2).
+                if ($collectValue !== null
+                    && !$this->collectValueInterps($collectValue[0], $collectValue[1], $collectValue[2], $interps)) {
+                    throw new TagAbort();
+                }
             }
             $readable = true;
         } catch (TagAbort) {
@@ -737,6 +758,9 @@ final class Scanner
                 [$tok, $next, $ok] = $this->scanInterp($j, $end, $attrName);
                 if (!$ok) {
                     $this->aborted = true;
+                    if ($tok !== null) {
+                        $interps[] = $tok; // keep it so its place is checked (§6.3, §8.5)
+                    }
                     return false;
                 }
                 $interps[] = $tok;
@@ -790,6 +814,12 @@ final class Scanner
                     [$tok, $next, $ok] = $this->scanInterp($j, $endTagStart, null);
                     if (!$ok) {
                         $this->aborted = true;
+                        if ($tok !== null) {
+                            $parts[] = $tok;
+                        }
+                        if ($parts !== []) {
+                            $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $endTagStart, 'parts' => $parts];
+                        }
                         return;
                     }
                     $parts[] = $tok;

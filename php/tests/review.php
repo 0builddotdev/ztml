@@ -70,6 +70,16 @@ checkCase('F1 <!-- inside a string stays allowed', '<b onclick="f(\'<!--\', {{ 1
 checkCase('F1 <!-- inside a comment stays allowed', '<b onclick="/* <!-- */ {{ 1 | json }}">x</b>',
     $empty, 'strict', '<b onclick="/* <!-- */ 1">x</b>', null);
 
+// ---- F2. Place of a {{ checked before its content (§8.5, A2) --------------
+
+checkCase('F2 unclosed after /', '<b onclick="/{{ 1">x</b>',
+    $empty, 'strict', null, 'invalid-interpolation 1:14');
+
+// ---- F3. data-zt-html content error in a file that breaks off (§3, A1) ----
+
+checkCase('F3 html content before broken tag', '<b data-zt-html="nil">t<i',
+    $empty, 'strict', null, 'syntax-error 1:23');
+
 // ---- E1. Units next to {{ }} (§5.2 Whitespace) -----------------------------
 
 checkCase('E1a newline after element', "<b data-zt-if=\"true\">x</b>\n{{ 1 }}\n",
