@@ -155,7 +155,7 @@ These rules hold for every host:
 
 | Host | Mapping |
 |---|---|
-| Go | Struct → map: exported fields in field order, named by the `zt` tag, else the `json` tag, else the field. Options such as `omitempty` have no effect, and `-` leaves the field out. Fields of embedded structs are included as in `encoding/json`, and are `nil` if the embedded pointer is. Slice or array → list; a nil slice is `[]`. Go map → map with sorted keys; a nil map is `{}`. `time.Time` → date with a time. Other types with `MarshalJSON` or `MarshalText` → its result. Nil pointer or interface → `nil`. `[]byte` is an error. |
+| Go | Struct → map: exported fields in field order, named by the `zt` tag, else the `json` tag, else the field. Options such as `omitempty` have no effect, and `-` leaves the field out. Fields of embedded structs are included as in `encoding/json`, and are `nil` if the embedded pointer is. Slice or array → list; a nil slice is `[]`. Go map → map with sorted keys; a nil map is `{}`. `time.Time` → date with a time. Other types with `MarshalJSON` or `MarshalText` → its result, also if the method needs a pointer. A struct that only has it from an embedded type is an error, unless that is its only field. Nil pointer or interface → `nil`. `[]byte` is an error. |
 | PHP | Array for which `array_is_list` is true → list; any other array → map. `DateTimeInterface` → date with a time. `JsonSerializable` → its result. Backed enum → its value; any other enum is an error. Other `Traversable` is an error. Other object → map of its public properties; without any, it is an error unless it is a `stdClass`. A typed public property without a value is an error. If a value fits several of these, the first one in this list counts. |
 | JS/TS | Plain objects, arrays and primitives map directly. `Date` → date with a time, in UTC. `undefined` → `nil`. Other object with `toJSON` → its result. |
 
@@ -388,9 +388,11 @@ not. Any other attribute name that starts with `data-zt-` is an
   `/` before `>` on a void start tag is allowed.
 - **Self-closing tags in `<svg>` and `<math>`:** a start tag with `/` directly
   before `>` (outside an attribute value) closes itself, and has no content or
-  end tag, if it is `svg` or `math`, or if the innermost open `svg`, `math` or
-  `foreignObject` around it is `svg` or `math`. This never applies to `template`,
-  `foreignObject` and the special elements of §6.2.
+  end tag, if it is `svg` or `math`, or if it is in SVG or MathML. This never applies to
+  `template`, `foreignObject` and the special elements of §6.2.
+- **In SVG or MathML:** an element is in SVG or MathML if the innermost open `svg`, `math`
+  or `foreignObject` around it is `svg` or `math`. A `foreignObject` only counts here if
+  the innermost open `svg` or `math` around it is `svg`: in `math`, browsers don't know it.
 - **Open elements:** an element is open from its start tag to its end tag.
   Outside directive elements, where tags don't have to match, an end tag closes
   the innermost open element with its name and everything opened inside that
@@ -1271,9 +1273,8 @@ error.
 #### Where they are allowed
 
 Markup that moves to another place must mean the same there. So `data-zt-push` and
-`data-zt-stack` are an `invalid-directive` error inside an open `noscript` element, and if
-the innermost open `svg`, `math` or `foreignObject` around them is `svg` or `math` (§5.2,
-§6.2). As with `data-zt-render`, this looks only at the file itself. Don't render a file
+`data-zt-stack` are an `invalid-directive` error inside an open `noscript` element, and in
+SVG or MathML (§5.2, §6.2). As with `data-zt-render`, this looks only at the file itself. Don't render a file
 with a stack inside one of these elements.
 
 #### Stacks that aren't in the output
@@ -1370,14 +1371,13 @@ at the file itself and its open elements (§5.2).
 
 - **In `<noscript>`:** with JavaScript on, its content is raw text until the first
   `</noscript`. So inside an open `noscript` element, `</noscript` followed by whitespace,
-  `/` or `>` is a `syntax-error` at its `<` if it stands in an attribute value, in the
+  `/` or `>` is a `syntax-error` at its `<` if it stands in the
   content of a special element, or in a comment or declaration. Letter case doesn't
-  matter. This applies to the text as it is written, also inside `{{ }}`. It doesn't apply
-  to statement comments, or to the values of directives. What `data-zt-html` outputs isn't
+  matter. In an attribute value there, any `<` outside `{{ }}` is a `syntax-error`,
+  because a printed value could complete the end tag: `title="</{{ x }}"`. Write `&lt;`.
+  None of this applies to statement comments, or to the values of directives. What `data-zt-html` outputs isn't
   checked here either: its value has to be trusted.
-- **In `<svg>` and `<math>`:** the raw text elements above aren't special there. So if
-  the innermost open `svg`, `math` or `foreignObject` around one of them is `svg` or
-  `math`, a `<` followed by a letter, `/`, `!` or `?` in its content is a `syntax-error`
+- **In SVG or MathML (§5.2):** the raw text elements above aren't special there. So a `<` followed by a letter, `/`, `!` or `?` in its content is a `syntax-error`
   at that `<`.
 
 ```html

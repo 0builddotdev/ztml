@@ -1,11 +1,13 @@
 package ztml
 
 import (
+	"encoding"
 	"encoding/json"
 	"errors"
 	"math"
 	"math/big"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -41,6 +43,27 @@ type post struct {
 type pointerText struct{ s string }
 
 func (p *pointerText) MarshalText() ([]byte, error) { return []byte("<" + p.s + ">"), nil }
+
+type hidden struct{ s string }
+
+type box struct{ Child any }
+
+type event struct {
+	Title string
+	*time.Time
+}
+
+type day struct{ time.Time }
+
+type small uint8
+
+// override embeds a type with MarshalText, but has its own.
+type override struct {
+	pointerText
+	Name string
+}
+
+func (o override) MarshalText() ([]byte, error) { return []byte(o.Name), nil }
 
 type ownJSON struct{ fail bool }
 
@@ -100,7 +123,16 @@ func TestBind(t *testing.T) {
 		{[]*author{shared, shared}, `[{"name":"Ada","Posts":[]},{"name":"Ada","Posts":[]}]`},
 		{&pointerText{"x"}, `"\u003cx\u003e"`},
 		{[]pointerText{{"x"}}, `["\u003cx\u003e"]`},
+		{pointerText{"x"}, `"\u003cx\u003e"`},
+		{map[string]pointerText{"a": {"x"}}, `{"a":"\u003cx\u003e"}`},
 		{big.NewInt(12), `12`},
+		{*big.NewInt(12), `12`},
+		{override{Name: "me"}, `"me"`},
+		{day{at}, `"2026-12-23T18:30:00+08:00"`},
+		{&day{at}, `"2026-12-23T18:30:00+08:00"`},
+		{map[time.Time]int{at: 1}, `{"2026-12-23T18:30:00+08:00":1}`},
+		{[3]uint8{255, 128, 0}, `[255,128,0]`},
+		{[]small{1, 2}, `[1,2]`},
 		{ownJSON{}, `{"z":1,"a":[null]}`},
 		{json.RawMessage(`[1, "a"]`), `[1,"a"]`},
 		{json.Number("1.50"), `1.5`},
@@ -149,6 +181,10 @@ func TestBindErrors(t *testing.T) {
 	for range 2000 {
 		deep = []any{deep}
 	}
+	boxes := any(1)
+	for range 2000 {
+		boxes = box{boxes}
+	}
 	bad := NewMap()
 	bad.Set("n", make(chan int))
 
@@ -172,7 +208,13 @@ func TestBindErrors(t *testing.T) {
 		{map[string]int{"\xff": 1}, `data.v: has the key "\xff"`},
 		{map[float64]int{1: 1}, "data.v: has keys of type float64"},
 		{[]byte("x"), "data.v: is bytes"},
-		{pointerText{"x"}, "data.v: is a ztml.pointerText, which has no exported fields"},
+		{struct{ sync.Mutex }{}, "which has no exported fields"},
+		{struct{ hidden }{}, "which has no exported fields"},
+		{map[any]int{(*time.Time)(nil): 1}, "data.v: has a nil key"},
+		{map[encoding.TextMarshaler]int{(*pointerText)(nil): 1}, "data.v: has a nil key"},
+		{event{Title: "x"}, "which embeds a type with MarshalJSON"},
+		{event{Title: "x", Time: &time.Time{}}, "which embeds a type with MarshalJSON"},
+		{boxes, "is nested too deeply"},
 		{time.Date(12000, 1, 1, 0, 0, 0, 0, time.UTC), "data.v: is a date in the year 12000"},
 		{ownJSON{fail: true}, "data.v: no luck"},
 		{json.RawMessage(`{"a": }`), "data.v: gives invalid JSON"},

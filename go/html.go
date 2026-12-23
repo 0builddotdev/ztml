@@ -93,6 +93,16 @@ func (s *scanner) add(t token) {
 	s.tokens = append(s.tokens, t)
 }
 
+// inSVG returns whether <svg> is the innermost open <svg> or <math>.
+func (s *scanner) inSVG() bool {
+	for _, e := range slices.Backward(s.open) {
+		if e.tag.name == "svg" || e.tag.name == "math" {
+			return e.tag.name == "svg"
+		}
+	}
+	return false
+}
+
 // noscriptEnd finds the end tag that a browser with JavaScript sees. For it, the
 // inside of a <noscript> is raw text (SPEC §6.2).
 var noscriptEnd = regexp.MustCompile(`(?i)</noscript[\t\n\f\r />]`)
@@ -101,8 +111,7 @@ var noscriptEnd = regexp.MustCompile(`(?i)</noscript[\t\n\f\r />]`)
 // isn't an end tag here. err is another error in that part, or nil. The first of
 // them counts.
 func (c *compiler) checkNoscript(from, to int, err error) error {
-	// The > after an unquoted value counts too: <a title=</noscript>
-	found := noscriptEnd.FindStringIndex(c.src[from:min(to+1, len(c.src))])
+	found := noscriptEnd.FindStringIndex(c.src[from:to])
 	if found == nil || err != nil && err.(*Error).offset <= from+found[0] {
 		return err
 	}
@@ -242,7 +251,9 @@ func (s *scanner) startTag(start int) error {
 	case "svg", "math":
 		inForeign = true
 	case "foreignobject":
-		inForeign = false
+		if s.inSVG() { // in <math> it is an unknown MathML element
+			inForeign = false
+		}
 	}
 	if t.slash >= 0 {
 		if inForeign && t.name != "template" && special == nil {

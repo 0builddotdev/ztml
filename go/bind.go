@@ -68,6 +68,9 @@ func (b *binder) fail(format string, args ...any) error {
 
 // inside converts a part of the value that is being converted.
 func (b *binder) inside(step string, v reflect.Value) (any, error) {
+	if len(b.path) > maxDataDepth {
+		return nil, b.fail("is nested too deeply")
+	}
 	b.path = append(b.path, step)
 	value, err := b.value(v)
 	b.path = b.path[:len(b.path)-1]
@@ -76,6 +79,7 @@ func (b *binder) inside(step string, v reflect.Value) (any, error) {
 
 var (
 	mapType       = reflect.TypeFor[Map]()
+	byteType      = reflect.TypeFor[byte]()
 	timeType      = reflect.TypeFor[time.Time]()
 	numberType    = reflect.TypeFor[json.Number]()
 	jsonMarshaler = reflect.TypeFor[json.Marshaler]()
@@ -139,7 +143,7 @@ func (b *binder) value(v reflect.Value) (any, error) {
 	case reflect.Float64:
 		return b.finite(v.Float())
 	case reflect.Slice, reflect.Array:
-		if v.Type().Elem().Kind() == reflect.Uint8 {
+		if v.Kind() == reflect.Slice && v.Type().Elem() == byteType {
 			return nil, b.fail("is bytes: convert it to a string first")
 		}
 		if v.Kind() == reflect.Array || v.Len() == 0 {
@@ -160,9 +164,6 @@ func (b *binder) once(v reflect.Value, length int, convert func() (any, error)) 
 	if b.open[ref] {
 		return nil, b.fail("contains itself")
 	}
-	if len(b.path) > maxDataDepth || len(b.open) > 2*maxDataDepth {
-		return nil, b.fail("is nested too deeply")
-	}
 	b.open[ref] = true
 	defer delete(b.open, ref)
 	return convert()
@@ -170,12 +171,24 @@ func (b *binder) once(v reflect.Value, length int, convert func() (any, error)) 
 
 // marshaled uses the methods of a type that knows its own JSON or text.
 func (b *binder) marshaled(v reflect.Value) (value any, ok bool, err error) {
-	if v.CanAddr() && v.Kind() != reflect.Pointer && !v.Type().Implements(jsonMarshaler) && !v.Type().Implements(textMarshaler) {
-		v = v.Addr() // the methods can need a pointer
+	if !v.CanInterface() {
+		return nil, false, nil
+	}
+	has := func(t reflect.Type) bool { return t.Implements(jsonMarshaler) || t.Implements(textMarshaler) }
+	if t := v.Type(); v.Kind() != reflect.Pointer && !has(t) && has(reflect.PointerTo(t)) {
+		// The methods need a pointer. A copy works for every value.
+		pointer := reflect.New(t)
+		pointer.Elem().Set(v)
+		v = pointer
+	}
+	if embedded, ok := borrowed(v); ok {
+		if embedded.Type().NumField() == 1 {
+			value, err = b.value(embedded.Field(0))
+			return value, true, err
+		}
+		return nil, true, b.fail("is a %s, which embeds a type with MarshalJSON or MarshalText. That hides its other fields, so give the embedded type a field name", embedded.Type())
 	}
 	switch {
-	case !v.CanInterface():
-		return nil, false, nil
 	case v.Type().Implements(jsonMarshaler):
 		text, err := v.Interface().(json.Marshaler).MarshalJSON()
 		if err != nil {
@@ -198,6 +211,55 @@ func (b *binder) marshaled(v reflect.Value) (value any, ok bool, err error) {
 		return value, true, err
 	}
 	return nil, false, nil
+}
+
+// borrowed returns the struct in v if its MarshalJSON or MarshalText comes from an
+// embedded field. Such a method only knows that field, and panics if it is a nil
+// pointer. Reflection doesn't tell, so this compares the results.
+func borrowed(v reflect.Value) (reflect.Value, bool) {
+	s := v
+	if s.Kind() == reflect.Pointer {
+		s = s.Elem()
+	}
+	if s.Kind() != reflect.Struct {
+		return s, false
+	}
+	for f, field := range s.Fields() {
+		if !f.Anonymous || !field.CanInterface() {
+			continue
+		}
+		if field.Kind() == reflect.Pointer && field.IsNil() {
+			if field.Type().Implements(jsonMarshaler) || field.Type().Implements(textMarshaler) {
+				if _, panicked := marshal(v); panicked {
+					return s, true
+				}
+			}
+			continue
+		}
+		if inner, _ := marshal(field); inner != "" {
+			if outer, _ := marshal(v); outer == inner {
+				return s, true
+			}
+		}
+	}
+	return s, false
+}
+
+// marshal returns the JSON or text that v gives, or "" if it has neither.
+func marshal(v reflect.Value) (text string, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			text, panicked = "", true
+		}
+	}()
+	var out []byte
+	switch value := v.Interface().(type) {
+	case json.Marshaler:
+		out, _ = value.MarshalJSON()
+	case encoding.TextMarshaler:
+		out, _ = value.MarshalText()
+	}
+	return string(out), false
 }
 
 func (b *binder) text(s string) (any, error) {
@@ -303,10 +365,25 @@ func (b *binder) sorted(v reflect.Value) (any, error) {
 }
 
 func (b *binder) key(k reflect.Value) (string, error) {
-	if k.Kind() == reflect.String {
-		return k.String(), nil
+	for k.Kind() == reflect.Interface || k.Kind() == reflect.Pointer && k.Type().Elem() == timeType {
+		if k.IsNil() {
+			return "", b.fail("has a nil key")
+		}
+		k = k.Elem()
 	}
-	if text, ok := k.Interface().(encoding.TextMarshaler); ok && (k.Kind() != reflect.Pointer || !k.IsNil()) {
+	switch {
+	case k.Kind() == reflect.String:
+		return k.String(), nil
+	case k.Kind() == reflect.Pointer && k.IsNil():
+		return "", b.fail("has a nil key")
+	case k.Type() == timeType:
+		key, err := b.time(k.Interface().(time.Time))
+		if err != nil {
+			return "", err
+		}
+		return key.(string), nil
+	}
+	if text, ok := k.Interface().(encoding.TextMarshaler); ok {
 		key, err := text.MarshalText()
 		if err != nil {
 			return "", b.fail("has a key with an error: %v", err)
@@ -321,7 +398,7 @@ func (b *binder) key(k reflect.Value) (string, error) {
 
 func (b *binder) structure(v reflect.Value) (any, error) {
 	fields := structFields(v.Type())
-	if len(fields) == 0 && v.NumField() > 0 && !hasExported(v.Type()) {
+	if len(fields) == 0 && v.NumField() > 0 {
 		return nil, b.fail("is a %s, which has no exported fields", v.Type())
 	}
 	m := NewMap()
@@ -333,15 +410,6 @@ func (b *binder) structure(v reflect.Value) (any, error) {
 		}
 	}
 	return m, nil
-}
-
-func hasExported(t reflect.Type) bool {
-	for f := range t.Fields() {
-		if f.IsExported() || f.Anonymous {
-			return true
-		}
-	}
-	return false
 }
 
 // ---- Fields of a struct

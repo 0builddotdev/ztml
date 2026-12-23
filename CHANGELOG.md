@@ -50,8 +50,8 @@ Settled:
 Fixed for security. Both need unusual markup in the template itself, and are now a
 `syntax-error` (§6.2):
 
-- `</noscript` inside an attribute, comment, `style` or `script` of a `<noscript>`. A
-  browser ends the element there, so a printed value after it could run as JavaScript:
+- `</noscript` inside a comment, `style` or `script` of a `<noscript>`, and any `<` in an
+  attribute value there. A browser ends the element there, so a printed value after it could run as JavaScript:
   `noscript/*`
 - Markup inside a `style`, `script` or other raw text element of an `<svg>` or `<math>`,
   which a browser reads as real tags: `html/svg-*`, `html/math-*`

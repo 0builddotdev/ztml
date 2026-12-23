@@ -42,19 +42,11 @@ func (c *compiler) attributes(t token) error {
 		if err := c.checkName(a); err != nil {
 			return err
 		}
-		if c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
-			if t.noscript {
-				if err := c.checkNoscript(a.valueStart, a.valueEnd, nil); err != nil {
-					return err
-				}
-			}
+		if !t.noscript && c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
 			continue
 		}
 		c.copyTo(a.valueStart)
-		value, err := c.attributeValue(t.tag.name, a)
-		if t.noscript {
-			err = c.checkNoscript(a.valueStart, a.valueEnd, err)
-		}
+		value, err := c.attributeValue(t.tag.name, a, t.noscript)
 		if err != nil {
 			return err
 		}
@@ -108,10 +100,7 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 			if e.name == "template" {
 				return nil, c.fail(a.start, SyntaxError, "a <template> with directives can't have other attributes")
 			}
-			value, err := c.attributeValue(e.name, a)
-			if c.tokens[e.first].noscript {
-				err = c.checkNoscript(a.valueStart, a.valueEnd, err)
-			}
+			value, err := c.attributeValue(e.name, a, c.tokens[e.first].noscript)
 			if err != nil {
 				return nil, err
 			}
