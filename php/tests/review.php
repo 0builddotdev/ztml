@@ -261,6 +261,19 @@ checkCase('H3 closed without json still invalid', '<b onclick="{{ 1 }}">x</b>',
 checkCase('H3 closed with json is fine', '<b onclick="{{ 1 | json }}">x</b>',
     $empty, 'strict', '<b onclick="1">x</b>', null);
 
+// ---- H4. Wrong arity is checked only once all arguments parse (§5.4) --------
+
+checkCase('H4 decode error in argument beats wrong-arity', "{{ 1 | minus: 1, '&p;' }}",
+    $empty, 'strict', null, 'syntax-error 1:18');
+checkCase('H4 decode error in argument beats unknown-filter', "{{ 1 | nope: 1, '&p;' }}",
+    $empty, 'strict', null, 'syntax-error 1:17');
+checkCase('H4 earlier filter arity still wins over later decode', "{{ 1 | minus: 1, 2 | upcase: '&p;' }}",
+    $empty, 'strict', null, 'wrong-arity 1:8');
+checkCase('H4 normal wrong-arity still reported', '{{ 1 | minus: 1, 2 }}',
+    $empty, 'strict', null, 'wrong-arity 1:8');
+checkCase('H4 normal unknown-filter still reported', '{{ 1 | nope }}',
+    $empty, 'strict', null, 'unknown-filter 1:8');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

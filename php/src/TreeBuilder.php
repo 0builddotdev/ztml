@@ -104,7 +104,8 @@ final class TreeBuilder
             return ['kind' => 'interp', 'node' => $interp['node'], 'off' => $interp['off'],
                 'attrName' => $interp['attrName']];
         }
-        $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls);
+        $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
+            $interp['decodeErrorOff'] ?? -1);
         $r = $expr->parse();
         foreach ($r['errors'] as $e) {
             $this->errors[] = $e;
@@ -117,7 +118,8 @@ final class TreeBuilder
     private function parseStartInterps(array &$t, array $decls): void
     {
         foreach ($t['interps'] as &$interp) {
-            $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls);
+            $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
+                $interp['decodeErrorOff'] ?? -1);
             $r = $expr->parse();
             $syntaxError = false;
             foreach ($r['errors'] as $e) {

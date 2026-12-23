@@ -26,12 +26,17 @@ final class Expr
      * @param list<array{names: list<string>, from: int}> $decls declaration
      *     groups: a name is declared at an offset when some group lists it and
      *     the offset is at or after that group's `from` (§5.2 scope, §5.3).
+     * @param int $decodeErrorOff offset of the first decode error already found
+     *     in the interpolation (e.g. an unsupported reference), or -1. A filter
+     *     whose arguments contain that error does not report its name/arity note,
+     *     so the earlier argument error is reported (§5.4; review H4).
      */
     public function __construct(
         private readonly array $chars,
         private readonly array $offsets,
         private readonly int $exprEnd,
         private readonly array $decls,
+        private readonly int $decodeErrorOff = -1,
     ) {
         $this->tokens = $this->lex();
     }
@@ -372,18 +377,30 @@ final class Expr
             $nameOff = $t['off'];
             $this->advance();
             $args = [];
+            $argStartOff = -1;
             if ($this->isOp(':')) {
                 $this->advance();
+                $argStartOff = $this->peek()['off'];
                 $args[] = $this->parseNoPipe();
                 while ($this->isOp(',')) {
                     $this->advance();
                     $args[] = $this->parseNoPipe();
                 }
             }
-            if (!Filters::exists($name)) {
-                $this->note('unknown-filter', $nameOff, 'unknown filter: ' . $name);
-            } elseif (!Filters::accepts($name, count($args))) {
-                $this->note('wrong-arity', $nameOff, 'wrong number of arguments for ' . $name);
+            // The filter name and arity are checked only once all arguments have
+            // been parsed. If a decode error lies inside this filter's arguments,
+            // that argument error is reported instead of the name/arity note
+            // (§5.4; review H4/H5). A decode error elsewhere (input, or another
+            // filter's arguments) does not suppress this filter's note.
+            $argEndOff = $this->peek()['off'];
+            $argDecodeError = $argStartOff >= 0
+                && $this->decodeErrorOff >= $argStartOff && $this->decodeErrorOff < $argEndOff;
+            if (!$argDecodeError) {
+                if (!Filters::exists($name)) {
+                    $this->note('unknown-filter', $nameOff, 'unknown filter: ' . $name);
+                } elseif (!Filters::accepts($name, count($args))) {
+                    $this->note('wrong-arity', $nameOff, 'wrong number of arguments for ' . $name);
+                }
             }
             $filters[] = ['name' => $name, 'args' => $args, 'off' => $nameOff];
         }

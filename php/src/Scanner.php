@@ -218,10 +218,15 @@ final class Scanner
         $strStart = 0;
         $escaped = false;
         $prevBrace = false;
+        $decodeErrorOff = -1;
         while ($i < $regionEnd) {
             [$c, $off, $bad, $i] = References::at($this->s, $i, $regionEnd);
             if ($bad) {
-                $this->err('syntax-error', $inString ? $strStart : $off, 'unsupported character reference');
+                $errOff = $inString ? $strStart : $off;
+                $this->err('syntax-error', $errOff, 'unsupported character reference');
+                if ($decodeErrorOff < 0) {
+                    $decodeErrorOff = $errOff;
+                }
                 $prevBrace = false;
                 if (!$inString) {
                     // Outside a string an unsupported reference is a token that
@@ -268,6 +273,7 @@ final class Scanner
                         'kind' => 'interp', 'start' => $open, 'end' => $i,
                         'chars' => $chars, 'offsets' => $offs,
                         'exprEnd' => $firstBraceOff, 'attrName' => $attrName,
+                        'decodeErrorOff' => $decodeErrorOff,
                     ];
                     return [$tok, $i, true];
                 }

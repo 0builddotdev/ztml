@@ -96,10 +96,12 @@ E1–E7, B1, A1–A4) as a byte/error regression test, plus a few adjacent cases
   unsupported references outside strings; unknown statement name before place.
 - **D** — GAPS.md: G1 settled by C4; A1/A2/A3 recorded as unclear wording.
 
-## Review 2 (`ztml-php-review.md`, commit `7f0e7ee`) — in progress
+## Review 2 (`ztml-php-review.md`, commit `7f0e7ee`)
 
-Applied in the review's order: G1 (security) first, then G2, then H. One commit
-per part, whole suite run after each, every example added to `php/tests/review.php`.
+Applied in the review's order: G1 (security) first, then G2, then H1–H4. One
+commit per part, whole suite run after each, every example added to
+`php/tests/review.php`. H5 is clarified in 0.3.0-draft and is handled after the
+spec merge (step 4), not here.
 
 - **G1** — a `\` before `{{` in an `on*` string no longer hides the interpolation:
   `JsCheck` now detects an interpolation once the lexer reaches *or passes* its
@@ -127,6 +129,13 @@ per part, whole suite run after each, every example added to `php/tests/review.p
 - **H3** — the `on*` `| json` rule needs a complete expression: an unclosed or
   syntactically broken interpolation is a `syntax-error`, not
   `invalid-interpolation` (the place check still applies to it).
+- **H4** — a filter's name/arity note is reported only once all its arguments
+  parse cleanly: the scanner records the first decode-error offset of an
+  interpolation, and a filter whose argument span contains that offset does not
+  report `unknown-filter`/`wrong-arity`, so the argument error wins. A decode
+  error in the input or in another filter's arguments does not suppress this
+  filter's note (an earlier real arity error still wins). Applied to
+  interpolations, directive values and `for` clauses alike.
 
 ### G2 audit: every place PHP could compare/convert a string on its own
 
