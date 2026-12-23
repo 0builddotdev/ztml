@@ -108,6 +108,10 @@ per part, whole suite run after each, every example added to `php/tests/review.p
 - **G2** — strings order by code point, not as numbers: `Renderer::evalCmp` and
   `Filters::sortList` now use `strcmp`, not PHP's `<=>` (which compares two
   numeric strings numerically).
+- **H1** — in `title`/`textarea`, markup ends the text even inside `{{ }}`: the
+  interpolation region is bounded at the next markup start (so `<b` before the
+  `}}` leaves the `{{` unclosed), and aborting on markup now emits the parts
+  collected so far so an earlier interpolation error can win by position.
 
 ### G2 audit: every place PHP could compare/convert a string on its own
 

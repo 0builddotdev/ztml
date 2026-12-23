@@ -220,6 +220,19 @@ checkCase('G2 sort numeric-looking strings', '{{ ["10", "9", "1e1", "010"] | sor
 checkCase('G2 sort by key numeric-looking strings', '{{ [{ k: "10" }, { k: "9" }] | sort: "k" | map: "k" | join }}',
     $empty, 'strict', '10 9', null);
 
+// ---- H1. Markup ends text even inside {{ }} in title/textarea (§6.1, §6.2) --
+
+checkCase('H1 markup inside {{ unclosed', '<title>{{ 1 <b }}</title>',
+    $empty, 'strict', null, 'syntax-error 1:8');
+checkCase('H1 markup inside string unclosed', "<title>{{ '<b>' }}</title>",
+    $empty, 'strict', null, 'syntax-error 1:11');
+checkCase('H1 earlier interp error wins over markup', '<title>{{ y }}<i></title>',
+    $empty, 'strict', null, 'undeclared-variable 1:11');
+checkCase('H1 textarea markup inside {{', '<textarea>{{ 1 <b }}</textarea>',
+    $empty, 'strict', null, 'syntax-error 1:11');
+checkCase('H1 comparison < still works in title', '<title>{{ 1 < 2 }}</title>',
+    $empty, 'strict', '<title>true</title>', null);
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

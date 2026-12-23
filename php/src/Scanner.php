@@ -817,6 +817,14 @@ final class Scanner
             $parts = [];
             while ($j < $endTagStart) {
                 if ($this->markupStart($j)) {
+                    // Emit the parts collected so far so an earlier interpolation
+                    // error is still reported and can win by position (§3; H1).
+                    if ($j > $rawStart) {
+                        $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $j];
+                    }
+                    if ($parts !== []) {
+                        $this->tokens[] = ['kind' => 'text', 'start' => $contentStart, 'end' => $j, 'parts' => $parts];
+                    }
                     $this->abort('syntax-error', $j, 'markup inside a text-only element');
                     return;
                 }
@@ -827,7 +835,17 @@ final class Scanner
                     if ($j > $rawStart) {
                         $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $j];
                     }
-                    [$tok, $next, $ok] = $this->scanInterp($j, $endTagStart, null);
+                    // Markup ends the text even inside {{ }} (§6.1, §6.2; review
+                    // H1): the interpolation region stops at the next markup start,
+                    // so a `<b` before the }} leaves the {{ unclosed.
+                    $regionEnd = $endTagStart;
+                    for ($k = $j; $k < $endTagStart; $k++) {
+                        if ($this->markupStart($k)) {
+                            $regionEnd = $k;
+                            break;
+                        }
+                    }
+                    [$tok, $next, $ok] = $this->scanInterp($j, $regionEnd, null);
                     if (!$ok) {
                         $this->aborted = true;
                         if ($tok !== null) {
