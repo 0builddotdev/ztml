@@ -739,6 +739,8 @@ unparenthesized `|` in a comma list is a `syntax-error` at `|`.
   `identifier` is a `word` that isn't reserved (§5.3). Keyword operators and
   literals (`true`, `false`, `nil`, `empty`, `and`, `or`, `not`, `contains`,
   `in`) match only whole words.
+- **Operators** are read as long as possible: `==` is always one token, also where only
+  `=` or nothing fits, as in `@assign a == 1`.
 - **`$app`** (§4.7) is `$` followed directly by the whole word `app`. Any other
   `$` outside a string is a `syntax-error`.
 - **`number`:** an optional `-` followed by `0` or `[1-9][0-9]*`, an optional
