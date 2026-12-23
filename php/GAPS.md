@@ -228,3 +228,48 @@ engine already does.
 is now stated clearly enough to implement without guessing. The only judgment call
 is #1 (excluding FF), which is a reasonable policy choice now made explicit rather
 than a forced consequence of §6; I note it but do not object.
+
+## HB1. Uninitialized typed public properties (§4.2)
+
+The PHP row says "Other object → map of its public properties; without any, it is
+an error unless it is a `stdClass`." It does not say what a *declared public typed
+property that was never initialized* binds to. `get_object_vars()` omits such a
+property (reading it would throw), so it is invisible to the obvious implementation.
+
+- Reading A: go by `get_object_vars()`. An uninitialized property is simply not
+  there, so it is silently dropped; an object whose only public properties are
+  uninitialized counts as "without any" and is an error.
+- Reading B: a declared public property is still a public property. One with no
+  value can't be converted, so it is an error that says where it is (the spirit of
+  "what can't be converted is an error … it never becomes `nil`, `{}` or text").
+
+Example: host data `new Post()` where `class Post { public string $title; public
+int $views = 0; }` and `$title` was never set, rendered by `{{ post.views }}`.
+Reading A binds `{views: 0}` (title gone); Reading B is a data error at `post.title`.
+
+For now: **Reading B** — an uninitialized public property is a `ZtmlDataError`
+naming its path (`post.title`). It never silently disappears. No conformance case
+covers host objects, so this does not affect the suite.
+
+## HB2. Row precedence: a backed enum that is also JsonSerializable (§4.2)
+
+The PHP row lists `JsonSerializable → its result` *before* `Backed enum → its
+value`. An enum may implement `JsonSerializable`, so both rows can match one value
+and the spec does not say which wins. (The same question arises for a
+`DateTimeInterface` that implements `JsonSerializable`, and for a `Traversable`
+that implements `JsonSerializable` — the word "other" before `Traversable`/`object`
+suggests those rows only apply when no earlier row matched.)
+
+- Reading A: the table is ordered; the first matching row wins, so
+  `jsonSerialize()` is used even for a backed enum.
+- Reading B: "Backed enum → its value" is absolute for enums; the enum row wins
+  over `JsonSerializable`.
+
+Example: `enum E: int implements JsonSerializable { case A = 1; public function
+jsonSerialize(): mixed { return 'custom'; } }` rendered by `{{ e }}`. Reading A
+prints `custom`; Reading B prints `1`.
+
+For now: **Reading A** — rows are tried in table order (DateTimeInterface,
+JsonSerializable, enum, Traversable, other object), so `jsonSerialize()` wins. This
+also makes "other Traversable"/"other object" read naturally as "not matched above".
+No conformance case covers host enums, so this does not affect the suite.

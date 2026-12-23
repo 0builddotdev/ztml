@@ -81,33 +81,49 @@ that fragment/snippet of the entry.
 
 ## Host binding (§4.2, PHP)
 
-`Ztml\Host::bind` converts PHP values to ztml values:
+`Ztml\Host::bind` converts PHP values to ztml values (§4.2). Rows are tried in
+this order:
 
 | PHP | ztml |
 |---|---|
 | `array` with `array_is_list` true | `list` |
 | any other `array` | `map` (keys cast to string, insertion order kept) |
-| `JsonSerializable` | the bound result of `jsonSerialize()` |
-| `DateTimeInterface` | ISO-8601 string (`DateTimeInterface::ATOM`) |
-| other object | `map` of its public properties |
-| `int` | `number` (float) |
+| `DateTimeInterface` | a date with a time: `2026-12-23T18:30:00+08:00` (whole seconds, the value's time zone, `+00:00` for UTC); a year outside 0000–9999 is an error |
+| `JsonSerializable` | the bound result of `jsonSerialize()` (checked like any value) |
+| backed enum | its value (an int value still obeys the integer rule below) |
+| any other enum | error |
+| other `Traversable` (generators, iterators, …) | error |
+| `Closure`, resource | error |
+| other object | `map` of its public properties; with none it is an error unless it is a `stdClass` |
+| `int` | `number` (float); outside ±(2^53 − 1) it is an error, not rounded |
 | `float` | `number`; non-finite rejected |
 | `string` | `string`; invalid UTF-8 rejected |
 | `null`, `bool` | `nil`, `bool` |
 
 Details worth knowing:
 
+- **Errors say where they are.** A value that can't be converted throws
+  `ZtmlDataError` naming its location in the data, e.g. `posts[1].author`
+  (map keys use `.name`, or `["first name"]` when not an identifier; list items
+  use `[0]`; the root is "the top level"). It never becomes `nil`, `{}` or text.
+- **Integers.** An integer outside ±(2^53 − 1) is an error because the nearest
+  double could be another integer (another ID); pass large IDs as strings. In
+  JSON *text* such numbers are rounded (§4.1), not rejected.
 - **Empty containers.** `array_is_list` is true for `[]`, so a *nested* `[]`
   binds to a `list`. At the **top level** `Ztml::render` treats an empty array
   as an empty **map**, so `render($t)` and `render($t, [])` work. `new stdClass`
-  binds to an empty map (its public properties are read). To pass an empty map
-  explicitly to `CompiledTemplate::render`, use `new Ztml\ZtmlMap()`.
+  binds to an empty map. To pass an empty map explicitly to
+  `CompiledTemplate::render`, use `new Ztml\ZtmlMap()`.
 - **Keys.** Array keys and object property names become map keys and are
   checked for valid UTF-8 like string values; an invalid key throws
   `ZtmlDataError`. Integer array keys are cast to string.
+- **Cycles.** Data that contains itself is an error, detected by tracking the
+  current path (objects by identity, arrays by a temporary marker), not by a
+  depth limit alone — with two references back to itself there are 2^depth
+  paths. The same object/array in several places is allowed and binds once.
 - **Depth limit.** Binding recurses at most `Host::MAX_DEPTH` (1024) levels; a
-  deeper value or a self-referential structure throws `ZtmlDataError` instead of
-  exhausting memory. `Json::decode` has the same documented nesting limit.
+  deeper finite value throws `ZtmlDataError`. `Json::decode` has the same
+  documented nesting limit.
 
 The conformance suite does not cover host binding; `php/tests/engine` tests it.
 

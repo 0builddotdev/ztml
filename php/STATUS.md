@@ -1,5 +1,40 @@
 # PHP engine status
 
+> **In transition to the current 0.3.0-draft.** The suite grew to **1053 cases**
+> (new rules: host binding §4.2, browser-different markup §6.2, `data-zt-once`,
+> `data-zt-push`/`data-zt-stack` §5.7). The record below describes the earlier
+> 913-case state; it is kept as history. Current pass counts are logged per step.
+
+## Step 1 — host binding §4.2 (done)
+
+Rewrote `Host.php` for the rewritten §4.2 (the suite doesn't cover it; engine
+tests do). New `HostState.php` carries the per-bind path state.
+
+- **Errors say where they are** (`posts[1].author`, `["first name"]`, `[0]`, "the
+  top level"); a value that can't convert is a `ZtmlDataError`, never `nil`/`{}`/text.
+- **Integers outside ±(2^53 − 1)** are an error, not rounded (JSON text still rounds).
+- **Dates** use `Y-m-d\TH:i:sP`: whole seconds, the value's zone, `+00:00` for UTC;
+  a year outside 0000–9999 is an error.
+- **Enums**: backed → its value (int value still obeys the integer rule); any other
+  enum is an error. **Other Traversable** (generators, iterators), **Closure** and
+  **resources** are errors. **Object with no public properties** is an error unless
+  `stdClass`; an uninitialized public typed property is an error (GAPS HB1).
+- **Cycles** are caught by tracking the current path — objects by `spl_object_id`,
+  arrays by a temporary path-scoped marker planted through a reference — not by a
+  depth limit alone (two self-references would be 2^1024 paths). The same
+  object/array in several places is allowed and binds once (memoized). The
+  `MAX_DEPTH` 1024 limit still guards deep finite data.
+- **`jsonSerialize()` results are bound and checked** like any value (cycles,
+  integers, UTF-8, closures…). `ZtmlList`/`ZtmlMap` inputs are re-bound too.
+- Row precedence follows the table order (GAPS HB2). README host-binding section
+  rewritten; engine tests grew 79 → **121**.
+
+After step 1: suite **920 passed, 133 failed (1053)** — no previously passing case
+changed; engine **121/121**; review **117/117**. The 133 failures are the new
+§6.2 / once / push / stack rules (steps 2–4).
+
+
+
 **Complete for spec 0.3.0-draft at commit `4a88624`.** Slices 1–9 are done and
 every conformance case passes: **913 passed, 0 failed (913 cases in 44 groups)** —
 no case is skipped. `main` is merged into `php` (merge `a9d9924`); the five cases

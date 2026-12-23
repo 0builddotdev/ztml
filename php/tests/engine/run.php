@@ -188,6 +188,112 @@ foreach (['"\ud800"', '1e999', 'NaN', '{"a":1,}', "\xB1\x31", '[1,]'] as $badJso
 $okJson = Json::decode('{"b":1,"a":2}');
 check($okJson instanceof ZtmlMap && array_map(fn($e) => $e[0], $okJson->entries()) === ['b', 'a'], 'C4 valid JSON keeps order');
 
+// ---- §4.2 (0.3.0-draft): host binding rules the suite doesn't cover --------
+
+/** Expect a ZtmlDataError whose message names the location ($needle). */
+function dataErr(string $name, callable $f, string $needle = ''): void
+{
+    try {
+        $f();
+        check(false, $name, 'expected ZtmlDataError, got none');
+    } catch (ZtmlDataError $e) {
+        check($needle === '' || str_contains($e->getMessage(), $needle), $name, 'message: ' . $e->getMessage());
+    }
+}
+
+// Integers outside ±(2^53 - 1) are an error, not rounded (§4.2).
+check(Host::bind(9007199254740991) === 9007199254740991.0, '4.2 max safe int binds exactly');
+check(Host::bind(-9007199254740991) === -9007199254740991.0, '4.2 min safe int binds exactly');
+dataErr('4.2 int above 2^53-1 rejected', fn() => Host::bind(9007199254740992), 'outside');
+dataErr('4.2 int below -(2^53-1) rejected', fn() => Host::bind(-9007199254740992), 'outside');
+dataErr('4.2 PHP_INT_MAX rejected', fn() => Host::bind(PHP_INT_MAX), 'outside');
+// The error says where it is in the data.
+dataErr('4.2 int error location', fn() => Host::bind(['posts' => [['author' => 1], ['author' => 9007199254740992]]]), 'posts[1].author');
+dataErr('4.2 non-identifier key location', fn() => Host::bind(['first name' => fn() => 1]), '["first name"]');
+
+// A date with a time: whole seconds, the value's time zone, +00:00 for UTC.
+check(Host::bind(new DateTimeImmutable('2026-12-23T18:30:00+00:00')) === '2026-12-23T18:30:00+00:00', '4.2 date UTC is +00:00');
+check(Host::bind(new DateTimeImmutable('2026-12-23T18:30:00+08:00')) === '2026-12-23T18:30:00+08:00', '4.2 date keeps its time zone');
+check(Host::bind(new DateTimeImmutable('2026-12-23T18:30:00.123456+00:00')) === '2026-12-23T18:30:00+00:00', '4.2 date drops the fraction');
+check(Host::bind(new DateTimeImmutable('2026-12-23T18:30:00Z')) === '2026-12-23T18:30:00+00:00', '4.2 date Z is +00:00');
+check(Host::bind((new DateTimeImmutable('2026-01-01T00:00:00Z'))->setDate(0, 1, 1)) === '0000-01-01T00:00:00+00:00', '4.2 date year 0000 ok');
+dataErr('4.2 date year 10000 rejected', fn() => Host::bind((new DateTimeImmutable('2026-01-01T00:00:00Z'))->setDate(10000, 1, 1)), '0000..9999');
+dataErr('4.2 date year -1 rejected', fn() => Host::bind((new DateTimeImmutable('2026-01-01T00:00:00Z'))->setDate(-1, 1, 1)), '0000..9999');
+
+// Enums: backed → its value; any other enum is an error.
+enum HostSuit: string { case Hearts = 'H'; }
+enum HostCode: int { case A = 7; }
+enum HostPure { case X; }
+enum HostBig: int { case TooBig = 9007199254740992; }
+check(Host::bind(HostSuit::Hearts) === 'H', '4.2 backed string enum is its value');
+check(Host::bind(HostCode::A) === 7.0, '4.2 backed int enum is its value (float)');
+dataErr('4.2 pure enum rejected', fn() => Host::bind(HostPure::X), 'no backing value');
+dataErr('4.2 enum value still obeys the int rule', fn() => Host::bind(HostBig::TooBig), 'outside');
+
+// Traversable (other than the mapped kinds), closures and resources are errors.
+dataErr('4.2 generator rejected', fn() => Host::bind((function () { yield 1; })()), 'Traversable');
+dataErr('4.2 ArrayIterator rejected', fn() => Host::bind(new ArrayIterator([1])), 'Traversable');
+dataErr('4.2 closure rejected', fn() => Host::bind(fn() => 1), 'Closure');
+dataErr('4.2 closure location', fn() => Host::bind(['posts' => [['author' => fn() => 1]]]), 'posts[0].author');
+$hostRes = fopen('php://memory', 'r');
+dataErr('4.2 resource rejected', fn() => Host::bind($hostRes), 'resource');
+fclose($hostRes);
+dataErr('4.2 closed resource rejected', fn() => Host::bind($hostRes), 'resource');
+// Objects: map of public properties; none → error unless stdClass.
+class HostHidden { private int $x = 1; protected int $y = 2; }
+class HostUninit { public string $name; public int $age = 3; }
+dataErr('4.2 all-hidden object rejected', fn() => Host::bind(new HostHidden()), 'no public properties');
+check(Host::bind(new stdClass()) instanceof ZtmlMap, '4.2 empty stdClass is an empty map');
+dataErr('4.2 uninitialized typed property rejected', fn() => Host::bind(new HostUninit()), 'not initialized');
+$hostPub = new class { public string $name = 'ada'; };
+check(Host::bind($hostPub)->get('name') === 'ada', '4.2 object public properties bind');
+
+// Data can't contain itself; the same value in several places is allowed.
+$hostObjCycle = new stdClass(); $hostObjCycle->self = $hostObjCycle;
+dataErr('4.2 object cycle rejected', fn() => Host::bind($hostObjCycle), 'contains itself');
+$hostArrCycle = []; $hostArrCycle['self'] = &$hostArrCycle;
+dataErr('4.2 array cycle rejected', fn() => Host::bind($hostArrCycle), 'contains itself');
+// Two references back to itself: a depth limit alone would explore 2^1024 paths.
+$hostTwo = []; $hostTwo['x'] = &$hostTwo; $hostTwo['y'] = &$hostTwo;
+dataErr('4.2 two self-references rejected fast', fn() => Host::bind($hostTwo), 'contains itself');
+$hostMutualA = []; $hostMutualB = []; $hostMutualA['b'] = &$hostMutualB; $hostMutualB['a'] = &$hostMutualA;
+dataErr('4.2 mutual array cycle rejected', fn() => Host::bind($hostMutualA), 'contains itself');
+// The same object in two places binds once (same instance), no cycle.
+$hostShared = new stdClass(); $hostShared->v = 1;
+$hostSharedBound = Host::bind(['a' => $hostShared, 'b' => $hostShared]);
+check($hostSharedBound->get('a') === $hostSharedBound->get('b'), '4.2 shared object binds once');
+// The same array (by reference) in two sibling places is not a cycle.
+$hostSharedArr = ['v' => 1];
+check(Host::bind(['a' => &$hostSharedArr, 'b' => &$hostSharedArr]) instanceof ZtmlMap, '4.2 shared array siblings ok');
+check(count($hostSharedArr) === 1, '4.2 binding leaves host data unchanged (no marker leak)');
+// A shared acyclic object graph binds (linear, not exponential).
+$hostLeaf = new stdClass(); $hostLeaf->n = 1;
+$hostL1 = ['a' => $hostLeaf, 'b' => $hostLeaf];
+$hostL2 = ['a' => $hostL1, 'b' => $hostL1];
+check(Host::bind($hostL2) instanceof ZtmlMap, '4.2 shared acyclic graph binds');
+
+// The values jsonSerialize() returns are themselves bound and checked.
+$hostJsBad = new class implements JsonSerializable { public function jsonSerialize(): mixed { return fn() => 1; } };
+dataErr('4.2 jsonSerialize closure rejected', fn() => Host::bind(['posts' => [$hostJsBad]]), 'posts[0]');
+$hostJsSelf = new class implements JsonSerializable { public function jsonSerialize(): mixed { return $this; } };
+dataErr('4.2 jsonSerialize self is a cycle', fn() => Host::bind($hostJsSelf), 'contains itself');
+$hostJsBig = new class implements JsonSerializable { public function jsonSerialize(): mixed { return 9007199254740992; } };
+dataErr('4.2 jsonSerialize big int rejected', fn() => Host::bind($hostJsBig), 'outside');
+$hostJsUtf8 = new class implements JsonSerializable { public function jsonSerialize(): mixed { return "\xB1\x31"; } };
+dataErr('4.2 jsonSerialize invalid UTF-8 rejected', fn() => Host::bind($hostJsUtf8), 'UTF-8');
+$hostJsOk = new class implements JsonSerializable { public function jsonSerialize(): mixed { return ['x' => 1]; } };
+check(Host::bind($hostJsOk)->get('x') === 1.0, '4.2 jsonSerialize result binds');
+
+// The documented depth limit still guards very deep finite data (§4.1).
+$hostDeep = 1;
+for ($i = 0; $i < 1100; $i++) {
+    $hostDeep = [$hostDeep];
+}
+dataErr('4.2 depth limit still rejects', fn() => Host::bind($hostDeep), 'nested deeper');
+
+
+
+
 // ---- Re-render one compiled template with different data ------------------
 
 $t = Ztml::compile('<!-- @props name, items --><b>{{ name }}</b><i data-zt-for="x in items">{{ x }},</i>');
