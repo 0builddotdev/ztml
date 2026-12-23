@@ -136,14 +136,28 @@ In a conformance test, `data.json` is the render context.
 
 ### 4.2 Host binding
 
-Each implementation converts host values to the types above, and must document
-and test that conversion. The conformance suite doesn't cover it.
+A host passes its own variables. Each implementation converts them to the types above,
+and must document and test that. The conformance suite only covers JSON.
+
+These rules hold for every host:
+
+- **What can't be converted is an error** that says where it is in the data. It never
+  becomes `nil`, `{}` or text. This includes functions, closures, generators, resources,
+  streams and channels, and objects whose fields are all hidden. As in §4.1, it isn't a
+  template error.
+- **An integer outside ±(2^53 - 1) is an error**, because the nearest double can be
+  another integer, and so another ID. Pass it as a string. In JSON text, such numbers are
+  rounded (§4.1).
+- **A date with a time** has the form `2026-12-23T18:30:00+08:00`: whole seconds (a
+  fraction is dropped), in the time zone of the value, and `+00:00` for UTC. A year
+  outside 0000 to 9999 is an error.
+- **Data can't contain itself.** The same object in several places is allowed.
 
 | Host | Mapping |
 |---|---|
-| Go | Struct → map: exported fields in field order, named by the `zt` tag, else the `json` tag. Slice → list. `map[string]T` → map with sorted keys. `time.Time` → ISO-8601 string. Nil pointer → `nil`. |
-| PHP | Array for which `array_is_list` is true → list; any other array → map. `JsonSerializable` → its result. `DateTimeInterface` → ISO-8601 string. Other object → map of its public properties. |
-| JS/TS | Plain objects, arrays and primitives map directly. `Date` → ISO-8601 string. `undefined` → `nil`. |
+| Go | Struct → map: exported fields in field order, named by the `zt` tag, else the `json` tag, else the field. Options such as `omitempty` have no effect, and `-` leaves the field out. Fields of embedded structs are included as in `encoding/json`, and are `nil` if the embedded pointer is. Slice or array → list; a nil slice is `[]`. Go map → map with sorted keys; a nil map is `{}`. `time.Time` → date with a time. Other types with `MarshalJSON` or `MarshalText` → its result. Nil pointer or interface → `nil`. `[]byte` is an error. |
+| PHP | Array for which `array_is_list` is true → list; any other array → map. `DateTimeInterface` → date with a time. `JsonSerializable` → its result. Backed enum → its value; any other enum is an error. Other `Traversable` is an error. Other object → map of its public properties; without any, it is an error unless it is a `stdClass`. |
+| JS/TS | Plain objects, arrays and primitives map directly. `Date` → date with a time, in UTC. `undefined` → `nil`. Other object with `toJSON` → its result. |
 
 ### 4.3 Lookup
 

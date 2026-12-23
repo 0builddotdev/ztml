@@ -20,15 +20,17 @@ const (
 	Lax
 )
 
-// Render runs the template with data. app holds the values of $app for this
-// render, and can be nil. On error it returns no output.
-func (t *Template) Render(data, app *Map, mode Mode) (string, error) {
+// Render runs the template with data, which is a map, a struct or a *Map. app holds
+// the values of $app for this render. Both can be nil. SPEC §4.2 says how Go values
+// are converted; a value that can't be is a *DataError. A mistake in the template is
+// an *Error. On error it returns no output.
+func (t *Template) Render(data, app any, mode Mode) (string, error) {
 	return render(t.entry.body, data, app, mode)
 }
 
 // RenderBlock renders only the fragment or snippet with this name. inputs has
 // the values of its inputs.
-func (t *Template) RenderBlock(name string, inputs, app *Map, mode Mode) (string, error) {
+func (t *Template) RenderBlock(name string, inputs, app any, mode Mode) (string, error) {
 	b := t.entry.blocks[name]
 	if b == nil {
 		return "", errors.New("the template has no block " + name)
@@ -36,15 +38,17 @@ func (t *Template) RenderBlock(name string, inputs, app *Map, mode Mode) (string
 	return render(b, inputs, app, mode)
 }
 
-func render(b *block, data, app *Map, mode Mode) (string, error) {
-	if data == nil {
-		data = NewMap()
+func render(b *block, data, app any, mode Mode) (string, error) {
+	values, err := bindMap("data", data)
+	if err != nil {
+		return "", err
 	}
-	if app == nil {
-		app = NewMap()
+	appValues, err := bindMap("app", app)
+	if err != nil {
+		return "", err
 	}
-	r := &renderer{app: app, mode: mode}
-	if err := r.block(b, data, nil); err != nil {
+	r := &renderer{app: appValues, mode: mode}
+	if err := r.block(b, values, nil); err != nil {
 		return "", err
 	}
 	return r.out.String(), nil

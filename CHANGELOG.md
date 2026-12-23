@@ -8,8 +8,16 @@ can alter a result name the conformance cases that show it.
 
 ## 0.3.0-draft (not released)
 
-No new features. A second engine, in PHP, showed where the rules could be read in two
-ways. Templates that work keep their result, except as listed under "Settled".
+A second engine, in PHP, showed where the rules could be read in two ways. Templates that
+work keep their result, except as listed under "Settled".
+
+For engine authors, passing variables from the host (§4.2) now has rules that every engine
+follows. The suite doesn't cover them:
+
+- What can't be converted, such as a function, is an error that says where it is.
+- An integer outside ±(2^53 - 1) is an error, instead of being rounded.
+- A date with a time has one form, without fractions of a second.
+- Data that contains itself is an error, and Go's nil slices and maps are empty, not `nil`.
 
 Settled:
 

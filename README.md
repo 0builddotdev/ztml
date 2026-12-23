@@ -3,7 +3,7 @@
 **HTML templates that give the same output in every language.**
 
 ztml is a server-side template language. Templates are plain `.html` files, data is
-JSON, and a [spec](SPEC.md) with [913 tests](tests) defines every result. Switch
+your own variables, and a [spec](SPEC.md) with [913 tests](tests) defines every result. Switch
 backends and keep your views.
 
 ```html
@@ -61,16 +61,24 @@ From Go code (the module isn't published yet, so point your project at a clone w
 `go mod edit -require=ztml@v0.0.0 -replace=ztml=../ztml/go`):
 
 ```go
+type Post struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+}
+
 options := ztml.Options{Files: os.DirFS("views"), AppKeys: []string{"user"}}
 page, err := options.CompileFile("posts/index") // views/posts/index.html
-data, err := ztml.DecodeJSON([]byte(`{"posts": []}`))
 
-html, err := page.Render(data, app, ztml.Strict)              // the whole page
-html, err = page.RenderBlock("post-row", row, app, ztml.Strict) // one fragment
+posts := []Post{{1, "First"}}
+app := map[string]any{"user": user} // for $app
+
+html, err := page.Render(map[string]any{"posts": posts}, app, ztml.Strict)          // the whole page
+html, err = page.RenderBlock("post-row", map[string]any{"post": posts[0]}, app, ztml.Strict) // one fragment
 ```
 
-Compile once and render as often as you like, also at the same time. `data`, `row` and
-`app` are `*ztml.Map`; `app` can be `nil`.
+Compile once and render as often as you like, also at the same time. Structs, slices,
+maps, pointers and `time.Time` all work, and anything that can't be used is an error that
+says where it is. For data that is already JSON, use `ztml.DecodeJSON`.
 
 From PHP 8.5 code, pass your variables directly:
 

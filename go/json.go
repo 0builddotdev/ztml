@@ -114,6 +114,16 @@ func parseJSONObject(src string) (*Map, *jsonError) {
 	return m, p.err
 }
 
+// parseJSON reads src, which has to be one JSON value of any type.
+func parseJSON(src string) (any, *jsonError) {
+	p := &jsonParser{src: src}
+	value := p.value()
+	if p.err == nil && p.next() != 0 {
+		p.fail("unexpected content after the JSON value")
+	}
+	return value, p.err
+}
+
 func (p *jsonParser) fail(message string) {
 	if p.err == nil {
 		p.err = &jsonError{p.pos, message}

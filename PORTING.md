@@ -34,7 +34,9 @@ template ──► compile ──► render ──► HTML
 - **Render** takes the compiled template, the data and the mode, `strict` or
   `lax` (§4.6). Strict is the default.
 - **Host binding** turns your language's own values into ztml values (§4.2). The
-  suite doesn't cover it, so document it and test it yourself.
+  suite doesn't cover it, so document it and test it yourself. A depth limit alone
+  doesn't stop data that contains itself: with two references to itself, there are
+  2^1024 paths before the limit. Track what is being converted.
 
 A compiled template should be safe to render many times, including concurrently.
 Keep the data in each render, never in the template or in global state. With `$app`,

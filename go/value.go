@@ -11,7 +11,8 @@ import (
 //
 //	nil, bool, float64, string, []any, *Map
 
-// Map is a string-keyed map that remembers insertion order.
+// Map is a string-keyed map that remembers insertion order. Use it as data when the
+// order of the keys matters: a Go map has none.
 type Map struct {
 	keys   []string
 	values map[string]any
@@ -21,6 +22,7 @@ func NewMap() *Map {
 	return &Map{values: map[string]any{}}
 }
 
+// Set accepts every value that Render does.
 func (m *Map) Set(key string, value any) {
 	if _, exists := m.values[key]; !exists {
 		m.keys = append(m.keys, key)
