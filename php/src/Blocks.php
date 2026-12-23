@@ -160,13 +160,14 @@ final class Blocks
     }
 
     /**
-     * Parse a data-zt-once value (§5.7): a single block_name, nothing else. The
-     * key is case-sensitive and shared by all files; surrounding whitespace is
-     * skipped. A missing/invalid name or anything after it is a syntax-error.
+     * Parse a single block_name value (§5.7 once/push/stack keys): one name,
+     * nothing else. The name is case-sensitive and shared by all files;
+     * surrounding whitespace is skipped. A missing/invalid name or anything
+     * after it is a syntax-error.
      *
      * @return array{name: ?string, nameOff: int, errors: list<array>}
      */
-    public static function parseOnce(array $chars, array $offs, int $valueEnd): array
+    public static function parseKeyName(array $chars, array $offs, int $valueEnd): array
     {
         [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
         $errors = $err !== null ? [$err] : [];

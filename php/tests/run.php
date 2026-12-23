@@ -82,6 +82,7 @@ foreach ($groups as $group) {
 
         $got = null;
         $gotError = null;
+        $gotStacks = null;
         try {
             $data = Json::decode((string) $dataJson);
             $app = is_file("$dir/app.json")
@@ -111,7 +112,9 @@ foreach ($groups as $group) {
             // comes from the loader like any other file (review M3).
             $compiled = Ztml::compileFile('template', $loader, $appKeys);
             $block = $meta['block'] ?? null;
-            $got = Ztml::render($compiled, $data, $mode, $app, $block);
+            $result = Ztml::renderResult($compiled, $data, $mode, $app, $block);
+            $got = $result->output;
+            $gotStacks = $result->stacks;
         } catch (ZtmlError $e) {
             $gotError = $e->toConformance() . "\n";
         } catch (\Throwable $e) {
@@ -138,6 +141,24 @@ foreach ($groups as $group) {
             }
         } else {
             $detail = 'case has neither expected.html nor expected-error.txt';
+        }
+
+        // Stacks (§5.7): expected-stacks.json has the left-over stacks by name in
+        // order; without it there must be none. On an error there are no stacks.
+        $hasStacksFile = is_file("$dir/expected-stacks.json");
+        if ($hasStacksFile) {
+            $wantStacks = Json::decode((string) file_get_contents("$dir/expected-stacks.json"));
+            $wantEntries = $wantStacks instanceof \Ztml\ZtmlMap ? $wantStacks->entries() : null;
+            $gotEntries = $gotStacks !== null ? $gotStacks->entries() : null;
+            if ($gotEntries !== $wantEntries) {
+                $ok = false;
+                $detail .= ($detail !== '' ? '; ' : '') . 'stacks differ: want '
+                    . json_encode($wantEntries) . ', got ' . json_encode($gotEntries);
+            }
+        } elseif ($gotStacks !== null && $gotStacks->count() > 0) {
+            $ok = false;
+            $detail .= ($detail !== '' ? '; ' : '') . 'left-over stacks without expected-stacks.json: '
+                . json_encode($gotStacks->entries());
         }
 
         if ($ok) {

@@ -889,6 +889,8 @@ final class Scanner
             'attrs' => $attrs, 'interps' => $interps, 'selfClose' => $selfClose,
             'void' => in_array($lname, self::VOID, true), 'special' => $special, 'readable' => $readable,
             'slashOff' => $lastSlash,
+            // Ancestors at this start tag, for the §5.7 push/stack place rules.
+            'inNoscript' => $this->noscriptOpen(), 'inSvgMath' => $this->inSvgMath(),
         ];
         $this->outputSeen = true;
         if ($readable && !$selfClose && !in_array($lname, self::VOID, true)) {
@@ -925,7 +927,7 @@ final class Scanner
         return !in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
             'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
             'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge',
-            'data-zt-once'], true);
+            'data-zt-once', 'data-zt-push', 'data-zt-stack'], true);
     }
 
     /** Find {{ }} inside a quoted attribute value (§6.3 allows them there). */

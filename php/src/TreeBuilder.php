@@ -41,6 +41,8 @@ final class TreeBuilder
     /** @var ?array the file's @layout (target, inputs, content offset), or null. */
     private ?array $layout = null;
     private bool $layoutSeen = false;
+    /** Whether this file has a data-zt-push (§5.6 file-run-into). */
+    private bool $hasPush = false;
     /** @var ?array the running scope at the @layout (what layout fills see). */
     private ?array $layoutDecls = null;
     /** @var list<array> slot descriptors: owner (block name or null=file), name, node, inputs. */
@@ -194,7 +196,8 @@ final class TreeBuilder
         }
         return ['nodes' => $nodes, 'errors' => $this->errors, 'props' => $this->propsInfo,
             'blocks' => $this->blocks, 'renders' => $this->renders,
-            'slots' => $this->slots, 'fills' => $this->fills, 'layout' => $this->layout];
+            'slots' => $this->slots, 'fills' => $this->fills, 'layout' => $this->layout,
+            'hasPush' => $this->hasPush];
     }
 
     private function err(string $code, int $off, string $msg): void
@@ -367,6 +370,8 @@ final class TreeBuilder
         $jsonDir = null;
         $mergeDir = null;
         $onceDir = null;
+        $pushDir = null;
+        $stackDir = null;
         foreach ($dirs as $d) {
             if (($d['kind'] === 'fragment' || $d['kind'] === 'snippet') && $blockDir === null) {
                 $blockDir = $d;
@@ -388,6 +393,22 @@ final class TreeBuilder
             }
             if ($d['kind'] === 'once' && $onceDir === null) {
                 $onceDir = $d;
+            }
+            if ($d['kind'] === 'push' && $pushDir === null) {
+                $pushDir = $d;
+                $this->hasPush = true;
+            }
+            if ($d['kind'] === 'stack' && $stackDir === null) {
+                $stackDir = $d;
+            }
+        }
+
+        // §5.7: push/stack move markup to another place, so they are not allowed
+        // inside an open <noscript> or where the innermost svg/math/foreignObject
+        // is svg or math (§6.2). This looks only at the file itself.
+        foreach ([$pushDir, $stackDir] as $pd) {
+            if ($pd !== null && (($t['inNoscript'] ?? false) || ($t['inSvgMath'] ?? false))) {
+                $this->err('invalid-directive', $pd['attr']['nameStart'], 'push/stack in noscript or svg/math');
             }
         }
 
@@ -477,6 +498,19 @@ final class TreeBuilder
             }
         }
 
+        // §5.7: a stack's body must be only whitespace (§6); any other character
+        // (including a {{) is a syntax-error at that character.
+        if ($stackDir !== null) {
+            $cs = $t['end'];
+            $ce = $endTag !== null ? $endTag['start'] : $t['end'];
+            for ($j = $cs; $j < $ce; $j++) {
+                if (!Scanner::ws($this->s[$j])) {
+                    $this->err('syntax-error', $j, 'data-zt-stack body must be whitespace');
+                    break;
+                }
+            }
+        }
+
         // A directive element's start tag directly after a '<' in text (§5.2).
         if ($isDirective && $t['start'] > 0 && $this->s[$t['start'] - 1] === '<') {
             $this->err('syntax-error', $t['start'], 'directive element directly after "<"');
@@ -508,6 +542,8 @@ final class TreeBuilder
         $node['mergeDir'] = $mergeDir;
         $node['mergeBody'] = $mergeBody;
         $node['onceKey'] = $onceDir !== null ? $onceDir['onceKey'] : null;
+        $node['pushDir'] = $pushDir;
+        $node['stackDir'] = $stackDir;
         return $node;
     }
 
@@ -1398,7 +1434,7 @@ final class TreeBuilder
             if (in_array($lower, ['data-zt-if', 'data-zt-elsif', 'data-zt-else', 'data-zt-unless',
                 'data-zt-for', 'data-zt-class', 'data-zt-html', 'data-zt-fragment', 'data-zt-snippet',
                 'data-zt-render', 'data-zt-slot', 'data-zt-fill', 'data-zt-json', 'data-zt-json-merge',
-                'data-zt-once'], true)) {
+                'data-zt-once', 'data-zt-push', 'data-zt-stack'], true)) {
                 return true;
             }
         }

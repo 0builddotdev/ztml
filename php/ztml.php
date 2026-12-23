@@ -85,6 +85,25 @@ final class Ztml
      */
     public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = [], ?string $block = null): string
     {
+        [$bound, $appBound] = self::bindInputs($data, $app);
+        return $template->render($bound, $mode, $appBound, $block);
+    }
+
+    /**
+     * Render and return a RenderResult: the output plus the stacks that were
+     * pushed but never rendered (§5.7). Use this when a template may push to a
+     * stack that is not in the output (a host block render, or a misspelled
+     * name); render() throws rather than drop those stacks silently.
+     */
+    public static function renderResult(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = [], ?string $block = null): RenderResult
+    {
+        [$bound, $appBound] = self::bindInputs($data, $app);
+        return $template->renderResult($bound, $mode, $appBound, $block);
+    }
+
+    /** Bind the render data and $app values to ztml maps (§4.2, §4.7). */
+    private static function bindInputs(mixed $data, mixed $app): array
+    {
         if (is_array($data) && $data === []) {
             $data = new ZtmlMap();
         }
@@ -100,7 +119,7 @@ final class Ztml
             }
             $appBound = $b;
         }
-        return $template->render($bound, $mode, $appBound, $block);
+        return [$bound, $appBound];
     }
 
     /** Decode a JSON data string with the ztml decoder (§4.1). */

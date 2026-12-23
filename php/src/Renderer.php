@@ -19,6 +19,18 @@ final class Renderer
     /** data-zt-once keys already rendered in this host render (§5.7). Fresh per
      *  render: a new Renderer is made for each render of a template or block. */
     private array $onceUsed = [];
+    /** data-zt-push content collected per stack name in this render (§5.7). */
+    private array $stackContent = [];
+    /** Stack names in the order they first got non-empty content (left-over order). */
+    private array $stackOrder = [];
+    /** @var array<string,true> */
+    private array $stackFirstNonEmpty = [];
+    /** Stack names a rendered data-zt-stack has claimed (first rendered wins). */
+    private array $stackClaimed = [];
+    /** Number of data-zt-push bodies being rendered; a stack inside one is an error. */
+    private int $pushDepth = 0;
+    /** Unique per-render marker wrapping a stack placeholder in the output. */
+    private string $stackNonce;
     /** The caller of the block/file being rendered: its fills, content and scope
      *  (§5.6 Slots). Null for a host render or an in-place fragment. */
     private ?array $caller = null;
@@ -31,6 +43,9 @@ final class Renderer
     ) {
         $this->src = $this->files[$this->entryKey]['src'];
         $this->currentFile = $this->files[$this->entryKey];
+        // A 128-bit random nonce makes a stack placeholder collide with template
+        // text or data effectively never; it is replaced after the whole render.
+        $this->stackNonce = "\x00\x01ztml-stack\x02" . bin2hex(random_bytes(16)) . "\x03";
     }
 
     /** Render a whole file with data as its @props inputs (§5.3). */
@@ -506,6 +521,35 @@ final class Renderer
             }
             $this->onceUsed[$onceKey] = true;
         }
+        // §5.7 push: render the content with the variables of this place and add it
+        // to the stack (a nested push completes first); output nothing here. What
+        // is added is the element's unit, as if only data-zt-if="true" (§5.2).
+        $pushDir = $node['pushDir'] ?? null;
+        if ($pushDir !== null && $pushDir['pushName'] !== null) {
+            $this->pushDepth++;
+            try {
+                $content = $this->elementUnit($node, $scope);
+            } finally {
+                $this->pushDepth--;
+            }
+            $this->addPush($pushDir['pushName'], $content);
+            return '';
+        }
+        // §5.7 stack: the first rendered one claims the name and stands for every
+        // push to it in the whole render (filled in after rendering); a later one
+        // outputs nothing. A stack reached inside a running push is a render error.
+        $stackDir = $node['stackDir'] ?? null;
+        if ($stackDir !== null && $stackDir['stackName'] !== null) {
+            if ($this->pushDepth > 0) {
+                throw $this->src->error('invalid-directive', $stackDir['attr']['nameStart'], 'data-zt-stack inside a running data-zt-push');
+            }
+            $name = $stackDir['stackName'];
+            if (!isset($this->stackClaimed[$name])) {
+                $this->stackClaimed[$name] = true;
+                return $this->stackPlaceholder($name);
+            }
+            return '';
+        }
         $bd = $node['blockDir'];
         if ($bd !== null) {
             // A snippet outputs nothing where it is written (§5.6).
@@ -532,6 +576,46 @@ final class Renderer
             return '';
         }
         return $this->elementUnit($node, $scope);
+    }
+
+    /** Collect a push's content (§5.7). A name joins the left-over order when it
+     *  first gets non-empty content; empty content adds nothing. */
+    private function addPush(string $name, string $content): void
+    {
+        $this->stackContent[$name] = ($this->stackContent[$name] ?? '') . $content;
+        if ($content !== '' && !isset($this->stackFirstNonEmpty[$name])) {
+            $this->stackFirstNonEmpty[$name] = true;
+            $this->stackOrder[] = $name;
+        }
+    }
+
+    /** The placeholder a first-rendered stack leaves in the output; its unit is
+     *  replaced by the collected content once the whole render is complete. */
+    private function stackPlaceholder(string $name): string
+    {
+        return $this->stackNonce . $name . "\x00";
+    }
+
+    /**
+     * Finish a render (§5.7): replace each claimed stack's placeholder with all
+     * content pushed to that name in the whole render, and collect the stacks
+     * that were pushed but never rendered (left over), in the order they first
+     * got non-empty content, leaving out stacks with only empty content.
+     *
+     * @return array{0: string, 1: ZtmlMap}
+     */
+    public function finalizeStacks(string $output): array
+    {
+        foreach ($this->stackClaimed as $name => $_) {
+            $output = str_replace($this->stackPlaceholder($name), $this->stackContent[$name] ?? '', $output);
+        }
+        $stacks = new ZtmlMap();
+        foreach ($this->stackOrder as $name) {
+            if (!isset($this->stackClaimed[$name]) && ($this->stackContent[$name] ?? '') !== '') {
+                $stacks->set($name, $this->stackContent[$name]);
+            }
+        }
+        return [$output, $stacks];
     }
 
     /** The element's unit rendered once, with template unwrapping if needed. */

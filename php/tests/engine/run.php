@@ -579,6 +579,39 @@ $of2 = $onceFileT->render(new ZtmlMap());
 check($of1 === '<b>e</b>' && $of2 === '<b>e</b>', 'once across files, fresh per render', var_export([$of1, $of2], true));
 
 
+// ---- data-zt-push / data-zt-stack (§5.7): host API and left-over stacks -----
+
+// A stack outputs pushes from the whole render, also after it.
+$psT = Ztml::compile('[<template data-zt-stack="s"></template>]<template data-zt-push="s">1</template>-<template data-zt-push="s">2</template>');
+check(Ztml::render($psT) === '[12]-', 'stack collects pushes before and after');
+// renderResult exposes left-over stacks; render() refuses to drop them silently.
+$loT = Ztml::compile('a<template data-zt-push="s">1</template>b<template data-zt-push="t">2</template><template data-zt-push="s">3</template>');
+$loRes = Ztml::renderResult($loT);
+check($loRes->output === 'ab', 'push outputs nothing at its place');
+check($loRes->stacks->entries() === [['s', '13'], ['t', '2']], 'left-over stacks by name and order', json_encode($loRes->stacks->entries()));
+try {
+    Ztml::render($loT);
+    check(false, 'render() throws on left-over stacks');
+} catch (\LogicException $e) {
+    check(true, 'render() throws on left-over stacks');
+}
+// Left-over order is by first non-empty content; empty-only stacks are left out.
+$ordT = Ztml::compile('<template data-zt-push="a">{{ nil }}</template><template data-zt-push="b">1</template><template data-zt-push="a">2</template><template data-zt-push="c"></template>');
+$ordRes = Ztml::renderResult($ordT);
+check($ordRes->stacks->entries() === [['b', '1'], ['a', '2']], 'left-over order by first non-empty', json_encode($ordRes->stacks->entries()));
+// A stack reached inside a running push is a render error (invalid-directive).
+$spT = Ztml::compile('<template data-zt-push="a"><template data-zt-stack="b"></template></template>');
+try {
+    Ztml::renderResult($spT);
+    check(false, 'stack inside push is a render error');
+} catch (ZtmlError $e) {
+    check($e->errorCode === 'invalid-directive', 'stack inside push is a render error');
+}
+// Stacks are fresh per render: a second render starts with nothing pushed.
+$frT = Ztml::compile('<template data-zt-stack="s"></template>|<template data-zt-push="s">x</template>');
+check(Ztml::render($frT) === 'x|' && Ztml::render($frT) === 'x|', 'stacks fresh per render');
+
+
 // ---- Re-render one compiled template (blocks + files + $app) twice --------
 
 $comboFiles = ['row' => '<!-- @props n --><li>{{ n }}:{{ $app.tag }}</li>'];

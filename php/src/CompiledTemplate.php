@@ -36,6 +36,22 @@ final class CompiledTemplate
      */
     public function render(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app = null, ?string $block = null): string
     {
+        $result = $this->renderResult($data, $mode, $app, $block);
+        if ($result->stacks->count() > 0) {
+            // Never drop left-over stacks silently (§5.7): the simple string API
+            // cannot carry them, so point the host at renderResult().
+            throw new \LogicException('data-zt-push left stacks that no data-zt-stack rendered; use renderResult() to get them (§5.7)');
+        }
+        return $result->output;
+    }
+
+    /**
+     * Render and return the output together with the stacks that were pushed but
+     * never rendered (§5.7 "Stacks that aren't in the output"). When nothing is
+     * left over the result's stacks are empty. A render error throws (no result).
+     */
+    public function renderResult(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app = null, ?string $block = null): RenderResult
+    {
         if ($mode !== 'strict' && $mode !== 'lax') {
             throw new \InvalidArgumentException('mode must be "strict" or "lax"');
         }
@@ -49,8 +65,11 @@ final class CompiledTemplate
         }
         $renderer = new Renderer($this->files, $this->entryKey, $mode, $appMap);
         if ($block !== null) {
-            return $renderer->renderHostBlock($this->entryKey, $block, $data);
+            $output = $renderer->renderHostBlock($this->entryKey, $block, $data);
+        } else {
+            $output = $renderer->renderFile($this->files[$this->entryKey], $data);
         }
-        return $renderer->renderFile($this->files[$this->entryKey], $data);
+        [$output, $stacks] = $renderer->finalizeStacks($output);
+        return new RenderResult($output, $stacks);
     }
 }

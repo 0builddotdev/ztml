@@ -39,7 +39,8 @@ final class Directives
             }
             $kind = substr($lower, strlen('data-zt-'));
             if (!in_array($kind, ['if', 'elsif', 'else', 'unless', 'for', 'class', 'html',
-                'fragment', 'snippet', 'render', 'slot', 'fill', 'json', 'json-merge', 'once'], true)) {
+                'fragment', 'snippet', 'render', 'slot', 'fill', 'json', 'json-merge', 'once',
+                'push', 'stack'], true)) {
                 continue; // unknown-directive already reported by the scanner (§6.2)
             }
             $raw[] = ['kind' => $kind, 'attr' => $attr, 'target' => null];
@@ -59,6 +60,10 @@ final class Directives
         $seenContent = null; // at most one of html/render/slot (§5.2)
         $seenBlock = null;   // at most one of fragment/snippet/fill (§5.2)
         $seenOnce = false;   // data-zt-once (§5.7)
+        $seenPush = false;   // data-zt-push (§5.7)
+        $seenStack = false;  // data-zt-stack (§5.7)
+        $seenAny = false;    // any directive seen so far (stack conflicts with all)
+        $seenPushConflict = false; // a directive a later push may not combine with
         $staticNames = [];
         $staticClassCount = 0;
         foreach ($attrs as $attr) {
@@ -76,6 +81,36 @@ final class Directives
             $kind = $d['kind'];
             $attr = $d['attr'];
             $nameOff = $attr['nameStart'];
+            // push/stack combinations (§5.2, §5.7), reported at the later directive:
+            // stack conflicts with any other directive; push with any directive
+            // other than control-flow and once; both only on <template>.
+            if ($kind === 'push' || $kind === 'stack') {
+                if (!$isTemplate) {
+                    $errors[] = self::err('invalid-directive', $nameOff, $kind . ' is only allowed on <template>');
+                }
+                if ($kind === 'stack') {
+                    if ($seenAny) {
+                        $errors[] = self::err('invalid-directive', $nameOff, 'stack with another directive');
+                    }
+                    $seenStack = true;
+                } else {
+                    if ($seenPush || $seenStack || $seenPushConflict) {
+                        $errors[] = self::err('invalid-directive', $nameOff, 'conflicting push directive');
+                    }
+                    $seenPush = true;
+                }
+            } else {
+                if ($seenStack) {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'stack with another directive');
+                }
+                if ($seenPush && !in_array($kind, self::CONTROL, true) && $kind !== 'once') {
+                    $errors[] = self::err('invalid-directive', $nameOff, 'push with ' . $kind);
+                }
+                if (!in_array($kind, self::CONTROL, true) && $kind !== 'once') {
+                    $seenPushConflict = true;
+                }
+            }
+            $seenAny = true;
             if (in_array($kind, self::CONTROL, true)) {
                 // for may combine with one if/unless; repeats, if+unless, and
                 // elsif/else with any other control-flow directive are invalid
@@ -400,13 +435,26 @@ final class Directives
             }
             if ($kind === 'once') {
                 // A once key is a single block_name (§5.7); no expression, no scope.
-                $r = Blocks::parseOnce($chars, $offs, $ve);
+                $r = Blocks::parseKeyName($chars, $offs, $ve);
                 foreach ($r['errors'] as $e) {
                     $errors[] = $e;
                 }
                 $dirs[] = ['kind' => 'once', 'attr' => $attr, 'target' => null, 'expr' => null,
                     'exprOff' => $nameOff, 'clause' => null,
                     'onceKey' => $r['name'], 'onceKeyOff' => $r['nameOff']];
+                continue;
+            }
+            if ($kind === 'push' || $kind === 'stack') {
+                // A push/stack name is a single block_name (§5.7); no expression.
+                $r = Blocks::parseKeyName($chars, $offs, $ve);
+                foreach ($r['errors'] as $e) {
+                    $errors[] = $e;
+                }
+                $dirs[] = ['kind' => $kind, 'attr' => $attr, 'target' => null, 'expr' => null,
+                    'exprOff' => $nameOff, 'clause' => null,
+                    'pushName' => $kind === 'push' ? $r['name'] : null,
+                    'stackName' => $kind === 'stack' ? $r['name'] : null,
+                    'keyNameOff' => $r['nameOff']];
                 continue;
             }
             $expr = new Expr($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
@@ -512,6 +560,11 @@ final class Directives
         if ($kind === 'once') {
             $dir['onceKey'] = null;
             $dir['onceKeyOff'] = $nameOff;
+        }
+        if ($kind === 'push' || $kind === 'stack') {
+            $dir['pushName'] = null;
+            $dir['stackName'] = null;
+            $dir['keyNameOff'] = $nameOff;
         }
         return $dir;
     }

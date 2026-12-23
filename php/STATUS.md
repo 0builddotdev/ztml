@@ -86,6 +86,45 @@ After step 3: suite **970 passed, 83 failed (1053)** — no previously passing c
 changed; engine **125/125**; review **128/128**. The 83 failures are the new
 push / stack rules (step 4).
 
+## Step 4 — `data-zt-push` / `data-zt-stack` §5.7 / §5.2 (done)
+
+Registered push/stack (Scanner, TreeBuilder, Directives); their value is a single
+`block_name` (`Blocks::parseKeyName`, shared with once). Combinations (§5.2): both
+only on `<template>`; stack conflicts with any other directive, push with any
+directive other than control-flow and once; repeats invalid — all at the later
+directive. Place (§5.7/§6.2): invalid inside an open `<noscript>` or where the
+innermost svg/math/foreignObject is svg/math — the scanner records `inNoscript` /
+`inSvgMath` on each start token for this. A stack's body must be whitespace (§6);
+any other character (also `{{`) is a `syntax-error` there. A file with a push is
+subject to the §5.6 file-run-into checks (unclosed comment / trailing `<`), like a
+file with `@layout` (`hasPush`).
+
+Rendering: a push renders its unit with the variables of its place (as if only
+`data-zt-if="true"`) and appends it to the stack, outputting nothing here; a nested
+push completes first. A first-rendered stack claims its name and leaves a unique
+placeholder (128-bit random nonce) standing for its unit; after the whole render
+the placeholder is replaced by every push to that name (also pushes after it, in
+other files, in slots). A later stack outputs nothing. A stack reached while a push
+is running is a render `invalid-directive`. A push counts as content for the
+unnamed-slot emptiness/`unknown-slot` rules (§5.6).
+
+**Host API (design choice, §5.7 "stacks that aren't in the output").** New
+`RenderResult` (`output` + `stacks` as an ordered `ZtmlMap`), returned by
+`Ztml::renderResult` / `CompiledTemplate::renderResult`. Left-over stacks (pushed
+but never rendered) are listed in the order they first got non-empty content,
+empty-only stacks left out. `render()` still returns a plain string when nothing is
+left over, but throws `LogicException` rather than drop left-over stacks silently.
+The conformance runner uses `renderResult`, reads `expected-stacks.json`, and fails
+if stacks are left without that file. On a render error there is no output/stacks.
+
+Groups `stack` 44/44 and `push` 39/39. Engine tests added for the host API,
+left-over order, stack-in-push render error and per-render freshness (125 → **132**).
+
+After step 4: suite **1053 passed, 0 failed (1053)** — every case passes, no
+previously passing case changed; engine **132/132**; review **128/128**.
+
+
+
 
 
 

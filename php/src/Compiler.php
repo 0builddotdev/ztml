@@ -102,7 +102,7 @@ final class Compiler
             if ($fd === null) {
                 continue;
             }
-            if ($fd['layout'] !== null) {
+            if ($fd['layout'] !== null || ($fd['hasPush'] ?? false)) {
                 $renderedWhole[$path] = true;
             }
             $targets = [];
@@ -216,6 +216,7 @@ final class Compiler
             'blocks' => $blocks, 'renders' => $tree['renders'],
             'slotsByOwner' => $slotsByOwner, 'fillsByTarget' => $fillsByTarget,
             'layout' => $tree['layout'],
+            'hasPush' => $tree['hasPush'],
             'ownError' => $errors[0] ?? null, 'appKeys' => $appKeys,
             'unclosedCommentOff' => $res['unclosedCommentOff'], 'trailingLessOff' => $res['trailingLessOff'],
         ];
