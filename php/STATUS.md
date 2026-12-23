@@ -3,9 +3,16 @@
 Implements ztml spec **0.1.0**. Suite: 461 cases in 34 groups.
 
 **All 461 conformance cases pass. Slices 1–6 are complete and committed.** The
-beyond-suite engine tests (host binding, re-render, random input) also pass. The
-engine is ready for review by the claude agent. Blocks, slots, layouts and JSON
-script directives are version 0.2.0 and are deliberately not implemented.
+beyond-suite engine tests (host binding, re-render, random input) also pass.
+Blocks, slots, layouts and JSON script directives are version 0.2.0 and are
+deliberately not implemented.
+
+**The slice 1–6 review (`ztml-php-review.md`) has been applied in full**, in the
+order it gave: F1 (security) first, then E, B, C, the rest of F, A, and the
+GAPS.md updates (D). Each part was committed separately and the whole suite run
+after each. Every review example is a regression test in `php/tests/review.php`.
+PHP warnings are turned into exceptions in all three test runners so they cannot
+stay hidden.
 
 ## Slices
 
@@ -41,15 +48,22 @@ script directives are version 0.2.0 and are deliberately not implemented.
 **461 passed, 0 failed (461 cases).** Every group is fully green; no case is
 skipped.
 
-Beyond the suite, `php/tests/engine/run.php` passes 23 checks:
+Beyond the suite, `php/tests/engine/run.php` passes 43 checks:
 - `SPEC_VERSION` matches the `VERSION` file.
 - Host binding (§4.2): list/map order, int→float, bool/null/string, DateTime,
   JsonSerializable, object public properties, nested values, and rejection of
   invalid UTF-8 and non-finite numbers.
+- Review C1–C4: empty data is an empty map at the top level (nested `[]` stays a
+  list); map keys/property names are checked for valid UTF-8; self-referential
+  structures are stopped at a depth limit; invalid data and invalid JSON throw
+  `ZtmlDataError`, not a template error.
 - One compiled template rendered twice with different data (and a loop with
   `forloop`) gives correct, independent results — no data stays in the template.
 - 3000 random templates and 1500 random byte strings never cause a PHP error or
   warning (a strict error handler turns any warning/notice into a failure).
+
+`php/tests/review.php` passes 49 checks: every example from the review (F1–F3,
+E1–E7, B1, A1–A4) as a byte/error regression test, plus a few adjacent cases.
 
 ## Verified beyond the suite (slice 1)
 
@@ -63,6 +77,26 @@ Beyond the suite, `php/tests/engine/run.php` passes 23 checks:
 - Unicode 17.0 mappings verified: `ɤ` (U+0264) → `Ɤ` (U+A7CB), `꟎` (U+A7CE) →
   `꟏` (U+A7CF) (both new in 17.0), final sigma, `İ` → `i̇`, `ß` → `SS`.
 
+## Review fixes (applied, one commit per part)
+
+- **F1** — `<!--`/`-->` in `on*` code before a `{{` is refused (the lexer's
+  look-ahead read the current char, not the next). Security hole closed.
+- **E1–E7** — unit coverage reaches raw parts inside adjacent text nodes; the
+  whole-line unit flag is correct at EOF; `for … else` depends on `L`, not on
+  output; effective self-close and a full open-element EOF check; `nil` vs an
+  absent optional filter argument; `<{{` in `title`/`textarea`; else placement,
+  loop scope and valueless-`for` errors.
+- **B1** — URL/`style` interpolations evaluate and print left to right.
+- **C1–C6** — host API: empty top-level array is a map; key UTF-8 checks; depth
+  limit; `ZtmlDataError`; documented; engine tests.
+- **F2/F3** — partial interpolations and attribute metadata survive a broken
+  value/tag; `data-zt-html` content checked on raw bytes; same-position
+  `invalid-interpolation` wins.
+- **A1–A4** — earliest error wins past unclosed constructs; `{{` in an end tag;
+  unsupported references outside strings; unknown statement name before place.
+- **D** — GAPS.md: G1 settled by C4; A1/A2/A3 recorded as unclear wording.
+
 ## Next
 
-Review by the claude agent. No further implementation is planned for 0.1.0.
+No further implementation is planned for 0.1.0. The review is fully applied; the
+engine is ready for re-review.

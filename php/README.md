@@ -107,6 +107,16 @@ error or warning:
 php php/tests/engine/run.php
 ```
 
+Regression tests for every example in the slice 1–6 review live in
+`php/tests/review.php`:
+
+```sh
+php php/tests/review.php
+```
+
+All three runners turn PHP warnings/notices into exceptions so an engine bug
+cannot hide behind a warning.
+
 ## Layout
 
 | Path | What |
@@ -115,6 +125,7 @@ php php/tests/engine/run.php
 | `src/` | engine, small files by topic, comments name spec sections |
 | `tests/run.php` | conformance runner |
 | `tests/engine/` | engine tests beyond the suite (host binding, re-render, random) |
+| `tests/review.php` | regression tests for the slice 1–6 review examples |
 | `tools/` | committed generators (Unicode tables) |
 | `STATUS.md` | progress, exact pass counts |
 | `GAPS.md` | spec gaps found |

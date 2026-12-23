@@ -17,9 +17,12 @@ unpaired surrogate escapes, but it names no error code or position for invalid
 
 Example: `data.json` containing `"\ud800"`.
 
-For now: `Json::decode` throws `ZtmlError` with code `syntax-error` and a
-line:column in the JSON text (code points). No conformance case feeds invalid
-data, so this does not affect the suite.
+For now (settled by review C4): invalid data is **not** a template error, so
+`Json::decode`, `Host::bind` and `Ztml::render` throw a separate
+`Ztml\ZtmlDataError` (a `RuntimeException`, no §3 code or template position).
+For JSON input it also carries a line:column in the JSON text (code points) as
+a convenience. The §3 codes are only about templates. No conformance case feeds
+invalid data, so this does not affect the suite.
 
 ## G2. Maximum JSON nesting depth (§4.1)
 
@@ -84,4 +87,65 @@ Example: `{{ nil }}\n<!-- @props x -->`.
 For now: Reading A — text with any non-whitespace byte, any interpolation,
 ordinary comment, declaration or tag counts as output; whitespace-only text and
 statement comments do not. This keeps the check a compile error (§3), independent
-of data. No conformance case covers it.
+of data. No conformance case covers it. The slice 1–6 review confirmed this
+reading (G5) and the upper-case-only CDATA reading (G4); both stay as they are
+because 0.1.0 is frozen. G2's documented depth limit and G3's whitespace reading
+also stay.
+
+## A1. "only the string is an error" vs the earliest-error rule (§4.5, §3)
+
+§4.5 says that when the text/attribute ends first and a string literal in the
+interpolation is unclosed, "only the string is an error". It is unclear whether
+this overrides §3's "the compile error with the earliest position is reported".
+
+- Reading A: "only the string" just means the interpolation is not *also*
+  reported as unclosed; §3 still reports the earliest error, including one
+  inside the interpolation before the string.
+- Reading B: the unclosed string is the only error reported for that
+  interpolation, hiding any earlier error inside it.
+
+Example: `{{ a" }}` with `a` undeclared — Reading A gives `undeclared-variable`
+at `a` (1:4); Reading B gives `syntax-error` at the opening quote (1:5).
+
+For now (review A1): Reading A. The interpolation's expression is still parsed
+when it is unclosed, so an earlier error inside it wins. The same applies to a
+tag that never ends: `<b title="{{ 1" x` is `syntax-error` at the `<` (1:1).
+
+## A2. Two rules at one `{{` position (§6.3, §8.5, §3)
+
+A `{{` can break two rules at the same offset: it stands where interpolation is
+not allowed / not safe (`invalid-interpolation`), and it is unclosed or its
+content is broken (`syntax-error`). The spec does not say which is reported when
+both land on the same `{{`.
+
+- Reading A: the place/safety check is decided *before* the content is parsed or
+  whether it is closed (§8.5 "before its expr is parsed"), so
+  `invalid-interpolation` wins at that position.
+- Reading B: whichever error the scanner happens to record first wins.
+
+Example: `<b onclick="/{{ 1">x</b>` — Reading A gives `invalid-interpolation`
+at the `{{` (1:14); Reading B gives `syntax-error` there.
+
+For now (review A2): Reading A. At equal offsets `invalid-interpolation` is
+reported before `syntax-error`. This also covers `</p {{ 1 }}>` and
+`<set by="{{ 1">`.
+
+## A3. Unsupported references outside a string (§6.4)
+
+§6.4 says an unsupported reference in an expression is a `syntax-error`, but it
+does not say whether the reference disappears (so its neighbors join into one
+token) or stands as a token that doesn't fit.
+
+- Reading A: it is a token that doesn't fit; it must not disappear and join its
+  neighbors. The error is a `syntax-error` at its `&`, unless something before
+  it is wrong.
+- Reading B: it decodes to nothing, so `e&nbsp;1` reads as the identifier `e1`.
+
+Example: `<!-- @props e -->{{ e&nbsp;1 }}` — Reading A gives `syntax-error` at
+the `&` (1:22); Reading B gives `undeclared-variable` at `e` (1:21) because it
+reads `e1`.
+
+For now (review A3): Reading A. Outside a string literal the unsupported
+reference is kept as a character the expression lexer rejects at the `&`
+position, so neighbors never join. Inside a string it stays a `syntax-error` at
+the opening quote.
