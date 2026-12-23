@@ -36,19 +36,27 @@ final class Compiler
         $files['template'] = $entry;
         $order[] = 'template';
 
-        // Breadth-first: the template, then the files its renders name left to
-        // right, then the files those name, and so on. Each file counts once.
+        // Breadth-first: the template, then the files its data-zt-renders and
+        // @layout name from left to right (§5.6), then the files those name,
+        // and so on. Each file counts once. An @layout stands before all
+        // output, so its file comes before the renders' files (review M2).
+        // Ordering by the position where each target is named keeps the
+        // left-to-right rule even when an @layout is misplaced after output.
         $queue = ['template'];
         while ($queue !== []) {
             $path = array_shift($queue);
             $targets = [];
             foreach ($files[$path]['renders'] as $r) {
-                $targets[] = $r['target'];
+                $targets[] = ['off' => $r['start'], 'target' => $r['target']];
             }
             if ($files[$path]['layout'] !== null) {
-                $targets[] = $files[$path]['layout']['target'];
+                $targets[] = ['off' => $files[$path]['layout']['atOffset'], 'target' => $files[$path]['layout']['target']];
             }
-            foreach ($targets as $t) {
+            usort($targets, static function (array $a, array $b): int {
+                return $a['off'] <=> $b['off'];
+            });
+            foreach ($targets as $tg) {
+                $t = $tg['target'];
                 if ($t['kind'] !== 'file') {
                     continue;
                 }

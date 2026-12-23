@@ -417,6 +417,21 @@ checkFiles('M1 valid path still loads', '<b data-zt-render="\'p\'"></b>',
 checkFiles('M1 valid path#block still loads', '<b data-zt-render="\'p#b\'"></b>',
     ['p' => '<i data-zt-fragment="b">x</i>'], '<b><i>x</i></b>', null, null, ['p']);
 
+// ---- M2. The order of files with @layout (§5.6, review 5) ------------------
+// Files are ordered by where they are named, left to right. An @layout stands
+// before all output, so its file is checked before the renders' files.
+
+checkFiles('M2 layout file before render files', '<!-- @layout \'a\' --><p data-zt-render="\'b\'"></p>',
+    ['a' => '{{ x }}<b data-zt-slot></b>', 'b' => "\n{{ y }}\n"], null, 'undeclared-variable 1:4 a');
+// Left to right among renders, and outer before inner when nested.
+checkFiles('M2 renders left to right', '<i data-zt-render="\'a\'"></i><i data-zt-render="\'b\'"></i>',
+    ['a' => '{{ x }}', 'b' => '{{ y }}'], null, 'undeclared-variable 1:4 a');
+checkFiles('M2 nested render: outer named first', '<i data-zt-render="\'b\'"><i data-zt-render="\'a\'"></i></i>',
+    ['a' => '{{ x }}', 'b' => '{{ y }}'], null, 'undeclared-variable 1:4 b');
+// A misplaced @layout is still the file's own error (invalid-layout at the @).
+checkFiles('M2 layout after output is invalid-layout', '<p data-zt-render="\'b\'"></p><!-- @layout \'a\' -->',
+    ['a' => '{{ x }}', 'b' => '{{ y }}'], null, 'invalid-layout 1:34');
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";
