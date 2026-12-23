@@ -25,12 +25,10 @@ one case the engine already passes: the suite is now **908 cases**. Every L exam
 is a regression test in `php/tests/review.php` (now 100 checks). No previously
 passing case changed.
 
-**Transitional version note.** `SPEC_VERSION` is still `0.1.0` — the last released
-version the engine fully implements (all 461 original cases still pass). The
-worktree's `VERSION` is now `0.3.0-draft`, so the engine test "SPEC_VERSION matches
-VERSION file" fails until slices 7–9 are done and the constant moves to the draft
-(with its commit, per PORTING.md). This is the one expected engine-test failure at
-this stopping point; it is not hidden.
+**Version note.** `SPEC_VERSION` is now `0.3.0-draft` (with `SPEC_COMMIT = 72df2ad`,
+the suite commit, per PORTING.md "Saying what you support" for a draft). It matches
+the worktree's `VERSION`, so the engine test "SPEC_VERSION matches VERSION file"
+passes. All 908 conformance cases pass.
 
 **The slice 1–6 review (`ztml-php-review.md`) has been applied in full**, in the
 order it gave: F1 (security) first, then E, B, C, the rest of F, A, and the
@@ -452,11 +450,22 @@ Design notes (kept as the record):
 - Reuse the §4.1 JSON decoder for the body; the merge must not mutate its input
   (a loop starts from the same body each time).
 
+## Step 6 — spec version + engine tests (done)
+
+All 908 cases pass, so `SPEC_VERSION` moved to `0.3.0-draft` (`SPEC_COMMIT =
+72df2ad`) and the engine tests were extended to files (loader, block-in-file, files
+rendering each other, path validation before loading, error path), `$app`
+(per-render values with no leak, nil for a registered key without a value,
+unregistered key rejected), blocks (fragment in place + local render, snippet by
+name, host block render), slots (named fill + unnamed content, fallback), JSON
+scripts (`data-zt-json` escaping, merge loop starting fresh), re-rendering one
+compiled template (blocks + files + `$app`) twice with different data, and 4000
+random block/slot/JSON templates with a loader that never raise a PHP error or
+warning. Engine tests: **63 passed, 0 failed**. Review tests: 100 passed.
+
 ## Next
 
-Step 6 (all 908 cases pass): set `SPEC_VERSION` to `0.3.0-draft` (naming the suite
-commit, per PORTING.md "Saying what you support"), and extend the engine tests to
-files, `$app`, blocks, slots and JSON scripts — random input without PHP errors or
-warnings, and rendering one compiled template twice with different data. Then stop
-(blocks/slots/layouts/JSON scripts are now all implemented; nothing further is
-pending for 0.3.0-draft).
+Nothing pending for 0.3.0-draft: slices 1–9 are complete and every conformance case
+passes. Stop here (per the task: do not start further features). A future released
+version would re-freeze the rules and the suite; a draft can still change, so the
+engine names the commit it implements.

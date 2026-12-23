@@ -1,8 +1,9 @@
 # ztml for PHP
 
 A PHP engine for the [ztml](../README.md) template language, written from
-[SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.1.0**
-(`Ztml\Ztml::SPEC_VERSION`).
+[SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
+`72df2ad`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 908
+conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
 - No Composer packages, no template or HTML parser library. The HTML scanner
@@ -30,14 +31,30 @@ $t = Ztml::compile($templateString);  // compile errors thrown here, no data
 echo Ztml::render($t, $hostData);     // strict mode (default)
 echo Ztml::render($t, $hostData, 'lax');
 
-Ztml::SPEC_VERSION;                   // "0.1.0"
+// Files (§5.6): a loader maps a data-zt-render path to its template text, or
+// null when the file does not exist. The entry is always the path "template".
+// Paths are validated before the loader is called, so a target can never reach
+// outside the folder the loader confines itself to.
+$t = Ztml::compile($templateString, [], fn(string $path) => $files[$path] ?? null);
+
+// $app (§4.7): register keys at compile, supply values per render.
+$t = Ztml::compile($templateString, ['user']);
+echo Ztml::render($t, $hostData, 'strict', ['user' => $currentUser]);
+
+// Render one fragment/snippet of the entry with the data as its inputs (§5.6).
+echo Ztml::render($t, $hostData, 'strict', [], 'post-row');
+
+Ztml::SPEC_VERSION;                   // "0.3.0-draft"
+Ztml::SPEC_COMMIT;                    // "72df2ad" (the suite commit for a draft)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 
 `ZtmlError` carries `->errorCode` (the §3 code), `->errorLine`, `->errorColumn`
-(1-based, columns count code points), and `->toCodeLineColumn()` returning
-`"code line:column"`. (`errorLine`/`errorColumn` are named so because PHP's
-`Exception` already declares `$line`.)
+(1-based, columns count code points), `->errorPath` (the file the error is in,
+`"template"` for the entry), `->toCodeLineColumn()` returning `"code line:column"`,
+and `->toConformance()` which appends `" path"` when the error is in another file.
+(`errorLine`/`errorColumn` are named so because PHP's `Exception` already declares
+`$line`.)
 
 Invalid **data** is not a template error: `Ztml::render`, `Ztml\Host::bind` and
 `Ztml\Json::decode` throw a separate `Ztml\ZtmlDataError` (a `RuntimeException`,
@@ -46,8 +63,9 @@ and `->jsonColumn` in the JSON text. Catch `ZtmlError` for template compile/rend
 errors and `ZtmlDataError` for bad data.
 
 `Ztml::render` accepts any host value and binds it (§4.2); it must bind to a map.
-`CompiledTemplate::render(ZtmlMap $data, string $mode)` renders already-bound
-ztml data.
+`CompiledTemplate::render(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app =
+null, ?string $block = null)` renders already-bound ztml data; `$block` renders only
+that fragment/snippet of the entry.
 
 ## Host binding (§4.2, PHP)
 
@@ -95,13 +113,16 @@ php php/tests/run.php lookup     # one group
 ```
 
 The runner reads files as raw bytes, decodes `data.json` with `Ztml\Json` (the
-decoder users get), compares output bytes or the `"code line:column"` error
-form, fails if it finds no cases, prints passed/failed counts per group, and
-exits non-zero if any case fails.
+decoder users get), supplies the case folder as the file root for `data-zt-render`
+(confined by a realpath check), reads `app.json` for `$app` and `meta.json` for the
+mode and an optional `block`, compares output bytes or the `"code line:column"`
+error form (with a file path when the error is in another file), fails if it finds
+no cases, prints passed/failed counts per group, and exits non-zero if any case
+fails.
 
-Beyond the suite, engine tests cover host binding, re-rendering one compiled
-template with different data, and random input that must never raise a PHP
-error or warning:
+Beyond the suite, engine tests cover host binding, files, `$app`, blocks, slots and
+JSON scripts, re-rendering one compiled template with different data, and random
+input that must never raise a PHP error or warning:
 
 ```sh
 php php/tests/engine/run.php
