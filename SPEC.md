@@ -124,7 +124,10 @@ In a conformance test, `data.json` is the render context.
 - Numbers are finite. NaN, infinities and numbers too large for a double aren't
   JSON-shaped data, so host binding and JSON decoders must reject them.
 - Host binding and JSON decoders must reject invalid UTF-8 and unpaired UTF-16
-  surrogate escapes (`\uD800`..`\uDFFF`).
+  surrogate escapes (`\uD800`..`\uDFFF`), also in keys.
+- Data that is rejected isn't one of the errors in §3, which are only about
+  templates. How it is reported is up to the implementation. An implementation may
+  also reject data that is nested too deeply, and must document its limit.
 - Map order is observable, so a `data.json` decoder must preserve it. Common
   decoders don't: Go's `map[string]any` loses the order, and JavaScript objects
   move integer-like keys to the front. If a map or JSON object sets a key that
@@ -217,8 +220,10 @@ Only `nil` and `false` are falsy. Every other value is truthy, including `""`,
 around tokens are ignored. The interpolation ends at the first `}}` that isn't
 inside a string literal, so nested maps need a space between their closing
 braces: `{ a: { b: 1 } }`. If the text or attribute value it is in ends first
-(§6.1), the interpolation is unclosed, unless a string literal in it is unclosed
-(§5.4). In that case only the string is an error.
+(§6.1), the interpolation is unclosed, which is an error at the `{{`. If that is
+because a string literal in it is unclosed (§5.4), the error is at the string
+instead, and an earlier error in the expression still comes first (§3):
+`{{ usr" }}` with `usr` undeclared is an `undeclared-variable` error.
 
 | Value | Output |
 |---|---|
@@ -595,10 +600,13 @@ order:
 ### 5.3 Statement comments
 
 A statement comment is an HTML comment (§6.1) whose first non-whitespace character is
-`@`. It never appears in the output: removing it removes its unit (§5.2).
+`@`. It never appears in the output: removing it removes its unit (§5.2). In this
+section, whitespace means spaces, tabs, CR and LF. A form feed isn't whitespace here,
+so a comment with one before the `@` is an ordinary comment.
 
 The `@` must be followed directly by the name of a statement defined in this
-section. Anything else is a `syntax-error` at the `@`.
+section. Anything else is a `syntax-error` at the `@`, wherever the comment stands.
+Whitespace between the parts of a statement is ignored.
 
 Any other HTML comment is output unchanged, and `{{ }}` inside it isn't
 evaluated.
@@ -632,9 +640,9 @@ A name with a value, such as `compact: false`, has a default:
   are evaluated in order before the file is rendered, and only when they are
   needed. They see `$app` and the names before them in the list, not their own
   name or later ones.
-- A file may contain at most one `@props`, and only whitespace (spaces, tabs, CR
-  and LF) and `@layout` may precede it; breaking either rule is an `invalid-props`
-  error.
+- A file may contain at most one `@props`, and only whitespace and `@layout` may
+  precede it; breaking either rule is an `invalid-props` error. Whether something
+  else before it has any output doesn't matter: `{{ nil }}` isn't allowed either.
 - Names are declared from the `@props` onward. A name used before it is an
   `undeclared-variable` error.
 - Declaring the same name more than once in `@props` is a
@@ -674,9 +682,8 @@ of the file inside a `data-zt-render` with the same target and inputs (§5.6):
 
 - The string is a target as in §5.6, and each `argument` passes an input. The
   layout sees nothing else of the file.
-- A file may contain at most one `@layout`. Only whitespace (spaces, tabs, CR and
-  LF), `@props` and `@assign` may precede it. Breaking either rule is an
-  `invalid-layout` error.
+- A file may contain at most one `@layout`. Only whitespace, `@props` and `@assign`
+  may precede it. Breaking either rule is an `invalid-layout` error.
 - The arguments see the names declared before the `@layout`, so put it after
   `@props` and `@assign` to use them there.
 - Everything after the `@layout` is the content for the slots of the layout.
@@ -828,7 +835,8 @@ Filters chain from left to right: `x | f | g` is `(x | f) | g`.
 - **No type coercion:** every filter checks the types of its input and arguments
   and raises `type-error` at the filter name on any mismatch (including when a
   safe integer—a `number` with zero fractional part within `±(2^53 - 1)`—is
-  required and a fractional or unsafe number is given). All types, including
+  required and a fractional or unsafe number is given). An argument with the value
+  `nil` isn't left out: `items | join: nil` is a `type-error`. All types, including
   those of list items, are checked before any `value-error` is raised.
 - **`nil` propagation:** for every filter except `default` and `json`, when the
   input value is `nil`, the filter returns `nil` immediately after its arguments
@@ -1202,7 +1210,7 @@ space after `<`, or `&lt;` (§6.4).
 - Comments and declarations are output unchanged, except for statement comments
   (§5.3). `{{ }}` inside them isn't evaluated.
 - These are a `syntax-error` at the `<`: a declaration without a `>`, a
-  `<![CDATA[`, and `</` followed by anything but a letter.
+  `<![CDATA[` (in upper case only, as in HTML), and `</` followed by anything but a letter.
 
 ### 6.2 Tags
 
@@ -1258,7 +1266,12 @@ In these places, `{{` is an `invalid-interpolation` error:
   attributes and in unquoted values
 - in a directive attribute value, outside a string literal (§5.2)
 - in raw text
-- in text, directly after a `<`, because the value could turn it into a tag
+- in text, directly after a `<`, because the value could turn it into a tag. This
+  includes the content of text-only elements.
+
+The same goes for the places that §8 excludes. What follows such a `{{` doesn't
+matter: it is this error even if the interpolation is unclosed or has a mistake in it,
+or if the place would be a `syntax-error` for any other character, as in `</p {{ x }}>`.
 
 `{{` always means an interpolation in the places where it is allowed. To output a
 literal `{{`, write `&#123;&#123;`.
@@ -1278,7 +1291,8 @@ So `{{ a &lt; b }}` and `data-zt-if="a &lt; b"` compare, and
 are decoded once: `&amp;lt;` is the text `&lt;`.
 
 Any other `&name;` (a letter, then letters or digits), and a number excluded
-above, is unsupported. In a string it is a `syntax-error` at the opening quote.
+above, is unsupported. In a string it is a `syntax-error` at the opening quote, and
+anywhere else in an expression it is a `syntax-error` at its `&`.
 For example, write `&#160;` for `&nbsp;`. Any other `&` is an ordinary character,
 so `"Tom & Jerry"` and `"?a=1&b=2"` work.
 

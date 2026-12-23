@@ -6,6 +6,27 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
+## 0.3.0-draft (not released)
+
+No new features. A second engine, in PHP, showed where the rules could be read in two
+ways. Templates that work keep their result, except as listed under "Settled".
+
+Settled:
+
+- A form feed isn't whitespace in a statement comment (§5.3): `statement-comment/form-feed-*`
+- An unclosed string doesn't hide an earlier error (§4.5): `syntax/*-before-bad-string`
+- `{{` where it isn't allowed is always `invalid-interpolation`, whatever follows it
+  (§6.3): `interpolation-place/*-unclosed`, `interpolation-place/end-tag`
+- An unsupported character reference outside a string is a `syntax-error` at its `&`
+  (§6.4): `reference/unsupported-outside-string`
+- Data that can't be read isn't a template error, and an engine may limit how deeply
+  data is nested (§4.1). The suite doesn't cover this.
+
+The other changes are clearer wording, and more tests for rules that were already clear:
+units next to `{{ }}` and at the end of a file, `data-zt-else` after a loop without output,
+missing end tags, `nil` as a filter argument, `<!--` in `on*` attributes, and the order of
+errors.
+
 ## 0.2.0 (2026-12-23)
 
 Templates that work in 0.1.0 give the same result. Everything new was an error
