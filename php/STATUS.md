@@ -1,13 +1,70 @@
 # PHP engine status
 
-**Complete for the current spec 0.3.0-draft at commit `56a9fc4`.** Every
-conformance case passes: **1065 passed, 0 failed (1065 cases)** — no case is
-skipped. Beyond the suite: engine tests **149 passed, 0 failed**, review
-regression tests **135 passed, 0 failed**. `SPEC_VERSION` is `0.3.0-draft` with
-`SPEC_COMMIT = 56a9fc4` (the last commit that changed SPEC.md or tests/); it
-matches the worktree's `VERSION`. The security fixes T1/T2 and the review fixes
-R1–R3 (below) are applied; steps 1–6 brought the engine from the earlier 913-case
-state up to the draft, and the older record is kept as history.
+**Complete for the current spec 0.3.0-draft at commit `e6dd533`.** Every
+conformance case passes: **1097 passed, 0 failed (1097 cases)** — no case is
+skipped. Beyond the suite: engine tests **173 passed, 0 failed**, review
+regression tests **154 passed, 0 failed**. `SPEC_VERSION` is `0.3.0-draft` with
+`SPEC_COMMIT = e6dd533` (the last commit that changed SPEC.md or tests/); it
+matches the worktree's `VERSION`. The `e6dd533` spec rules U1–U5 (below) are
+applied on top of the security fixes T1/T2 and the review fixes R1–R3; the older
+record is kept as history.
+
+## Spec rules at `e6dd533` — U1–U5 (done)
+
+A second Go review found more spec gaps, fixed in `e6dd533` with 32 new cases
+(1097 in all). PHP was at 1071/1097; the 26 failures were all the new rules. One
+commit per step, the whole suite run after each; no previously passing case changed
+(the commit itself changed `directive/svg-context`, `directive/svg-closed-by-parent`
+and `html/math-svg-foreign-object-style`).
+
+- **U1 (`7d935ec`) — matching end tags (§5.2, §6.2).** `noscript`, `svg` and `math`
+  and every non-void, non-self-closing element inside them need matching, properly
+  nested end tags, exactly as in directive elements: the tree builder's strict
+  nesting extends to their contents and the EOF check reports the earliest unclosed
+  one. `<noscript/>` is a `syntax-error` at the `/` everywhere. The scanner's
+  open-element stack now uses the same self-close rule as the tree builder
+  (`Scanner::selfClosesIn`), so a `<div/>` no longer looks closed and an end tag can
+  no longer pop a `noscript`/`svg` around it and turn off the §6.2 checks (review
+  PHP-2). A special/`noscript` self-close sets `breakOff` so the error at the `/` is
+  not hidden by the EOF check (review PHP-9). Suite 1071 → **1081**.
+- **U2 (`8a08d9b`) — raw text and moved markup (§6.2, §5.7).** Markup in a raw text
+  element is an error anywhere inside an open `svg`/`math`, also in a `foreignObject`
+  (`Scanner::anySvgMathOpen`, not the self-close context a `foreignObject` resets).
+  `data-zt-render`/`slot`/`push`/`stack` are an `invalid-directive` on or anywhere
+  inside an open `noscript`/`svg`/`math`, also in a `foreignObject`; the place check
+  now covers render and slot too. Suite 1081 → **1090**.
+- **U3 (`0ddeec3`) — nesting limit 100 (§4.1, §5.4, §7.2).** `Expr` counts open `(`,
+  `[`, `{` and `not` (values, groups, ranges, lookups) and reports the 101st at its
+  first character while parsing; `JsonScript` counts the body's `{` as level 1.
+  Verified 3 MB of `[` in `decodeJson` is a `ZtmlDataError` (limit 1024) in ~0.07s and
+  60,000 nested brackets/lookups and a 3 MB merge body are `syntax-error`s — none
+  crash PHP (review PHP-11). Suite 1090 → **1094**.
+- **U4 (`c208b0e`) — byte order mark (§6).** `Source` strips a leading U+FEFF where
+  each file's `Source` is built, so it is not output and columns skip it — for the
+  entry and every rendered file. Suite 1094 → **1097** (whole suite passes).
+- **U5 (`4c4a5d7`) — own checks.** `uniq` was quadratic (pairwise `Value::equals`,
+  review PHP-4): it now uses a hash set on `Value::identity`, a canonical byte key
+  equal exactly when `equals()` is (maps order-independent, lists order-dependent,
+  −0 == 0). 50,000 maps ~0.5s. Measured the 1 MB attribute/URL values and 10,000
+  `{{ x }}&amp;` text: all linear. Added engine tests for those bounds, for an
+  attribute without a value in a `<noscript>` (kept, interpolations still processed),
+  and for `</ſcript>` (U+017F): ASCII case folding only, so it is content inside
+  `script`/`style`, never the end tag; standalone it is `</` + a non-letter, a
+  `syntax-error` (§6.1). Suite stays **1097**.
+
+After U1–U5: suite **1097/1097**, engine **173/173**, review **154/154**.
+`SPEC_COMMIT` set to `e6dd533`; README and STATUS updated, GAPS G2 revised. The
+review tests that encoded the pre-`e6dd533` T2/U1 behavior were updated to the new
+spec (the new conformance cases confirm the new answers), not skipped.
+
+**Still open from the security review (`.tmp/BUGS-php.md`), outside the U1–U5 spec
+scope:** PHP-1 (numeric object property names → `TypeError`), PHP-3 (non-UTF-8
+template turns off the JS check — needs a spec decision, see GAPS G6), PHP-5 (46
+numbers print one digit too many), PHP-6 (a few MB of text in some filters exhaust
+memory), PHP-7 (`data-zt-class` repeats classes without a static `class`), PHP-8
+(`&nbsp;` in a directive reports the wrong error), PHP-10 (some unusual templates
+compile slowly) and PHP-12 (slow JSON decode, property-hook message, caching). PHP-2,
+PHP-4, PHP-9 and PHP-11 were fixed with U1/U2/U5/U3.
 
 ## Security fixes — T1/T2 (done)
 

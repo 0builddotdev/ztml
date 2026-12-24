@@ -2,7 +2,7 @@
 
 A PHP engine for the [ztml](../README.md) template language, written from
 [SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
-`56a9fc4`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1065
+`e6dd533`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1097
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -63,7 +63,7 @@ $result->stacks;                               // ZtmlMap name => content, in or
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
 Ztml::SPEC_VERSION;                   // "0.3.0-draft"
-Ztml::SPEC_COMMIT;                    // "56a9fc4" (the suite commit for a draft)
+Ztml::SPEC_COMMIT;                    // "e6dd533" (the suite commit for a draft)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 
@@ -153,14 +153,38 @@ The conformance suite does not cover host binding; `php/tests/engine` tests it.
   the whole render — also
   pushes after it, in other files and in slots — replacing its unit; the first
   rendered one wins, later ones output nothing. A stack reached inside a running
-  push is a render `invalid-directive`. Both are `invalid-directive` inside an open
-  `<noscript>` or in SVG or MathML (§5.2).
+  push is a render `invalid-directive`.
+- **Moved markup stays out of foreign/raw places (§6.2).** `data-zt-render`,
+  `data-zt-slot`, `data-zt-push` and `data-zt-stack` are an `invalid-directive`
+  **on or anywhere inside** an open `<noscript>`, `<svg>` or `<math>` element, also
+  in a `foreignObject`: the markup was checked for the place it is written, not the
+  place it is output. To reuse an icon, put its whole `<svg>` in the file or snippet.
 - **Left-over stacks.** Something pushed to a stack that is never rendered (a host
   block render, or a misspelled name) is returned next to the output by
   `renderResult()`, by name in the order they first got non-empty content
   (empty-only stacks left out). `render()` throws `LogicException` rather than drop
   them silently; when none are left over it returns the plain output string. On a
   render error there is no output and no stacks.
+
+## Template rules added at `e6dd533`
+
+- **Matching end tags (§5.2, §6.2).** A `noscript`, `svg` or `math` element and
+  every non-void, non-self-closing element inside it needs a matching, properly
+  nested end tag, exactly as in directive elements; a mismatched end tag and an
+  unclosed one are `syntax-error`s. `<noscript/>` is a `syntax-error` at the `/`
+  everywhere. Browsers can end these elements somewhere else than ztml, so the tags
+  have to agree.
+- **Raw text in SVG/MathML (§6.2).** The raw text elements (`script`, `style`, …)
+  are not special inside an open `svg` or `math`, also in a `foreignObject`: a `<`
+  that starts markup in their content is a `syntax-error`.
+- **Nesting limit (§5.4, §7.2).** At most 100 of `(`, `[`, `{` and `not` may be open
+  inside each other in one expression (values, groups, ranges and lookups all
+  count); the 101st is a `syntax-error` at its first character. A
+  `data-zt-json-merge` body counts its opening `{` as the first level and rejects a
+  `{` or `[` inside 100 others. The limit is checked while parsing, so very deep
+  input is an error, never a crash.
+- **Byte order mark (§6).** A U+FEFF at the start of a file (also a rendered one) is
+  ignored: not output, and columns are counted without it. Elsewhere it is ordinary.
 
 ## Custom filters
 
@@ -190,14 +214,18 @@ and the loader contract, `$app`, blocks, slots, JSON scripts, `data-zt-once`,
 `data-zt-push`/`data-zt-stack` and the `renderResult` API, re-rendering one
 compiled template with different data (including once and stacks, so nothing stays
 in the template), and random input with all directives that must never raise a PHP
-error or warning:
+error or warning. They also cover the `e6dd533` rules: the expression/json-merge
+nesting limit and that very deep input (3 MB of `[`, 60,000 nested brackets) is an
+error and never crashes PHP; linear time for a 1 MB attribute/URL value, `uniq` on
+50,000 maps and 10,000 `{{ x }}&amp;`; an attribute without a value in a
+`<noscript>`; and `</ſcript>` (U+017F) not being an end tag:
 
 ```sh
 php php/tests/engine/run.php
 ```
 
-Regression tests for every example in the slice 1–6 review live in
-`php/tests/review.php`:
+Regression tests for every example in the slice 1–6 review and the T1/T2, R1–R3 and
+U1–U5 fixes live in `php/tests/review.php`:
 
 ```sh
 php php/tests/review.php

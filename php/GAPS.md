@@ -24,9 +24,9 @@ For JSON input it also carries a line:column in the JSON text (code points) as
 a convenience. The §3 codes are only about templates. No conformance case feeds
 invalid data, so this does not affect the suite.
 
-## G2. Maximum JSON nesting depth (§4.1)
+## G2. Maximum JSON nesting depth (§4.1) — settled in part by `e6dd533`
 
-The spec sets no limit on JSON nesting depth. An unbounded recursive decoder
+The spec set no limit on JSON nesting depth. An unbounded recursive decoder
 can exhaust the PHP stack on hostile input.
 
 - Reading A: accept any depth the host can handle.
@@ -34,8 +34,16 @@ can exhaust the PHP stack on hostile input.
 
 Example: `data.json` = 100000 nested `[`.
 
-For now: `Json::decode` rejects nesting deeper than 1024 with `syntax-error`.
-This is a documented host limit (README), not a language rule.
+`e6dd533` settled the safety part: §4.1 now says an implementation *may* reject
+deeply nested data and *must document its limit*, and that **deep nesting must never
+crash it, also in JSON text**. The exact limit stays implementation-defined.
+
+For now: `Json::decode` and `Host::bind` reject nesting deeper than 1024 with a
+`ZtmlDataError` (a documented host limit, README), checked while recursing so the
+stack never overflows. Verified: 3 MB of `[` is a `ZtmlDataError` in ~0.07s, no crash
+(engine test). Separately, `e6dd533` made the *compile-time* nesting limit a language
+rule: 100 for expressions (§5.4) and for a `data-zt-json-merge` body (§7.2),
+implemented in U3 — that part is no longer a gap.
 
 ## G3. Which whitespace set in §5.3 (FF ambiguity)
 
@@ -91,6 +99,29 @@ of data. No conformance case covers it. The slice 1–6 review confirmed this
 reading (G5) and the upper-case-only CDATA reading (G4); both stay as they are
 because 0.1.0 is frozen. G2's documented depth limit and G3's whitespace reading
 also stay.
+
+## G6. A template that isn't valid UTF-8 (§4.1, §6, §8.5)
+
+§4.1 requires *data* to be valid UTF-8, but the spec never says a *template* must
+be. The scanner and the §3 position mapping work on bytes and count code points, so
+they assume UTF-8. The security review (`.tmp/BUGS-php.md`, PHP-3) showed that a
+non-UTF-8 byte can turn off the §8.5 JavaScript check: a leading byte such as `E9`
+(Latin-1 `é`) is read as a 2-byte sequence and swallows the following quote, so the
+check no longer knows where a JS string ends.
+
+- Reading A: a template may be any bytes; non-UTF-8 is accepted and scanned as-is
+  (columns then count bytes as if they were code points).
+- Reading B: a template must be valid UTF-8; the first invalid byte is a
+  `syntax-error` there (what the Go engine does, and the review's suggestion).
+
+Example: a file saved as Latin-1, `<!-- @props x --><b onclick="f('café', '{{ x | json }}')">`
+where `é` is the single byte `E9`. Under A it compiles and, with `x` = `');alert(1)//`,
+a click runs `alert(1)`; under B it is a `syntax-error` at the `E9`.
+
+For now: unchanged (reading A) — the engine still accepts a non-UTF-8 template. This
+is a security hole the review flagged, but the spec is silent, so it is reported here
+rather than guessed (hard rule 3); it needs a spec decision. No conformance case feeds
+a non-UTF-8 template, so the suite is unaffected.
 
 ## A1. "only the string is an error" vs the earliest-error rule (§4.5, §3)
 
