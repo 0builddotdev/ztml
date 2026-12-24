@@ -217,8 +217,7 @@ final class JsonScript
                 $this->fail($open, 'line break or control character in string');
             }
             if ($c !== '\\') {
-                $len = $o < 0x80 ? 1 : ($o < 0xE0 ? 2 : ($o < 0xF0 ? 3 : 4));
-                $len = min($len, $this->end - $this->pos);
+                $len = strcspn($this->s, Json::STRING_SPECIAL, $this->pos, $this->end - $this->pos);
                 $out .= substr($this->s, $this->pos, $len);
                 $this->pos += $len;
                 continue;

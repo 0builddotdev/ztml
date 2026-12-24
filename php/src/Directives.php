@@ -227,7 +227,7 @@ final class Directives
                 // Declared once "<identifier> in" has been parsed, even when
                 // the collection expression then fails (§5.2 Scope).
                 if ($forClause['var'] !== null && $forClause['inSeen']) {
-                    $outerDecls[] = ['names' => [$forClause['var'], 'forloop'], 'from' => 0];
+                    Expr::declare($outerDecls, [$forClause['var'], 'forloop'], 0);
                 }
             }
             break;
@@ -274,7 +274,7 @@ final class Directives
                     'nameOff' => $parsed['nameOff'] ?? $attr['nameStart'],
                     'inputs' => $parsed['inputs'] ?? [],
                 ];
-                $blockDecls = [['names' => array_column($block['inputs'], 'name'), 'from' => 0]];
+                $blockDecls = array_fill_keys(array_column($block['inputs'], 'name'), 0);
             }
         }
 
@@ -323,7 +323,7 @@ final class Directives
             $attrDecls = $blockDecls;
         } elseif ($firstScopeKind === 'fill') {
             $attrDecls = $decls;
-            $attrDecls[] = ['names' => $fillNames ?? [], 'from' => 0];
+            Expr::declare($attrDecls, $fillNames ?? [], 0);
         } else {
             $attrDecls = $outerDecls;
         }
@@ -495,6 +495,11 @@ final class Directives
             if ($bad) {
                 $errors[] = self::err('syntax-error', $inString ? $strStart : $off, 'unsupported character reference');
                 $prevBrace = false;
+                if (!$inString) {
+                    // A token that doesn't fit, so that it doesn't join its neighbors (§6.4).
+                    $chars[] = "\0";
+                    $offs[] = $off;
+                }
                 continue;
             }
             if ($c === '') {

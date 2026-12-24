@@ -17,17 +17,13 @@ final class TreeBuilder
     private array $errors = [];
     private bool $mismatch = false;
     private bool $badSelfClose = false;
+    /** @var list<array{0: int, 1: int}> the units of the statement comments, and how far they reach */
     private array $removed = [];
+    private array $removedReach = [];
     private array $propsDecls;
     private int $n;
     private int $len;
     private string $s;
-    /** @var array<int, bool> per start-token: in SVG or MathML (§5.2) */
-    private array $svgCtx = [];
-    /** @var array<int, bool> per start-token: effective self-close */
-    private array $scEff = [];
-    /** @var array<int, bool> per start-token: carries a known directive */
-    private array $isDir = [];
     /** @var ?array the parsed @props declarations (names + defaults) for render. */
     private ?array $propsInfo = null;
     /** @var array<string, array> block name => fragment/snippet definition (§5.6). */
@@ -60,6 +56,8 @@ final class TreeBuilder
         private readonly bool $aborted,
         private readonly bool $breakOff = false,
         private readonly array $appKeys = [],
+        /** @var list<int> the tokens of the start tags that are never closed */
+        private readonly array $open = [],
     ) {
         $this->n = count($tokens);
         $this->s = $src->text;
@@ -71,7 +69,7 @@ final class TreeBuilder
             }
         }
         usort($this->removed, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
-        $this->precompute();
+        $this->removedReach = self::reach($this->removed);
     }
 
     /**
@@ -91,7 +89,7 @@ final class TreeBuilder
         foreach ($r['errors'] as $e) {
             $this->errors[] = $e;
         }
-        $this->propsDecls = [['names' => $r['names'], 'from' => $props['offset']]];
+        $this->propsDecls = array_fill_keys($r['names'], $props['offset']);
         $this->propsInfo = ['names' => $r['names'], 'decls' => $r['decls'], 'offset' => $props['offset']];
     }
 
@@ -121,64 +119,6 @@ final class TreeBuilder
         return [$chars, $offs];
     }
 
-    /** The declaration groups an expression sees (the running scope, by value). */
-    private function exprDecls(array $decls): array
-    {
-        return $decls;
-    }
-
-    /** One forward pass: svg/math context, effective self-close, directive-ness. */
-    private function precompute(): void
-    {
-        $stack = [];
-        // The open svg/math/foreignObject elements are tracked incrementally as a
-        // stack of [main-stack index, name, context], so each start tag is O(1)
-        // instead of scanning the whole open-element stack (O(n^2); review K).
-        // context is the "in SVG or MathML" value (§5.2) an element directly inside
-        // this one sees: svg/math -> true; a foreignObject -> true only when the
-        // innermost open svg/math around it is math (in svg it resets to HTML; in
-        // math browsers don't know it, so it is transparent). $svgMathStack holds
-        // just the open svg/math names so a foreignObject's surrounding svg/math is
-        // known in O(1) when it is pushed.
-        $ctxStack = [];
-        $svgMathStack = [];
-        foreach ($this->tokens as $k => $t) {
-            if ($t['kind'] === 'start') {
-                $ctx = $ctxStack !== [] ? $ctxStack[count($ctxStack) - 1][2] : false;
-                $this->svgCtx[$k] = $ctx;
-                $this->scEff[$k] = $t['selfClose'] && $this->selfCloses($t['lname'], $ctx);
-                $this->isDir[$k] = $this->isDirectiveToken($t);
-                if (!$t['void'] && !$this->scEff[$k]) {
-                    $ln = $t['lname'];
-                    if ($ln === 'svg' || $ln === 'math') {
-                        $ctxStack[] = [count($stack), $ln, true];
-                        $svgMathStack[] = $ln;
-                    } elseif ($ln === 'foreignobject') {
-                        $around = $svgMathStack !== [] ? $svgMathStack[count($svgMathStack) - 1] : '';
-                        $ctxStack[] = [count($stack), $ln, $around === 'math'];
-                    }
-                    $stack[] = $ln;
-                }
-            } elseif ($t['kind'] === 'end') {
-                $ln = strtolower($t['name']);
-                for ($j = count($stack) - 1; $j >= 0; $j--) {
-                    if ($stack[$j] === $ln) {
-                        while (count($stack) > $j) {
-                            array_pop($stack);
-                        }
-                        while ($ctxStack !== [] && $ctxStack[count($ctxStack) - 1][0] >= $j) {
-                            $popped = array_pop($ctxStack);
-                            if ($popped[1] === 'svg' || $popped[1] === 'math') {
-                                array_pop($svgMathStack);
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
     /** @return array{nodes: list<array>, errors: list<array>} */
     public function build(): array
     {
@@ -186,7 +126,7 @@ final class TreeBuilder
         $decls = $this->propsDecls;
         $nodes = $this->children($pos, null, $decls, false);
         $nodes = $this->buildChains($nodes);
-        $this->applyCoverage($nodes);
+        $this->applyCoverage($nodes, $this->removed);
         $this->eofCheck();
         $this->collectBlocks($nodes);
         if ($this->layout !== null) {
@@ -223,7 +163,7 @@ final class TreeBuilder
             return ['kind' => 'interp', 'node' => $interp['node'], 'off' => $interp['off'],
                 'attrName' => $interp['attrName']];
         }
-        $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $this->exprDecls($decls),
+        $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
             $interp['decodeErrorOff'] ?? -1, $this->appKeys);
         $r = $expr->parse();
         foreach ($r['errors'] as $e) {
@@ -237,7 +177,7 @@ final class TreeBuilder
     private function parseStartInterps(array &$t, array $decls): void
     {
         foreach ($t['interps'] as &$interp) {
-            $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $this->exprDecls($decls),
+            $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
                 $interp['decodeErrorOff'] ?? -1, $this->appKeys);
             $r = $expr->parse();
             $syntaxError = false;
@@ -289,26 +229,23 @@ final class TreeBuilder
     /** Parse one element (start tag at $pos). Consumes its end tag when present. */
     private function element(int &$pos, array &$decls, bool $strict): array
     {
-        $idx = $pos;
         $t = $this->tokens[$pos];
         $pos++;
         $lname = $t['lname'];
-        $selfCloseEff = $this->scEff[$idx];
+        $selfCloseEff = $t['closesItself'];
 
         // A fill sees the scope around its data-zt-render element (or the @layout),
         // not the running content scope (§5.6): content @assigns and the fill's own
-        // loop variable are not visible to it.
+        // loop variable are not visible to it. In a wrong place, it sees what is
+        // declared around its element.
         $baseDecls = $decls;
         foreach ($t['attrs'] as $a) {
             if (strtolower($a['name']) === 'data-zt-fill') {
-                for ($k = count($this->dirStack) - 1; $k >= 0; $k--) {
-                    if ($this->dirStack[$k]['isRender']) {
-                        $baseDecls = $this->dirStack[$k]['decls'];
-                        break 2;
-                    }
-                }
-                if ($this->layoutDecls !== null) {
-                    $baseDecls = $this->layoutDecls;
+                $around = $this->dirStack !== [] ? $this->dirStack[count($this->dirStack) - 1] : null;
+                if ($around === null) {
+                    $baseDecls = $this->layoutDecls ?? $decls;
+                } elseif ($around['isRender']) {
+                    $baseDecls = $around['decls'];
                 }
                 break;
             }
@@ -419,7 +356,7 @@ final class TreeBuilder
         // output, so data-zt-render/slot/push/stack are an invalid-directive on or
         // anywhere inside an open noscript, svg or math element, also in a
         // foreignObject. This looks only at the file itself (§5.2, §5.7).
-        $movedForbidden = ($t['inNoscript'] ?? false) || ($t['inSvgMathAny'] ?? false)
+        $movedForbidden = ($t['inNoscript'] ?? false) || ($t['inGraphic'] ?? false)
             || in_array($lname, ['noscript', 'svg', 'math'], true);
         foreach ([$renderDir, $slotDir, $pushDir, $stackDir] as $pd) {
             if ($pd !== null && $movedForbidden) {
@@ -549,7 +486,7 @@ final class TreeBuilder
 
         $this->parseStartInterps($t, $innerDecls);
         $node = $this->buildElementNode($t, $dirs, $isDirective, $isTemplate,
-            $children, $endTag, $innerDecls, $forDir, $htmlDir);
+            $children, $endTag, $innerDecls, $forDir, $htmlDir, $this->tokens[$pos - 1]['end']);
         $node['blockDir'] = $blockDir;
         $node['renderDir'] = $renderDir;
         $node['slotDir'] = $slotDir;
@@ -677,12 +614,6 @@ final class TreeBuilder
         return strtolower(substr($this->s, $nameStart, $k - $nameStart)) === $lname;
     }
 
-    /** Whether a start tag self-closes in its context (§5.2). */
-    private function selfCloses(string $lname, bool $svgMath): bool
-    {
-        return Scanner::selfClosesIn($lname, $svgMath);
-    }
-
     /** Whether an element needs properly nested end tags even without directives
      *  (§5.2, §6.2): noscript, svg and math, and everything inside them. */
     private static function strictNesting(string $lname): bool
@@ -691,18 +622,18 @@ final class TreeBuilder
     }
 
     private function buildElementNode(array $t, array $dirs, bool $isDirective, bool $isTemplate,
-        array $children, ?array $endTag, array $innerDecls, ?array $forDir, ?array $htmlDir): array
+        array $children, ?array $endTag, array $innerDecls, ?array $forDir, ?array $htmlDir, int $contentEnd): array
     {
         if (!$isDirective) {
             // Ordinary element: output byte for byte (start tag, content, end tag).
-            $nodes = $this->stripStartTag($t, [], $innerDecls);
+            $nodes = $this->startTagNodes($t, $innerDecls);
             foreach ($children as $c) {
                 $nodes[] = $c;
             }
             if ($endTag !== null) {
                 $nodes[] = $this->rawNode($endTag['start'], $endTag['end']);
             }
-            return ['kind' => 'text', 'nodes' => $nodes];
+            return ['kind' => 'text', 'nodes' => $nodes, 'start' => $t['start'], 'end' => $contentEnd];
         }
 
         $condDir = null;
@@ -903,103 +834,54 @@ final class TreeBuilder
         return true;
     }
 
-    /**
-     * The start tag with removed directives stripped (§5.2 "Ordinary elements").
-     * Returns a list of raw/interp/attrvalue nodes.
-     */
-    private function stripStartTag(array $t, array $removedAttrs, array $decls): array
+    /** The start tag of an element without directives: raw/interp/attrvalue nodes. */
+    private function startTagNodes(array $t, array $decls): array
     {
-        $removedIdx = [];
-        foreach ($t['attrs'] as $i => $attr) {
-            foreach ($removedAttrs as $r) {
-                if ($attr['nameStart'] === $r['nameStart']) {
-                    $removedIdx[$i] = true;
-                    break;
-                }
-            }
-        }
-        $runs = [];
-        $cur = null;
-        foreach ($t['attrs'] as $i => $attr) {
-            if (isset($removedIdx[$i])) {
-                if ($cur === null) {
-                    $cur = ['first' => $i, 'last' => $i];
-                } else {
-                    $cur['last'] = $i;
-                }
-            } elseif ($cur !== null) {
-                $runs[] = $cur;
-                $cur = null;
-            }
-        }
-        if ($cur !== null) {
-            $runs[] = $cur;
-        }
-
-        $attrEnd = static fn(array $a): int => $a['hasEquals']
-            ? ($a['quote'] !== '' ? $a['valueEnd'] + 1 : $a['valueEnd'])
-            : $a['nameEnd'];
-        $drop = [];
-        foreach ($runs as $run) {
-            $first = $t['attrs'][$run['first']];
-            $last = $t['attrs'][$run['last']];
-            $runStart = $first['nameStart'];
-            $runEnd = $attrEnd($last);
-            $followsWsOrGt = $runEnd < $t['end'] && (Scanner::ws($this->s[$runEnd]) || $this->s[$runEnd] === '>');
-            if ($followsWsOrGt) {
-                $before = $runStart;
-                $prevEnd = $run['first'] > 0 ? $attrEnd($t['attrs'][$run['first'] - 1]) : $t['nameEnd'];
-                while ($before > $prevEnd && (Scanner::ws($this->s[$before - 1]) || $this->s[$before - 1] === '/')) {
-                    $before--;
-                }
-                $drop[] = [$before, $runEnd];
-            } else {
-                $drop[] = [$runStart, $runEnd];
-            }
-        }
-        usort($drop, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
-
-        [$spans, $consumed] = $this->attributeSpans($t, $removedIdx, $decls);
-        $events = [];
-        foreach ($spans as $span) {
-            $events[] = ['start' => $span['start'], 'end' => $span['end'], 'span' => $span];
-        }
-        foreach ($t['interps'] as $interp) {
-            if (isset($consumed[$interp['start']]) || $this->inRemovedValue($interp, $removedAttrs)) {
-                continue;
-            }
-            $events[] = ['start' => $interp['start'], 'end' => $interp['end'], 'interp' => $interp];
-        }
-        usort($events, static fn(array $a, array $b): int => $a['start'] <=> $b['start']);
-
+        $spans = $this->attributeSpans($t, [], $decls);
         $nodes = [];
         $cursor = $t['start'];
-        foreach ($events as $ev) {
-            if ($ev['start'] > $cursor) {
-                $this->addRawRange($nodes, $cursor, $ev['start'], $drop);
+        foreach ($t['attrs'] as $attr) {
+            foreach ($this->valueNodes($t, $attr, $decls, $spans) as [$start, $end, $node]) {
+                $this->addRaw($nodes, $cursor, $start);
+                $nodes[] = $node;
+                $cursor = $end;
             }
-            if (isset($ev['span'])) {
-                $nodes[] = ['kind' => 'attrvalue', 'check' => $ev['span']['check'],
-                    'renderCheck' => $ev['span']['renderCheck'], 'parts' => $ev['span']['parts']];
-            } else {
-                $nodes[] = $this->interpNode($ev['interp'], $decls);
-            }
-            $cursor = $ev['end'];
         }
-        if ($cursor < $t['end']) {
-            $this->addRawRange($nodes, $cursor, $t['end'], $drop);
-        }
+        $this->addRaw($nodes, $cursor, $t['end']);
         return $nodes;
     }
 
-    private function inRemovedValue(array $interp, array $removedAttrs): bool
+    /** The {{ }} of one attribute value, from left to right. */
+    private function attrInterps(array $t, array $attr): array
     {
-        foreach ($removedAttrs as $r) {
-            if ($r['hasEquals'] && $interp['start'] >= $r['valueStart'] && $interp['end'] <= $r['valueEnd'] + 1) {
-                return true;
+        [$from, $to] = $attr['interps'] ?? [0, 0];
+        $found = [];
+        for ($i = $from; $i < $to; $i++) {
+            if ($t['interps'][$i]['end'] <= $attr['valueEnd']) {
+                $found[] = $t['interps'][$i];
             }
         }
-        return false;
+        return $found;
+    }
+
+    /**
+     * What is evaluated in one attribute value: a whole URL or CSS value, or each
+     * {{ }} by itself.
+     *
+     * @return list<array{0: int, 1: int, 2: array}> start, end and node
+     */
+    private function valueNodes(array $t, array $attr, array $decls, array $spans): array
+    {
+        $span = $spans[$attr['nameStart']] ?? null;
+        if ($span !== null) {
+            return [[$span['start'], $span['end'], ['kind' => 'attrvalue', 'check' => $span['check'],
+                'renderCheck' => $span['renderCheck'], 'parts' => $span['parts']]]];
+        }
+        $found = [];
+        foreach ($this->attrInterps($t, $attr) as $interp) {
+            $found[] = [$interp['start'], $interp['end'], $this->interpNode($interp, $decls)];
+        }
+        return $found;
     }
 
     /**
@@ -1028,7 +910,7 @@ final class TreeBuilder
                 $ri[$i] = true;
             }
         }
-        [$spans, $consumed] = $this->attributeSpans($t, $ri, $decls);
+        $spans = $this->attributeSpans($t, $ri, $decls);
 
         $items = [];
         $prevEnd = $t['nameEnd'];
@@ -1050,19 +932,11 @@ final class TreeBuilder
                 if ($lower === 'class') {
                     $hasStaticClass = true;
                 }
-                $valueInterps = [];
-                if ($attr['hasEquals'] && $attr['quote'] !== '') {
-                    foreach ($t['interps'] as $interp) {
-                        if ($interp['start'] >= $attr['valueStart'] && $interp['end'] <= $attr['valueEnd']) {
-                            $valueInterps[] = $interp;
-                        }
-                    }
-                }
                 $items[] = ['sep' => $sep, 'kind' => 'static', 'isClass' => $lower === 'class',
                     'name' => $attr['name'], 'hasEquals' => $attr['hasEquals'],
                     'valueStart' => $attr['valueStart'], 'valueEnd' => $attr['valueEnd'],
-                    'valueInterps' => $valueInterps,
-                    'nodes' => $this->staticAttrNodes($t, $attr, $decls, $spans, $consumed)];
+                    'valueInterps' => $this->attrInterps($t, $attr),
+                    'nodes' => $this->staticAttrNodes($t, $attr, $decls, $spans)];
             }
             $prevEnd = $attrEnd($attr);
         }
@@ -1071,55 +945,28 @@ final class TreeBuilder
     }
 
     /** The nodes of one kept static attribute (raw bytes, {{ }}, URL/CSS spans). */
-    private function staticAttrNodes(array $t, array $attr, array $decls, array $spans, array $consumed): array
+    private function staticAttrNodes(array $t, array $attr, array $decls, array $spans): array
     {
-        $a = $attr['nameStart'];
-        $b = $attr['hasEquals'] ? ($attr['quote'] !== '' ? $attr['valueEnd'] + 1 : $attr['valueEnd']) : $attr['nameEnd'];
-        $events = [];
-        foreach ($spans as $span) {
-            if ($span['start'] >= $a && $span['end'] <= $b) {
-                $events[] = ['start' => $span['start'], 'end' => $span['end'], 'span' => $span];
-            }
-        }
-        if ($attr['hasEquals'] && $attr['quote'] !== '') {
-            foreach ($t['interps'] as $interp) {
-                if ($interp['start'] >= $attr['valueStart'] && $interp['end'] <= $attr['valueEnd']
-                    && !isset($consumed[$interp['start']])) {
-                    $events[] = ['start' => $interp['start'], 'end' => $interp['end'], 'interp' => $interp];
-                }
-            }
-        }
-        usort($events, static fn(array $x, array $y): int => $x['start'] <=> $y['start']);
         $nodes = [];
-        $cursor = $a;
-        foreach ($events as $ev) {
-            if ($ev['start'] > $cursor) {
-                $nodes[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $ev['start']];
-            }
-            if (isset($ev['span'])) {
-                $nodes[] = ['kind' => 'attrvalue', 'check' => $ev['span']['check'],
-                    'renderCheck' => $ev['span']['renderCheck'], 'parts' => $ev['span']['parts']];
-            } else {
-                $nodes[] = $this->interpNode($ev['interp'], $decls);
-            }
-            $cursor = $ev['end'];
+        $cursor = $attr['nameStart'];
+        foreach ($this->valueNodes($t, $attr, $decls, $spans) as [$start, $end, $node]) {
+            $this->addRaw($nodes, $cursor, $start);
+            $nodes[] = $node;
+            $cursor = $end;
         }
-        if ($cursor < $b) {
-            $nodes[] = ['kind' => 'raw', 'start' => $cursor, 'end' => $b];
-        }
+        $this->addRaw($nodes, $cursor, $attr['hasEquals']
+            ? ($attr['quote'] !== '' ? $attr['valueEnd'] + 1 : $attr['valueEnd']) : $attr['nameEnd']);
         return $nodes;
     }
 
     /**
-     * Attribute-value spans (URL/CSS) for kept attributes (§8.2–8.4). Returns
-     * [spans, consumed] where consumed maps interp start offsets already in a span.
+     * Attribute-value spans (URL/CSS) for kept attributes (§8.2–8.4).
      *
-     * @return array{0: list<array>, 1: array<int, true>}
+     * @return array<int, array> by the offset of the attribute's name
      */
     private function attributeSpans(array $t, array $removedIdx, array $decls): array
     {
         $spans = [];
-        $consumed = [];
         foreach ($t['attrs'] as $i => $attr) {
             if (isset($removedIdx[$i]) || !$attr['hasEquals'] || $attr['quote'] === '') {
                 continue;
@@ -1130,12 +977,7 @@ final class TreeBuilder
             }
             $vs = $attr['valueStart'];
             $ve = $attr['valueEnd'];
-            $attrInterps = [];
-            foreach ($t['interps'] as $interp) {
-                if ($interp['start'] >= $vs && $interp['end'] <= $ve) {
-                    $attrInterps[] = $interp;
-                }
-            }
+            $attrInterps = $this->attrInterps($t, $attr);
             if ($attrInterps === []) {
                 continue;
             }
@@ -1164,21 +1006,15 @@ final class TreeBuilder
                     $this->err('invalid-interpolation', $first['start'], 'javascript or unclear URL scheme before {{ }}');
                     continue;
                 }
-                $spans[] = ['start' => $vs, 'end' => $ve, 'check' => 'url',
+                $spans[$attr['nameStart']] = ['start' => $vs, 'end' => $ve, 'check' => 'url',
                     'renderCheck' => AttributeCheck::prefixNeedsRenderCheck($result),
                     'parts' => $this->spanParts($vs, $ve, $attrInterps, $decls)];
-                foreach ($attrInterps as $interp) {
-                    $consumed[$interp['start']] = true;
-                }
             } elseif ($check === 'css') {
-                $spans[] = ['start' => $vs, 'end' => $ve, 'check' => 'css', 'renderCheck' => false,
+                $spans[$attr['nameStart']] = ['start' => $vs, 'end' => $ve, 'check' => 'css', 'renderCheck' => false,
                     'parts' => $this->spanParts($vs, $ve, $attrInterps, $decls)];
-                foreach ($attrInterps as $interp) {
-                    $consumed[$interp['start']] = true;
-                }
             }
         }
-        return [$spans, $consumed];
+        return $spans;
     }
 
     private function spanParts(int $vs, int $ve, array $interps, array $decls): array
@@ -1198,30 +1034,6 @@ final class TreeBuilder
         return $parts;
     }
 
-    /** Add raw bytes in [$a,$b) minus the dropped ranges and removed units. */
-    private function addRawRange(array &$nodes, int $a, int $b, array $drop): void
-    {
-        $cur = $a;
-        foreach ($drop as [$ds, $de]) {
-            if ($de <= $cur) {
-                continue;
-            }
-            if ($ds >= $b) {
-                break;
-            }
-            if ($ds > $cur) {
-                $this->addRaw($nodes, $cur, $ds);
-            }
-            $cur = max($cur, $de);
-            if ($cur >= $b) {
-                break;
-            }
-        }
-        if ($cur < $b) {
-            $this->addRaw($nodes, $cur, $b);
-        }
-    }
-
     /** Add raw bytes (unit coverage is subtracted later by applyCoverage). */
     private function addRaw(array &$nodes, int $a, int $b): void
     {
@@ -1235,11 +1047,11 @@ final class TreeBuilder
      * element's unit (leading whitespace / trailing newline) are not also
      * emitted as surrounding text (§5.2 Whitespace). Coverage is local to each
      * sibling list: statement-comment units plus the units of direct directive
-     * element / chain members.
+     * element / chain members. $covered has the ranges from outside that overlap
+     * the list, and only those: passing all of them down made this quadratic.
      */
-    private function applyCoverage(array &$nodes, array $extra = []): void
+    private function applyCoverage(array &$nodes, array $covered): void
     {
-        $covered = array_merge($this->removed, $extra);
         foreach ($nodes as $node) {
             if ($node['kind'] === 'element') {
                 $covered[] = [$node['unitStart'], $node['unitEnd']];
@@ -1249,6 +1061,7 @@ final class TreeBuilder
             }
         }
         usort($covered, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+        $reach = self::reach($covered);
 
         $new = [];
         // Raw nodes appear in document order, so a single pointer advances through
@@ -1290,34 +1103,67 @@ final class TreeBuilder
 
         foreach ($nodes as &$node) {
             if ($node['kind'] === 'element') {
-                $extraChild = [];
-                if ($node['isTemplate']) {
-                    // The opening/closing tag units clip the unwrapped content.
-                    $extraChild[] = $node['openUnit'];
-                    if ($node['closeUnit'] !== null) {
-                        $extraChild[] = $node['closeUnit'];
-                    }
-                }
-                $this->applyCoverage($node['children'], $extraChild);
+                $this->applyCoverage($node['children'], $this->contentCoverage($node));
             } elseif ($node['kind'] === 'chain') {
                 foreach ($node['branches'] as &$b) {
-                    $extraChild = [];
-                    if ($b['isTemplate']) {
-                        $extraChild[] = $b['openUnit'];
-                        if ($b['closeUnit'] !== null) {
-                            $extraChild[] = $b['closeUnit'];
-                        }
-                    }
-                    $this->applyCoverage($b['children'], $extraChild);
+                    $this->applyCoverage($b['children'], $this->contentCoverage($b));
                 }
                 unset($b);
             } elseif ($node['kind'] === 'text') {
                 // A text token with interpolations keeps its raw parts nested;
                 // sibling directive units must clip them too (§5.2 Whitespace).
-                $this->applyCoverage($node['nodes'], $covered);
+                $this->applyCoverage($node['nodes'], self::overlapping($covered, $reach, $node['start'], $node['end']));
             }
         }
         unset($node);
+    }
+
+    /** What clips the content of a directive element from outside its children. */
+    private function contentCoverage(array $node): array
+    {
+        $covered = self::overlapping($this->removed, $this->removedReach, $node['contentStart'], $node['contentEnd']);
+        if ($node['isTemplate']) {
+            // The opening/closing tag units clip the unwrapped content.
+            $covered[] = $node['openUnit'];
+            if ($node['closeUnit'] !== null) {
+                $covered[] = $node['closeUnit'];
+            }
+        }
+        return $covered;
+    }
+
+    /** For each range, the furthest end so far. It only grows, so overlapping() can
+     *  search in it, also if some ranges are inside others. */
+    private static function reach(array $ranges): array
+    {
+        $reach = [];
+        $end = 0;
+        foreach ($ranges as $range) {
+            $reach[] = $end = max($end, $range[1]);
+        }
+        return $reach;
+    }
+
+    /** The ranges, sorted by their start, that overlap [$from, $to). */
+    private static function overlapping(array $ranges, array $reach, int $from, int $to): array
+    {
+        $lo = 0;
+        $hi = $n = count($ranges);
+        while ($lo < $hi) {
+            $mid = ($lo + $hi) >> 1;
+            if ($reach[$mid] > $from) {
+                $hi = $mid;
+            } else {
+                $lo = $mid + 1;
+            }
+        }
+        $found = [];
+        for (; $lo < $n && $ranges[$lo][0] < $to; $lo++) {
+            if ($ranges[$lo][1] > $from) {
+                $found[] = $ranges[$lo];
+            }
+        }
+        return $found;
     }
 
     private function rawNode(int $a, int $b): array
@@ -1327,7 +1173,7 @@ final class TreeBuilder
         if (count($nodes) === 1) {
             return $nodes[0];
         }
-        return ['kind' => 'text', 'nodes' => $nodes];
+        return ['kind' => 'text', 'nodes' => $nodes, 'start' => $a, 'end' => $b];
     }
 
     /** A text/comment/declaration token. */
@@ -1355,7 +1201,7 @@ final class TreeBuilder
         if (count($nodes) === 1) {
             return $nodes[0];
         }
-        return ['kind' => 'text', 'nodes' => $nodes];
+        return ['kind' => 'text', 'nodes' => $nodes, 'start' => $t['start'], 'end' => $t['end']];
     }
 
     /**
@@ -1392,7 +1238,7 @@ final class TreeBuilder
                 $this->errors[] = $e;
             }
             if ($r['name'] !== null) {
-                $decls[] = ['names' => [$r['name']], 'from' => $t['end']];
+                Expr::declare($decls, [$r['name']], $t['end']);
                 return ['kind' => 'assign', 'name' => $r['name'], 'expr' => $r['expr'], 'off' => $t['atOffset']];
             }
         }
@@ -1417,25 +1263,8 @@ final class TreeBuilder
         if ($this->aborted && $this->breakOff) {
             return;
         }
-        $stack = [];
-        foreach ($this->tokens as $k => $t) {
-            if ($t['kind'] === 'start') {
-                if (!$t['void'] && !$this->scEff[$k]) {
-                    $stack[] = $t;
-                }
-            } elseif ($t['kind'] === 'end') {
-                $ln = strtolower($t['name']);
-                for ($j = count($stack) - 1; $j >= 0; $j--) {
-                    if ($stack[$j]['lname'] === $ln) {
-                        while (count($stack) > $j) {
-                            array_pop($stack);
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        foreach ($stack as $t) {
+        foreach ($this->open as $k) {
+            $t = $this->tokens[$k];
             if ($this->isDirectiveToken($t) || self::strictNesting($t['lname'])) {
                 $this->err('syntax-error', $t['start'], 'unclosed directive element');
                 return;

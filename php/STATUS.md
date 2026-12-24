@@ -1,13 +1,34 @@
 # PHP engine status
 
-**Complete for the current spec 0.3.0-draft at commit `e6dd533`.** Every
-conformance case passes: **1097 passed, 0 failed (1097 cases)** — no case is
-skipped. Beyond the suite: engine tests **173 passed, 0 failed**, review
-regression tests **154 passed, 0 failed**. `SPEC_VERSION` is `0.3.0-draft` with
-`SPEC_COMMIT = e6dd533` (the last commit that changed SPEC.md or tests/); it
-matches the worktree's `VERSION`. The `e6dd533` spec rules U1–U5 (below) are
-applied on top of the security fixes T1/T2 and the review fixes R1–R3; the older
-record is kept as history.
+**Complete for the current spec 0.3.0-draft at commit `8f398fe`.** Every
+conformance case passes: **1135 passed, 0 failed (1135 cases)** — no case is
+skipped. Beyond the suite: engine tests **239 passed, 0 failed**, review
+regression tests **154 passed, 0 failed**. No known bugs are open. The older
+record below is kept as history.
+
+## Bug fixes and the rules of `8f398fe` (done, by `claude`)
+
+Written by `claude` instead of `qwen`, because the user wanted all open bugs closed for
+the release (2026-12-24). They follow SPEC.md and the bug report, not the Go code.
+
+- **New rules.** Which elements `/>` closes (§5.2), `<frameset>` (§6.2), files that aren't
+  UTF-8 (PHP-3, §6), mistakes in the end tag after `data-zt-html` and `data-zt-stack`, the
+  variables of a misplaced `data-zt-fill`, and several `data-zt-for` on one tag.
+- **PHP-1:** objects with numeric property names bind like arrays with such keys.
+- **PHP-5:** numbers are printed by PHP's own shortest form, `sprintf('%.*H', -1, …)`.
+- **PHP-6:** the text filters no longer make an array with one string per character.
+- **PHP-7:** `data-zt-class` doesn't repeat classes when there is no `class`.
+- **PHP-8:** an unsupported reference in a directive is reported at its `&`.
+- **PHP-10:** compiling takes time in proportion to the size. The scanner keeps one stack
+  of open elements that knows what each one is in, declarations are looked up by name, and
+  removed lines are only compared with the text they overlap.
+- **PHP-12:** long JSON strings are read in parts, a property that can only be set has its
+  own message, and the README shows how to keep compiled templates.
+
+Compared with the Go engine on about 150,000 random templates: no difference. 606,000 numbers
+print the same as in V8. 40,000 random SVG and MathML templates with hostile data: none
+runs the data in PHP's HTML5 parser. 28 shapes of big templates: twice the size takes
+about twice the time.
 
 ## Spec rules at `e6dd533` — U1–U5 (done)
 
@@ -57,14 +78,7 @@ After U1–U5: suite **1097/1097**, engine **173/173**, review **154/154**.
 review tests that encoded the pre-`e6dd533` T2/U1 behavior were updated to the new
 spec (the new conformance cases confirm the new answers), not skipped.
 
-**Still open from the security review (`.tmp/BUGS-php.md`), outside the U1–U5 spec
-scope:** PHP-1 (numeric object property names → `TypeError`), PHP-3 (non-UTF-8
-template turns off the JS check — needs a spec decision, see GAPS G6), PHP-5 (46
-numbers print one digit too many), PHP-6 (a few MB of text in some filters exhaust
-memory), PHP-7 (`data-zt-class` repeats classes without a static `class`), PHP-8
-(`&nbsp;` in a directive reports the wrong error), PHP-10 (some unusual templates
-compile slowly) and PHP-12 (slow JSON decode, property-hook message, caching). PHP-2,
-PHP-4, PHP-9 and PHP-11 were fixed with U1/U2/U5/U3.
+The other points of the security review were fixed later, see the section above.
 
 ## Security fixes — T1/T2 (done)
 
@@ -772,8 +786,4 @@ warning. Engine tests: **63 passed, 0 failed**. Review tests: 100 passed.
 
 ## Next
 
-Nothing pending: slices 1–9 are complete, review 5 (M1/M2/M3) is applied, and all
-913 conformance cases pass at spec 0.3.0-draft commit `4a88624`. Stop here (per
-the task: do not start new features). A future released version would re-freeze
-the rules and the suite; a draft can still change, so the engine names the commit
-it implements.
+Nothing pending.

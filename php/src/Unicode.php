@@ -26,33 +26,27 @@ final class Unicode
     /** Full uppercase form of a string. */
     public static function upcase(string $s): string
     {
+        // strtoupper changes only ASCII letters, whatever the locale.
         $upper = self::tables()['upper'];
-        $out = '';
-        foreach (Utf8::chars($s) as $ch) {
-            $cp = Utf8::ord($ch);
-            $out .= $upper[$cp] ?? $ch;
-        }
-        return $out;
+        return self::mapNonAscii(strtoupper($s), static fn(array $m): string => $upper[Utf8::ord($m[0])] ?? $m[0]);
     }
 
     /** Full lowercase form of a string, with the final-sigma rule. */
     public static function downcase(string $s): string
     {
-        $t = self::tables();
-        $lower = $t['lower'];
-        $chars = Utf8::chars($s);
-        $cps = array_map(Utf8::ord(...), $chars);
-        $n = count($chars);
-        $out = '';
-        for ($i = 0; $i < $n; $i++) {
-            $cp = $cps[$i];
-            if ($cp === 0x03A3) { // Σ
-                $out .= self::isFinalSigma($cps, $i, $t) ? "\u{03C2}" : "\u{03C3}";
-                continue;
-            }
-            $out .= $lower[$cp] ?? $chars[$i];
+        $lower = self::tables()['lower'];
+        if (str_contains($s, 'Σ')) {
+            $s = preg_replace_callback('/Σ/u', static fn(array $m): string
+                => self::isFinalSigma($s, $m[0][1]) ? 'ς' : 'σ', $s, -1, $count, PREG_OFFSET_CAPTURE)
+                ?? throw new \RuntimeException(preg_last_error_msg());
         }
-        return $out;
+        return self::mapNonAscii(strtolower($s), static fn(array $m): string => $lower[Utf8::ord($m[0])] ?? $m[0]);
+    }
+
+    /** Replace every character that isn't ASCII, without an array of them all. */
+    private static function mapNonAscii(string $s, \Closure $map): string
+    {
+        return preg_replace_callback('/[^\x00-\x7F]/u', $map, $s) ?? throw new \RuntimeException(preg_last_error_msg());
     }
 
     /**
@@ -64,9 +58,9 @@ final class Unicode
         if ($s === '') {
             return '';
         }
-        $chars = Utf8::chars($s);
-        $first = self::upcase($chars[0]);
-        $rest = self::downcase(implode('', array_slice($chars, 1)));
+        $length = Utf8::charLength($s[0]);
+        $first = self::upcase(substr($s, 0, $length));
+        $rest = self::downcase(substr($s, $length));
         return $first . $rest;
     }
 
@@ -74,30 +68,31 @@ final class Unicode
      * Final sigma (§5.5): Σ becomes ς when the code point next to it on the
      * left exists and is Cased, and the one on the right doesn't exist or isn't
      * Cased. "Next to" skips every Case_Ignorable code point, even if Cased.
-     *
-     * @param list<int> $cps
+     * $at is the byte offset of the Σ.
      */
-    private static function isFinalSigma(array $cps, int $i, array $t): bool
+    private static function isFinalSigma(string $s, int $at): bool
     {
-        $cased = $t['cased'];
-        $ci = $t['caseIgnorable'];
-        $n = count($cps);
-        $leftCased = false;
-        for ($j = $i - 1; $j >= 0; $j--) {
-            if (isset($ci[$cps[$j]])) {
-                continue;
+        ['cased' => $cased, 'caseIgnorable' => $ignorable] = self::tables();
+        for ($i = $at; ; ) {
+            if ($i === 0) {
+                return false; // nothing on the left
             }
-            $leftCased = isset($cased[$cps[$j]]);
-            break;
-        }
-        if (!$leftCased) {
-            return false;
-        }
-        for ($j = $i + 1; $j < $n; $j++) {
-            if (isset($ci[$cps[$j]])) {
-                continue;
+            do {
+                $i--;
+            } while ((ord($s[$i]) & 0xC0) === 0x80);
+            $cp = Utf8::ord(substr($s, $i, 4));
+            if (!isset($ignorable[$cp])) {
+                if (!isset($cased[$cp])) {
+                    return false;
+                }
+                break;
             }
-            return !isset($cased[$cps[$j]]);
+        }
+        for ($i = $at + strlen('Σ'); $i < strlen($s); $i += Utf8::charLength($s[$i])) {
+            $cp = Utf8::ord(substr($s, $i, 4));
+            if (!isset($ignorable[$cp])) {
+                return !isset($cased[$cp]);
+            }
         }
         return true; // nothing on the right
     }

@@ -185,9 +185,18 @@ final class Compiler
      */
     public static function compileFile(Source $src, array $appKeys = []): array
     {
+        $valid = Utf8::validLength($src->text);
+        if ($valid < strlen($src->text)) {
+            // Such a file can't be read, and this is its only error (§6). The checks
+            // for the whole set of files (§5.6) still see a file, an empty one.
+            $file = self::compileFile(new Source('', $src->path), $appKeys);
+            $file['src'] = $src;
+            $file['ownError'] = ['code' => 'syntax-error', 'offset' => $valid, 'message' => 'the file is not valid UTF-8'];
+            return $file;
+        }
         $scanner = new Scanner($src);
         $res = $scanner->scan();
-        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff'], $appKeys);
+        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff'], $appKeys, $res['open']);
         $tree = $builder->build();
 
         $errors = array_merge($res['errors'], $tree['errors']);

@@ -175,11 +175,7 @@ final class Filters
                     $type('replace needs three strings');
                 }
                 if ($args[0] === '') {
-                    $out = '';
-                    foreach (Utf8::chars($input) as $ch) {
-                        $out .= $args[1] . $ch;
-                    }
-                    return $out . $args[1];
+                    return preg_replace_callback('/./us', static fn(array $m): string => $args[1] . $m[0], $input) . $args[1];
                 }
                 return str_replace($args[0], $args[1], $input);
             case 'split':

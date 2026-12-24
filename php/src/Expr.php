@@ -28,9 +28,8 @@ final class Expr
      * @param list<string> $chars decoded code points
      * @param list<int> $offsets original byte offset of each code point
      * @param int $exprEnd original offset just past the expression text
-     * @param list<array{names: list<string>, from: int}> $decls declaration
-     *     groups: a name is declared at an offset when some group lists it and
-     *     the offset is at or after that group's `from` (§5.2 scope, §5.3).
+     * @param array<string, int> $decls the declared names, each with the offset
+     *     from which on it is declared (§5.2 scope, §5.3); see declare().
      * @param int $decodeErrorOff offset of the first decode error already found
      *     in the interpolation (e.g. an unsupported reference), or -1. A filter
      *     whose arguments contain that error does not report its name/arity note,
@@ -321,12 +320,20 @@ final class Expr
         if ($this->scopeOverride !== null) {
             return in_array($name, $this->scopeOverride, true);
         }
-        foreach ($this->decls as $d) {
-            if ($off >= $d['from'] && $off < ($d['to'] ?? PHP_INT_MAX) && in_array($name, $d['names'], true)) {
-                return true;
-            }
+        return $off >= ($this->decls[$name] ?? PHP_INT_MAX);
+    }
+
+    /**
+     * Declare names from an offset on.
+     *
+     * @param array<string, int> $decls
+     * @param list<string> $names
+     */
+    public static function declare(array &$decls, array $names, int $from): void
+    {
+        foreach ($names as $name) {
+            $decls[$name] = min($from, $decls[$name] ?? $from);
         }
-        return false;
     }
 
     /**

@@ -902,6 +902,84 @@ $t0 = microtime(true);
 $tagCount = Ztml::render(Ztml::compile('<!-- @props s -->{{ s | split: "," | uniq | size }}'), ['s' => implode(',', array_fill(0, 10000, 'tag'))]);
 check($tagCount === '1' && microtime(true) - $t0 < 2.0, 'U5 split+uniq on 10,000 tags is linear', var_export([$tagCount, microtime(true) - $t0], true));
 
+// ---- H. Fixes before 0.3.0 (.tmp/BUGS-php.md) ------------------------------
+
+// PHP-1: a property may be named with digits only; its key is still text.
+$numericName = new stdClass();
+$numericName->{'0'} = 'zero';
+$numericName->{'12'} = 'twelve';
+check(renderOk('<!-- @props o -->{{ o["0"] }} {{ o["12"] }}', ['o' => $numericName]) === 'zero twelve', 'H1 numeric property names');
+check(renderOk('<!-- @props o -->{{ o["12"] }}', ['o' => (object) ['a', 12 => 'x']]) === 'x', 'H1 list cast to an object');
+
+// PHP-12: a property that can only be set has no value to read.
+$setOnly = new class {
+    public string $a { set(string $v) { } }
+};
+dataErr('H12 set-only property', fn() => Host::bind($setOnly), 'can only be set, not read');
+
+// PHP-5: numbers print like JavaScript (§6.6), whatever the ini settings say.
+$powers = [[2.0 ** 53, '9007199254740992'], [2.0 ** 63, '9223372036854776000'], [2.0 ** 69, '590295810358705700000'],
+    [2.0 ** 70, '1.1805916207174113e+21'], [2.0 ** -20, '9.5367431640625e-7'], [2.0 ** -1074, '5e-324'],
+    [2.0 ** 1023, '8.98846567431158e+307'], [1e21, '1e+21'], [1e20, '100000000000000000000'], [0.1 + 0.2, '0.30000000000000004'],
+    [5e-7, '5e-7'], [0.000001, '0.000001'], [-0.0, '0'], [123456789.125, '123456789.125']];
+foreach (['-1', '5', '17'] as $precision) {
+    $before = [ini_set('precision', $precision), ini_set('serialize_precision', $precision)];
+    foreach ($powers as [$number, $want]) {
+        $got = \Ztml\Number::toString($number);
+        check($got === $want, "H5 number $want with precision $precision", $got);
+    }
+    ini_set('precision', $before[0]);
+    ini_set('serialize_precision', $before[1]);
+}
+
+// PHP-6: a final sigma depends on the letters around it; the fast path must keep that.
+foreach (['ΟΔΟΣ' => 'οδος', 'ΟΔΟΣ ΣΑΣ' => 'οδος σας', 'Σ' => 'σ', 'ΑΣ.' => 'ας.', "ΑΣ'Α" => "ασ'α", 'ΑΣ1' => 'ας1', 'İ' => "i\u{307}"] as $upper => $lower) {
+    $got = \Ztml\Unicode::downcase($upper);
+    check($got === $lower, "H6 lower case of $upper", $got);
+}
+
+// PHP-3: a file that isn't valid UTF-8 is an error in the template, at the first bad byte.
+foreach (["a\xFF" => '1:2', "ab\n\xC3" => '2:1', "\xED\xA0\x80" => '1:1', "é\xC0\xAF" => '1:2', "{{ nope }}\xF5" => '1:11'] as $bytes => $at) {
+    check(renderError($bytes, []) === "syntax-error $at", 'H3 invalid UTF-8 ' . bin2hex($bytes), (string) renderError($bytes, []));
+}
+
+// PHP-10: a big page compiles in time that grows with its size, not with its square.
+// Before the fix these took from 2 to 40 seconds each.
+$numbered = function (string $part, int $n): string {
+    $all = '';
+    for ($i = 0; $i < $n; $i++) {
+        $all .= str_replace('#', (string) $i, $part);
+    }
+    return $all;
+};
+$shapes = [
+    'unclosed <p>' => str_repeat('<p>', 20000),
+    'values in a title' => '<title>' . str_repeat('{{ 1 }} ', 4000) . '</title>',
+    'assign on one line' => $numbered('<!-- @assign a# = 1 -->{{ a# }}', 4000),
+    'assign on lines' => $numbered("<!-- @assign a# = 1 -->\n<p>{{ a# }}</p>\n", 4000),
+    'directives and text' => str_repeat('<b data-zt-if="true">x</b> {{ 1 }} y', 4000),
+    'directives and statements' => str_repeat("<b data-zt-if=\"true\"><!-- @assign a = 1 -->x</b>\n", 4000),
+    'attributes' => '<p' . $numbered(' a#="{{ 1 }}"', 4000) . '></p>',
+    'attributes and a directive' => '<p data-zt-if="true"' . $numbered(' a#="{{ 1 }}"', 4000) . '></p>',
+];
+foreach ($shapes as $name => $template) {
+    $t0 = microtime(true);
+    Ztml::render(Ztml::compile($template), []);
+    $took = microtime(true) - $t0;
+    check($took < 2.0, "H10 $name is linear", round($took, 2) . ' s');
+}
+
+// PHP-6: a text of 7 MB goes through every filter within PHP's normal 128 MB.
+$bigText = <<<'PHP'
+    require $argv[1];
+    $data = ['x' => str_repeat("Aé \"b\"\n", 700000)];
+    foreach (['json | size', 'upcase | size', 'downcase | size', 'capitalize | size', 'truncate: 9', 'slice: 2, 3 | size', 'replace: "", "" | size', 'size'] as $f) {
+        Ztml\Ztml::render(Ztml\Ztml::compile("<!-- @props x -->{{ x | $f }}"), $data);
+    }
+    echo 'fine';
+    PHP;
+exec(escapeshellarg(PHP_BINARY) . ' -d memory_limit=128M -r ' . escapeshellarg($bigText) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/ztml.php') . ' 2>&1', $bigOut);
+check($bigOut === ['fine'], 'H6 7 MB of text within 128 MB', substr(implode(' ', $bigOut), 0, 300));
 
 // ---- Report ---------------------------------------------------------------
 

@@ -14,56 +14,41 @@ final class Utf8
     /** Strict UTF-8 validation: rejects overlong forms, surrogates, > U+10FFFF. */
     public static function isValid(string $s): bool
     {
-        $n = strlen($s);
-        for ($i = 0; $i < $n; $i++) {
-            $b = ord($s[$i]);
-            if ($b < 0x80) {
-                continue;
-            }
-            if ($b >= 0xC2 && $b <= 0xDF) {
-                $len = 2;
-                $cp = $b & 0x1F;
-            } elseif ($b >= 0xE0 && $b <= 0xEF) {
-                $len = 3;
-                $cp = $b & 0x0F;
-            } elseif ($b >= 0xF0 && $b <= 0xF4) {
-                $len = 4;
-                $cp = $b & 0x07;
-            } else {
-                return false;
-            }
-            if ($i + $len > $n) {
-                return false;
-            }
-            for ($k = 1; $k < $len; $k++) {
-                $c = ord($s[$i + $k]);
-                if ($c < 0x80 || $c > 0xBF) {
-                    return false;
-                }
-                $cp = ($cp << 6) | ($c & 0x3F);
-            }
-            if ($len === 3 && $cp < 0x800) {
-                return false;
-            }
-            if ($len === 4 && $cp < 0x10000) {
-                return false;
-            }
-            if ($cp > 0x10FFFF || ($cp >= 0xD800 && $cp <= 0xDFFF)) {
-                return false;
-            }
-            $i += $len - 1;
+        return preg_match('//u', $s) === 1;
+    }
+
+    /** The length in bytes of the part of $s before the first invalid byte. */
+    public static function validLength(string $s): int
+    {
+        if (self::isValid($s)) {
+            return strlen($s);
         }
-        return true;
+        $n = strlen($s);
+        $i = 0;
+        while ($i < $n) {
+            $len = self::charLength($s[$i]);
+            if (!self::isValid(substr($s, $i, $len))) {
+                break;
+            }
+            $i += $len;
+        }
+        return $i;
+    }
+
+    /** The length in bytes of the character that starts with this byte. */
+    public static function charLength(string $first): int
+    {
+        return $first < "\x80" ? 1 : ($first < "\xE0" ? 2 : ($first < "\xF0" ? 3 : 4));
     }
 
     /** Number of code points. Input is expected to be valid UTF-8. */
     public static function count(string $s): int
     {
-        $n = strlen($s);
-        $count = 0;
-        for ($i = 0; $i < $n; $i++) {
-            if ((ord($s[$i]) & 0xC0) !== 0x80) {
-                $count++;
+        // Every byte except the continuation bytes 80..BF starts a code point.
+        $count = strlen($s);
+        foreach (count_chars($s, 1) as $byte => $times) {
+            if (($byte & 0xC0) === 0x80) {
+                $count -= $times;
             }
         }
         return $count;
@@ -74,11 +59,9 @@ final class Utf8
     {
         $out = [];
         $n = strlen($s);
-        for ($i = 0; $i < $n; $i++) {
-            $b = ord($s[$i]);
-            $len = $b < 0x80 ? 1 : ($b < 0xE0 ? 2 : ($b < 0xF0 ? 3 : 4));
+        for ($i = 0; $i < $n; $i += $len) {
+            $len = self::charLength($s[$i]);
             $out[] = substr($s, $i, $len);
-            $i += $len - 1;
         }
         return $out;
     }
@@ -86,16 +69,18 @@ final class Utf8
     /** Code-point substring: $start code points in, at most $len code points. */
     public static function substr(string $s, int $start, ?int $len = null): string
     {
-        $chars = self::chars($s);
-        $n = count($chars);
-        if ($start < 0) {
-            $start = 0;
+        $from = self::offset($s, 0, max(0, $start));
+        return $len === null ? substr($s, $from) : substr($s, $from, self::offset($s, $from, max(0, $len)) - $from);
+    }
+
+    /** The byte offset $count code points after the byte offset $from. */
+    private static function offset(string $s, int $from, int $count): int
+    {
+        $n = strlen($s);
+        for (; $count > 0 && $from < $n; $count--) {
+            $from += self::charLength($s[$from]);
         }
-        if ($start >= $n) {
-            return '';
-        }
-        $slice = $len === null ? array_slice($chars, $start) : array_slice($chars, $start, max(0, $len));
-        return implode('', $slice);
+        return min($from, $n);
     }
 
     /** Encode a Unicode scalar value as UTF-8. */

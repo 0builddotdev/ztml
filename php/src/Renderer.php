@@ -755,10 +755,10 @@ final class Renderer
                     $text[$i] = '';
                 } else {
                     $v = $this->evalClass($item, $scope);
-                    $mapTokens = $v instanceof ZtmlMap ? $this->mapClassTokens($v) : [];
-                    if ($mapTokens !== []) {
+                    $tokens = $v instanceof ZtmlMap ? $this->mergeTokens([], $this->mapClassTokens($v)) : [];
+                    if ($tokens !== []) {
                         $removed[$i] = false;
-                        $text[$i] = 'class="' . implode(' ', $mapTokens) . '"';
+                        $text[$i] = 'class="' . implode(' ', $tokens) . '"';
                     } else {
                         $removed[$i] = true;
                         $text[$i] = '';

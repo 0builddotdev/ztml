@@ -2,7 +2,7 @@
 
 A PHP engine for the [ztml](../README.md) template language, written from
 [SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
-`e6dd533`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1097
+`8f398fe`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1135
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -63,7 +63,7 @@ $result->stacks;                               // ZtmlMap name => content, in or
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
 Ztml::SPEC_VERSION;                   // "0.3.0-draft"
-Ztml::SPEC_COMMIT;                    // "e6dd533" (the suite commit for a draft)
+Ztml::SPEC_COMMIT;                    // "8f398fe" (the suite commit for a draft)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 
@@ -86,6 +86,27 @@ errors and `ZtmlDataError` for bad data.
 `CompiledTemplate::render(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app =
 null, ?string $block = null)` renders already-bound ztml data; `$block` renders only
 that fragment/snippet of the entry.
+
+## Keep compiled templates
+
+PHP starts from nothing for each request, so without a cache every request compiles its
+templates again. A compiled template can be stored with `serialize`. For a template of
+22 KB, compiling takes about 30 ms and `unserialize` about 4 ms:
+
+```php
+$key = 'ztml:' . Ztml::SPEC_COMMIT . ':pages/home:' . filemtime("$views/pages/home.html");
+$stored = apcu_fetch($key, $found);
+$t = $found ? unserialize($stored) : Ztml::compileFile('pages/home', $loader);
+if (!$found) {
+    apcu_store($key, serialize($t));
+}
+```
+
+- The key above only notices changes in `home.html`. A compiled template also contains the
+  files it renders and its layout, so clear the cache when you deploy.
+- Stored templates are big, about 800 KB for those 22 KB. APCu's default of 32 MB
+  (`apc.shm_size`) fits about 40 of them.
+- Only `unserialize` what your own server stored, never anything a visitor can change.
 
 ## Host binding (§4.2, PHP)
 
@@ -169,7 +190,7 @@ The conformance suite does not cover host binding; `php/tests/engine` tests it.
 ## Template rules added at `e6dd533`
 
 - **Matching end tags (§5.2, §6.2).** A `noscript`, `svg` or `math` element and
-  every non-void, non-self-closing element inside it needs a matching, properly
+  every non-void element inside it that doesn't close itself needs a matching, properly
   nested end tag, exactly as in directive elements; a mismatched end tag and an
   unclosed one are `syntax-error`s. `<noscript/>` is a `syntax-error` at the `/`
   everywhere. Browsers can end these elements somewhere else than ztml, so the tags
@@ -185,6 +206,16 @@ The conformance suite does not cover host binding; `php/tests/engine` tests it.
   input is an error, never a crash.
 - **Byte order mark (§6).** A U+FEFF at the start of a file (also a rendered one) is
   ignored: not output, and columns are counted without it. Elsewhere it is ordinary.
+
+## Template rules added at `8f398fe`
+
+- **`/>` (§5.2).** It closes `svg` and `math`, and elements directly in their graphics or
+  formulas. It doesn't close anything in a place where HTML can be inside them, such as a
+  `foreignObject`, `desc` or `mtext`, because browsers read `/>` differently there.
+- **`<frameset>` (§6.2)** is always a `syntax-error`. Browsers ignore most tags in it.
+- **UTF-8 (§6).** A file that isn't valid UTF-8 is a `syntax-error` at the first bad byte.
+- **End tags (§5.2, §5.7).** A mistake in the end tag after `data-zt-html` or
+  `data-zt-stack` is reported at the mistake.
 
 ## Custom filters
 
@@ -216,7 +247,8 @@ compiled template with different data (including once and stacks, so nothing sta
 in the template), and random input with all directives that must never raise a PHP
 error or warning. They also cover the `e6dd533` rules: the expression/json-merge
 nesting limit and that very deep input (3 MB of `[`, 60,000 nested brackets) is an
-error and never crashes PHP; linear time for a 1 MB attribute/URL value, `uniq` on
+error and never crashes PHP; 7 MB of text in the filters within 128 MB; numbers
+with any `precision` setting; linear compile time for big templates; linear time for a 1 MB attribute/URL value, `uniq` on
 50,000 maps and 10,000 `{{ x }}&amp;`; an attribute without a value in a
 `<noscript>`; and `</ſcript>` (U+017F) not being an end tag:
 

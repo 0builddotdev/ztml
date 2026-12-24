@@ -100,7 +100,9 @@ reading (G5) and the upper-case-only CDATA reading (G4); both stay as they are
 because 0.1.0 is frozen. G2's documented depth limit and G3's whitespace reading
 also stay.
 
-## G6. A template that isn't valid UTF-8 (§4.1, §6, §8.5)
+## G6. A template that isn't valid UTF-8 (§4.1, §6, §8.5) — settled in `8f398fe`
+
+**Reading B:** §6 now says that such a file is a `syntax-error` at the first bad byte.
 
 §4.1 requires *data* to be valid UTF-8, but the spec never says a *template* must
 be. The scanner and the §3 position mapping work on bytes and count code points, so

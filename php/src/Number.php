@@ -9,9 +9,10 @@ namespace Ztml;
  * float-to-string conversions are not used: they depend on ini settings and
  * print "1.0E-7" where ECMAScript prints "1e-7".
  *
- * The shortest round-tripping decimal digits are found by trying increasing
- * precision with sprintf("%e") until casting back yields the same double;
- * the digits are then laid out by the ECMAScript algorithm (ECMA-262
+ * The shortest digits that read back as the same double come from
+ * sprintf("%.*H", -1), which no ini setting or locale changes. Trying growing
+ * precisions isn't enough: next to a power of two, the shortest number isn't
+ * always the rounded one (5.684341886080802e-14). The digits are then laid out by the ECMAScript algorithm (ECMA-262
  * §6.1.6.1.20). Only finite numbers reach this code (§4.1).
  */
 final class Number
@@ -24,26 +25,14 @@ final class Number
         $sign = $value < 0 ? '-' : '';
         $abs = abs($value);
 
-        // Shortest digits d.ddd and exponent such that abs = d.ddd * 10^exp.
-        $digits = '';
-        $exp = 0;
-        for ($precision = 0; $precision <= 17; $precision++) {
-            $repr = sprintf('%.' . $precision . 'e', $abs);
-            if ((float) $repr === $abs) {
-                // Format: [-]d[.ddd]e[+-]XX
-                $mantissa = substr($repr, 0, (int) strpos($repr, 'e'));
-                $exp = (int) substr($repr, (int) strpos($repr, 'e') + 1);
-                $digits = str_replace('.', '', $mantissa);
-                break;
-            }
-        }
-        // A double always round-trips within 17 significant digits.
+        // The shortest digits, with abs = 0.digits * 10^n.
+        [$mantissa, $exponent] = explode('E', sprintf('%.*H', -1, $abs)) + [1 => '0'];
+        [$whole, $fraction] = explode('.', $mantissa) + [1 => ''];
+        $all = $whole . $fraction;
+        $digits = ltrim($all, '0');
+        $n = strlen($whole) + (int) $exponent - (strlen($all) - strlen($digits));
         $digits = rtrim($digits, '0');
-        if ($digits === '') {
-            $digits = '0';
-        }
         $k = strlen($digits);
-        $n = $exp + 1; // abs = digits * 10^(n - k)
 
         if ($k <= $n && $n <= 21) {
             return $sign . $digits . str_repeat('0', $n - $k);

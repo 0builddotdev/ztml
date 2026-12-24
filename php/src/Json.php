@@ -21,6 +21,12 @@ final class Json
 {
     private const MAX_DEPTH = 1024;
 
+    /** The bytes that end a run of ordinary characters in a string. */
+    public const STRING_SPECIAL = "\"\\\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F"
+        . "\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F";
+
+    private static ?array $escapes = null;
+
     private int $pos = 0;
     private readonly int $len;
 
@@ -142,8 +148,7 @@ final class Json
                 $this->fail('control character in string');
             }
             if ($c !== '\\') {
-                // Copy a whole UTF-8 sequence (input is validated UTF-8).
-                $len = $o < 0x80 ? 1 : ($o < 0xE0 ? 2 : ($o < 0xF0 ? 3 : 4));
+                $len = strcspn($this->s, self::STRING_SPECIAL, $this->pos);
                 $out .= substr($this->s, $this->pos, $len);
                 $this->pos += $len;
                 continue;
@@ -327,30 +332,19 @@ final class Json
 
     private static function encodeString(string $s): string
     {
-        $out = '"';
-        foreach (Utf8::chars($s) as $ch) {
-            $cp = Utf8::ord($ch);
-            switch ($cp) {
-                case 0x22: $out .= '\\"'; break;
-                case 0x5C: $out .= '\\\\'; break;
-                case 0x08: $out .= '\\b'; break;
-                case 0x09: $out .= '\\t'; break;
-                case 0x0A: $out .= '\\n'; break;
-                case 0x0C: $out .= '\\f'; break;
-                case 0x0D: $out .= '\\r'; break;
-                case 0x26: $out .= '\\u0026'; break;
-                case 0x3C: $out .= '\\u003c'; break;
-                case 0x3E: $out .= '\\u003e'; break;
-                case 0x2028: $out .= '\\u2028'; break;
-                case 0x2029: $out .= '\\u2029'; break;
-                default:
-                    if ($cp < 0x20) {
-                        $out .= sprintf('\\u%04x', $cp);
-                    } else {
-                        $out .= $ch;
-                    }
-            }
+        self::$escapes ??= self::escapes();
+        return '"' . strtr($s, self::$escapes) . '"';
+    }
+
+    /** What §7.1 escapes, as a table for strtr. */
+    private static function escapes(): array
+    {
+        $table = [];
+        for ($cp = 0; $cp < 0x20; $cp++) {
+            $table[chr($cp)] = sprintf('\\u%04x', $cp);
         }
-        return $out . '"';
+        return ['"' => '\\"', '\\' => '\\\\', "\x08" => '\\b', "\t" => '\\t', "\n" => '\\n',
+            "\f" => '\\f', "\r" => '\\r', '&' => '\\u0026', '<' => '\\u003c', '>' => '\\u003e',
+            "\u{2028}" => '\\u2028', "\u{2029}" => '\\u2029'] + $table;
     }
 }

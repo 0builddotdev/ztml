@@ -52,17 +52,6 @@ final class Source
         return [$lo + 1, $col];
     }
 
-    /**
-     * The byte offset just after the last LF before $offset (0 if none): the
-     * start of the line containing $offset. Binary search over the precomputed
-     * line starts, so it is O(log n) even when the file has no newlines (§5.2
-     * unit rule; review K).
-     */
-    public function lineStartOf(int $offset): int
-    {
-        return $this->lineIndex($offset)[1];
-    }
-
     /** @return array{0: int, 1: int} line index and line-start byte offset */
     private function lineIndex(int $offset): array
     {

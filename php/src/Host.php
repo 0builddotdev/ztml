@@ -219,7 +219,10 @@ final class Host
         $vars = get_object_vars($value);
         foreach (self::publicProps($value::class) as $name) {
             if (!array_key_exists($name, $vars)) {
-                throw new ZtmlDataError('property ' . $name . ' is not initialized at ' . self::childPath($path, $name));
+                $prop = new \ReflectionProperty($value, $name);
+                $problem = $prop->isVirtual() && !$prop->hasHook(\PropertyHookType::Get)
+                    ? ' can only be set, not read, at ' : ' is not initialized at ';
+                throw new ZtmlDataError('property ' . $name . $problem . self::childPath($path, $name));
             }
         }
         if ($vars === [] && !($value instanceof \stdClass)) {
@@ -227,7 +230,8 @@ final class Host
         }
         $map = new ZtmlMap();
         foreach ($vars as $key => &$item) {
-            $k = self::key($key, $path);
+            // A name such as "17", as json_decode gives it, is an int here.
+            $k = self::key((string) $key, $path);
             $map->set($k, self::bindValue($item, self::childPath($path, $k), $state, $depth + 1));
         }
         unset($item);

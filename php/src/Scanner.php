@@ -28,23 +28,21 @@ final class Scanner
         return in_array($lname, self::RAW_TEXT, true) || in_array($lname, self::TEXT_ONLY, true);
     }
 
-    /**
-     * Whether a start tag with `/` directly before `>` self-closes in its context
-     * (§5.2). It does if it is `svg` or `math`, or if it is in SVG or MathML; never
-     * for `template`, `foreignObject`, `noscript` or the special elements (§6.2).
-     * Shared by the scanner's open-element stack and the tree builder so the two
-     * agree on what is open (review PHP-2).
-     */
-    public static function selfClosesIn(string $lname, bool $svgMath): bool
+    /** Elements in svg/math whose content browsers can read as HTML, where `/>`
+     *  closes nothing (§5.2). */
+    private const HTML_IN_GRAPHICS = ['foreignobject', 'desc', 'mi', 'mo', 'mn', 'ms', 'mtext', 'annotation-xml'];
+
+    /** Whether the `/` of a start tag closes the element where it stands (§5.2). */
+    private function closesItself(string $lname): bool
     {
-        if ($lname === 'template' || $lname === 'foreignobject' || $lname === 'noscript'
-            || self::isSpecial($lname)) {
-            return false;
-        }
         if ($lname === 'svg' || $lname === 'math') {
             return true;
         }
-        return $svgMath;
+        if ($lname === 'template' || $lname === 'foreignobject' || $lname === 'noscript' || self::isSpecial($lname)) {
+            return false;
+        }
+        $parent = $this->innermost();
+        return $parent['graphic'] && !$parent['html'];
     }
 
     private readonly string $s;
@@ -69,13 +67,17 @@ final class Scanner
     /** Offset of an ordinary comment that never closed (§5.6 file-run-into), or null. */
     private ?int $unclosedCommentOff = null;
     /**
-     * Open elements as written in the file (§5.2), for the §6.2 rules about
-     * markup browsers read differently. A start tag pushes (unless void or
-     * self-closing); an end tag pops to the nearest matching name. This is the
-     * raw tag stack, not the directive tree: the rules look only at the file.
-     * @var list<string>
+     * The open elements of the file (§5.2), the only place that knows them: the
+     * tree builder gets the result with the tokens. Each one knows what is true
+     * inside it, so no check has to look at the ones around it:
+     *   noscript  it is a noscript or inside one
+     *   graphic   it is svg or math or inside one, also in a foreignObject
+     *   html      it is one of HTML_IN_GRAPHICS or inside one
+     * @var list<array{name: string, token: int, noscript: bool, graphic: bool, html: bool}>
      */
-    private array $openStack = [];
+    private array $open = [];
+    /** @var array<string, int> how many open elements have this name */
+    private array $openNames = [];
 
     public function __construct(private readonly Source $src)
     {
@@ -83,7 +85,8 @@ final class Scanner
         $this->n = strlen($this->s);
     }
 
-    /** @return array{tokens: list<array>, errors: list<array>, props: ?array, aborted: bool, breakOff: bool} */
+    /** @return array{tokens: list<array>, errors: list<array>, props: ?array, aborted: bool, breakOff: bool, open: list<int>}
+     *  open: the tokens of the start tags that are never closed */
     public function scan(): array
     {
         while ($this->i < $this->n && !$this->aborted) {
@@ -113,6 +116,7 @@ final class Scanner
         }
         return ['tokens' => $this->tokens, 'errors' => $this->errors, 'props' => $this->props,
             'aborted' => $this->aborted, 'breakOff' => $this->breakOff,
+            'open' => array_column($this->open, 'token'),
             'unclosedCommentOff' => $this->unclosedCommentOff, 'trailingLessOff' => $trailingLessOff];
     }
 
@@ -157,84 +161,41 @@ final class Scanner
 
     private function findMarkupStart(int $from): int
     {
-        for ($j = $from; $j < $this->n; $j++) {
-            if ($this->markupStart($j)) {
-                return $j;
-            }
-        }
-        return $this->n;
+        return preg_match('~<[A-Za-z/!?]~', $this->s, $m, PREG_OFFSET_CAPTURE, $from) === 1 ? $m[0][1] : $this->n;
     }
 
     // ---- Markup browsers read differently (§6.2) ---------------------------
 
-    /** Push an open element (a readable, non-void, non-self-closing start tag). */
+    private function innermost(): array
+    {
+        return $this->open !== [] ? $this->open[count($this->open) - 1]
+            : ['noscript' => false, 'graphic' => false, 'html' => false];
+    }
+
+    /** Open the element of the last token. */
     private function pushOpen(string $lname): void
     {
-        $this->openStack[] = $lname;
+        $parent = $this->innermost();
+        $this->open[] = [
+            'name' => $lname, 'token' => count($this->tokens) - 1,
+            'noscript' => $parent['noscript'] || $lname === 'noscript',
+            'graphic' => $parent['graphic'] || $lname === 'svg' || $lname === 'math',
+            'html' => $parent['html'] || in_array($lname, self::HTML_IN_GRAPHICS, true),
+        ];
+        $this->openNames[$lname] = ($this->openNames[$lname] ?? 0) + 1;
     }
 
-    /** Pop to the nearest matching open element; a stray end tag pops nothing. */
+    /** Close the innermost open element with this name and everything in it. If
+     *  there is none, nothing is closed. */
     private function popTo(string $lname): void
     {
-        for ($k = count($this->openStack) - 1; $k >= 0; $k--) {
-            if ($this->openStack[$k] === $lname) {
-                while (count($this->openStack) > $k) {
-                    array_pop($this->openStack);
-                }
-                return;
-            }
+        if (($this->openNames[$lname] ?? 0) === 0) {
+            return;
         }
-    }
-
-    private function noscriptOpen(): bool
-    {
-        return in_array('noscript', $this->openStack, true);
-    }
-
-    /**
-     * Whether any open svg or math element surrounds this point, also through a
-     * foreignObject (§6.2). Unlike inSvgMath() this does not reset at a
-     * foreignObject: markup in raw text and moved markup are errors anywhere inside
-     * an open svg or math, because a browser reads them as foreign content there.
-     */
-    private function anySvgMathOpen(): bool
-    {
-        foreach ($this->openStack as $e) {
-            if ($e === 'svg' || $e === 'math') {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Whether the element is in SVG or MathML (§5.2): the innermost open
-     * svg/math/foreignObject around it is svg or math. A foreignObject only
-     * counts as the HTML boundary when the innermost open svg/math around it is
-     * svg; in math browsers don't know it, so it is transparent there.
-     */
-    private function inSvgMath(): bool
-    {
-        for ($k = count($this->openStack) - 1; $k >= 0; $k--) {
-            $e = $this->openStack[$k];
-            if ($e === 'svg' || $e === 'math') {
-                return true;
-            }
-            if ($e === 'foreignobject') {
-                // The innermost open svg/math around this foreignObject decides:
-                // svg -> HTML (false), math -> still MathML (true), none -> HTML.
-                for ($m = $k - 1; $m >= 0; $m--) {
-                    if ($this->openStack[$m] === 'svg') {
-                        return false;
-                    }
-                    if ($this->openStack[$m] === 'math') {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        }
-        return false;
+        do {
+            $name = array_pop($this->open)['name'];
+            $this->openNames[$name]--;
+        } while ($name !== $lname);
     }
 
     /**
@@ -506,7 +467,7 @@ final class Scanner
             $this->abort('syntax-error', $start, 'declaration without ">"');
             return;
         }
-        if ($this->noscriptOpen()) {
+        if ($this->innermost()['noscript']) {
             $off = $this->findNoscriptEnd($start, $j);
             if ($off >= 0) {
                 $this->err('syntax-error', $off, '</noscript inside a declaration in <noscript>');
@@ -559,7 +520,7 @@ final class Scanner
 
         // §6.2: </noscript in an ordinary comment inside an open <noscript>.
         // Statement comments are not output, so they are exempt.
-        if (!$isStatement && $this->noscriptOpen()) {
+        if (!$isStatement && $this->innermost()['noscript']) {
             $off = $this->findNoscriptEnd($after, $delimStart);
             if ($off >= 0) {
                 $this->err('syntax-error', $off, '</noscript inside a comment in <noscript>');
@@ -627,14 +588,12 @@ final class Scanner
      */
     public function unit(int $start, int $end): array
     {
-        // The start of the line containing $start, via a binary search over the
-        // precomputed line starts (Source). Copying the prefix (substr) or scanning
-        // back with strrpos was O(n^2) over many nested elements (review K).
-        $lineStart = $this->src->lineStartOf($start);
-        for ($j = $lineStart; $j < $start; $j++) {
-            if ($this->s[$j] !== ' ' && $this->s[$j] !== "\t") {
-                return [$start, $end, false];
-            }
+        $lineStart = $start;
+        while ($lineStart > 0 && ($this->s[$lineStart - 1] === ' ' || $this->s[$lineStart - 1] === "\t")) {
+            $lineStart--;
+        }
+        if ($lineStart > 0 && $this->s[$lineStart - 1] !== "\n") {
+            return [$start, $end, false];
         }
         $p = $end;
         while ($p < $this->n && ($this->s[$p] === ' ' || $this->s[$p] === "\t")) {
@@ -778,7 +737,8 @@ final class Scanner
                 $this->breakOff = true;
                 $this->tokens[] = ['kind' => 'start', 'name' => substr($this->s, $nameStart, $this->i - $nameStart),
                     'lname' => '', 'start' => $start, 'end' => $this->i, 'attrs' => [], 'interps' => [],
-                    'selfClose' => false, 'void' => false, 'special' => null, 'readable' => false, 'slashOff' => -1];
+                    'selfClose' => false, 'closesItself' => false, 'void' => false, 'special' => null,
+                    'readable' => false, 'slashOff' => -1];
                 return;
             }
             $this->i++;
@@ -786,6 +746,11 @@ final class Scanner
         $name = substr($this->s, $nameStart, $this->i - $nameStart);
         $nameEnd = $this->i;
         $lname = strtolower($name);
+        if ($lname === 'frameset') {
+            // Browsers ignore most tags in it, so a <style> isn't raw text there (§6.2).
+            $this->abort('syntax-error', $start, '<frameset> is not allowed');
+            return;
+        }
 
         $attrs = [];
         $interps = [];
@@ -899,7 +864,7 @@ final class Scanner
                                 // inside an open <noscript> is an earlier syntax-error
                                 // than the {{ here (§3). No {{ }} fits in an unquoted
                                 // value, so all of it is outside {{ }}.
-                                if (!str_starts_with(strtolower($aName), 'data-zt-') && $this->noscriptOpen()) {
+                                if (!str_starts_with(strtolower($aName), 'data-zt-') && $this->innermost()['noscript']) {
                                     $less = strpos($this->s, '<', $valueStart);
                                     if ($less !== false && $less < $this->i) {
                                         $this->err('syntax-error', $less, 'write &lt; for a < in an attribute inside <noscript>');
@@ -936,13 +901,14 @@ final class Scanner
                 $interpBase = count($interps);
                 if ($collectValue !== null) {
                     $this->collectValueInterps($collectValue[0], $collectValue[1], $collectValue[2], $interps);
+                    $attrs[count($attrs) - 1]['interps'] = [$interpBase, count($interps)]; // from, to
                 }
                 // §6.2: in an attribute value inside an open <noscript>, any '<'
                 // outside {{ }} is a syntax-error: a printed value could complete
                 // the </noscript end tag (title="</{{ x }}"). Inside {{ }} nothing
                 // is checked. Directive values are not output, so they are exempt.
                 if ($hasEquals && $valueStart >= 0 && $valueEnd > $valueStart
-                    && !str_starts_with(strtolower($aName), 'data-zt-') && $this->noscriptOpen()) {
+                    && !str_starts_with(strtolower($aName), 'data-zt-') && $this->innermost()['noscript']) {
                     $off = $this->findLessOutsideInterps($valueStart, $valueEnd, array_slice($interps, $interpBase));
                     if ($off >= 0) {
                         $this->err('syntax-error', $off, 'write &lt; for a < in an attribute inside <noscript>');
@@ -974,23 +940,18 @@ final class Scanner
             $this->breakOff = true;
         }
 
+        $closesItself = $selfClose && $this->closesItself($lname);
         $this->tokens[] = [
             'kind' => 'start', 'name' => $name, 'nameEnd' => $nameEnd, 'lname' => $lname,
             'start' => $start, 'end' => $end,
             'attrs' => $attrs, 'interps' => $interps, 'selfClose' => $selfClose,
             'void' => in_array($lname, self::VOID, true), 'special' => $special, 'readable' => $readable,
             'slashOff' => $lastSlash,
-            // Ancestors at this start tag, for the §5.7/§6.2 moved-markup place rules.
-            'inNoscript' => $this->noscriptOpen(), 'inSvgMath' => $this->inSvgMath(),
-            'inSvgMathAny' => $this->anySvgMathOpen(),
+            'closesItself' => $closesItself,
+            // What is around this start tag, for the §5.7/§6.2 moved-markup place rules.
+            'inNoscript' => $this->innermost()['noscript'], 'inGraphic' => $this->innermost()['graphic'],
         ];
         $this->outputSeen = true;
-        // The open-element stack uses the same self-close rule as the tree builder
-        // (§5.2): `/` only closes the element in SVG/MathML, never for template,
-        // foreignObject, noscript or special elements. Otherwise a `<div/>` would
-        // look closed here and an end tag could pop a noscript/svg around it,
-        // turning off the §6.2 checks (review PHP-2).
-        $closesItself = $selfClose && self::selfClosesIn($lname, $this->inSvgMath());
         if ($readable && !$closesItself && !in_array($lname, self::VOID, true)) {
             $this->pushOpen($lname);
         }
@@ -1063,7 +1024,7 @@ final class Scanner
         }
         // §6.2: </noscript in special content inside an open <noscript> would end
         // the element in a browser (with JavaScript on its content is raw text).
-        if ($this->noscriptOpen()) {
+        if ($this->innermost()['noscript']) {
             $off = $this->findNoscriptEnd($contentStart, $endTagStart);
             if ($off >= 0) {
                 $this->err('syntax-error', $off, '</noscript inside special content in <noscript>');
@@ -1077,25 +1038,18 @@ final class Scanner
             // foreignObject (anySvgMathOpen, not the self-close context). A JSON
             // script's body is otherwise checked by the §7.2 parser, which finds the
             // earliest of the JSON mistakes and the {{ / <!-- errors.
-            $svgMath = $this->anySvgMathOpen();
+            $svgMath = $this->innermost()['graphic'];
             if ($svgMath || !$jsonScript) {
-                for ($j = $contentStart; $j < $endTagStart; $j++) {
-                    if ($svgMath && $this->markupStart($j)) {
-                        $this->err('syntax-error', $j, 'markup inside raw text in <svg>/<math>');
-                        $bad = true;
-                        break;
-                    }
-                    if (!$jsonScript) {
-                        if (substr($this->s, $j, 4) === '<!--') {
-                            $this->err('syntax-error', $j, '<!-- inside raw text');
-                            $bad = true;
-                            break;
-                        }
-                        if ($this->s[$j] === '{' && $j + 1 < $endTagStart && $this->s[$j + 1] === '{') {
-                            $this->err('invalid-interpolation', $j, '{{ }} inside raw text');
-                            $bad = true;
-                            break;
-                        }
+                $pattern = !$svgMath ? '~<!--|\{\{~' : ($jsonScript ? '~<[A-Za-z/!?]~' : '~<[A-Za-z/!?]|\{\{~');
+                $content = substr($this->s, $contentStart, $endTagStart - $contentStart);
+                if (preg_match($pattern, $content, $m, PREG_OFFSET_CAPTURE) === 1) {
+                    $bad = true;
+                    [$found, $at] = $m[0];
+                    if ($found === '{{') {
+                        $this->err('invalid-interpolation', $contentStart + $at, '{{ }} inside raw text');
+                    } else {
+                        $this->err('syntax-error', $contentStart + $at, $svgMath
+                            ? 'markup inside raw text in <svg>/<math>' : '<!-- inside raw text');
                     }
                 }
             }
@@ -1104,12 +1058,15 @@ final class Scanner
                     'parts' => [['kind' => 'raw', 'start' => $contentStart, 'end' => $endTagStart]]];
             }
         } else {
-            // Text-only: markup inside is an error; {{ }} is allowed.
+            // Text-only: markup inside is an error; {{ }} is allowed. Markup ends the
+            // text even inside {{ }} (§6.1, §6.2; review H1), so a `<b` before the }}
+            // leaves the {{ unclosed.
+            $markup = min($endTagStart, $this->findMarkupStart($contentStart));
             $j = $contentStart;
             $rawStart = $contentStart;
             $parts = [];
             while ($j < $endTagStart) {
-                if ($this->markupStart($j)) {
+                if ($j === $markup) {
                     // Emit the parts collected so far so an earlier interpolation
                     // error is still reported and can win by position (§3; H1).
                     if ($j > $rawStart) {
@@ -1125,17 +1082,7 @@ final class Scanner
                     if ($j > $rawStart) {
                         $parts[] = ['kind' => 'raw', 'start' => $rawStart, 'end' => $j];
                     }
-                    // Markup ends the text even inside {{ }} (§6.1, §6.2; review
-                    // H1): the interpolation region stops at the next markup start,
-                    // so a `<b` before the }} leaves the {{ unclosed.
-                    $regionEnd = $endTagStart;
-                    for ($k = $j; $k < $endTagStart; $k++) {
-                        if ($this->markupStart($k)) {
-                            $regionEnd = $k;
-                            break;
-                        }
-                    }
-                    [$tok, $next, $ok] = $this->scanInterp($j, $regionEnd, null);
+                    [$tok, $next, $ok] = $this->scanInterp($j, $markup, null);
                     if (!$ok) {
                         if ($tok !== null) {
                             $parts[] = $tok;
