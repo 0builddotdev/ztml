@@ -88,4 +88,47 @@ final class Value
         }
         return false;
     }
+
+    /**
+     * A canonical byte key that is equal exactly when equals() is true (§5.4), so
+     * a hash set can deduplicate in linear time (uniq, review PHP-4). Each part is
+     * self-delimiting: a type tag, then a fixed-size double or a length-prefixed
+     * string / container. Lists keep their order; maps are compared without regard
+     * to order, so their entries are sorted by key. -0 and 0 are the same number.
+     */
+    public static function identity(mixed $v): string
+    {
+        if ($v === null) {
+            return 'n';
+        }
+        if (is_bool($v)) {
+            return $v ? 't' : 'f';
+        }
+        if (is_float($v)) {
+            if ($v == 0.0) {
+                $v = 0.0; // -0 == 0, so they must get the same key
+            }
+            return 'd' . pack('E', $v);
+        }
+        if (is_string($v)) {
+            return 's' . pack('J', strlen($v)) . $v;
+        }
+        if ($v instanceof ZtmlList) {
+            $r = '';
+            foreach ($v->items as $item) {
+                $r .= self::identity($item);
+            }
+            return 'l' . pack('J', strlen($r)) . $r;
+        }
+        if ($v instanceof ZtmlMap) {
+            $entries = $v->entries();
+            usort($entries, static fn(array $a, array $b): int => strcmp($a[0], $b[0]));
+            $r = '';
+            foreach ($entries as [$key, $value]) {
+                $r .= self::identity($key) . self::identity($value);
+            }
+            return 'm' . pack('J', strlen($r)) . $r;
+        }
+        throw new \LogicException('not a ztml value: ' . get_debug_type($v));
+    }
 }

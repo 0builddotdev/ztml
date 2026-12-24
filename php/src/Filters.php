@@ -288,16 +288,14 @@ final class Filters
                 if (!$input instanceof ZtmlList) {
                     $type('uniq needs a list');
                 }
+                // A hash set on Value::identity keeps the first occurrence of each
+                // distinct value in linear time (was pairwise equals, O(n^2); PHP-4).
                 $out = [];
+                $seen = [];
                 foreach ($input->items as $item) {
-                    $seen = false;
-                    foreach ($out as $o) {
-                        if (Value::equals($o, $item)) {
-                            $seen = true;
-                            break;
-                        }
-                    }
-                    if (!$seen) {
+                    $id = Value::identity($item);
+                    if (!isset($seen[$id])) {
+                        $seen[$id] = true;
                         $out[] = $item;
                     }
                 }

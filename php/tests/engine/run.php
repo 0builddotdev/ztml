@@ -50,6 +50,16 @@ function renderOk(string $template, mixed $data, string $mode = 'strict'): ?stri
     }
 }
 
+function renderError(string $template, mixed $data, string $mode = 'strict'): ?string
+{
+    try {
+        Ztml::render(Ztml::compile($template), $data, $mode);
+        return null;
+    } catch (ZtmlError $e) {
+        return $e->toCodeLineColumn();
+    }
+}
+
 // ---- Spec version (§2, PORTING.md) ----------------------------------------
 
 $versionFile = dirname(__DIR__, 3) . '/VERSION';
@@ -838,6 +848,59 @@ check(renderOk('{{ ' . str_repeat('not ', 100) . 'true }}', []) === 'true', 'U3 
 check(renderOk('{{ ' . str_repeat('(', 101) . '1' . str_repeat(')', 101) . ' }}', []) === null, 'U3 101 groups rejected');
 // A not counts toward the same limit as brackets.
 check(renderOk('{{ ' . str_repeat('(', 100) . 'not true' . str_repeat(')', 100) . ' }}', []) === null, 'U3 not counts with brackets');
+
+
+// ---- U5: own checks ---------------------------------------------------------
+
+// An attribute without a value in a <noscript> is kept byte for byte, and the
+// interpolations in the other attributes are still processed (e6dd533 fixed a
+// "printed the raw template" bug here).
+check(renderOk('<noscript><img hidden></noscript>', []) === '<noscript><img hidden></noscript>', 'U5 noscript valueless attribute kept');
+check(renderOk('<!-- @props x --><noscript><img hidden src="{{ x }}"></noscript>', ['x' => 'a']) === '<noscript><img hidden src="a"></noscript>', 'U5 noscript valueless attribute beside an interpolation');
+check(renderOk('<!-- @props x --><noscript><iframe allowfullscreen src="{{ x }}"></iframe></noscript>', ['x' => '/a']) === '<noscript><iframe allowfullscreen src="/a"></iframe></noscript>', 'U5 noscript iframe valueless attribute');
+check(renderOk('<!-- @props x --><noscript><img hidden disabled alt="{{ x }}"></noscript>', ['x' => 'a']) === '<noscript><img hidden disabled alt="a"></noscript>', 'U5 noscript several valueless attributes');
+
+// </ſcript> (U+017F long s) is not an end tag: names fold ASCII case only, so it
+// is ordinary content inside <script>/<style> and the real end tag still closes it.
+$longS = "\u{017F}";
+check(renderOk('<script></' . $longS . 'cript></script>', []) === '<script></' . $longS . 'cript></script>', 'U5 long-s fake script end tag is content');
+check(renderOk('<script>"</' . $longS . 'cript>"</script>', []) === '<script>"</' . $longS . 'cript>"</script>', 'U5 long-s fake end tag in quotes');
+check(renderOk('<style></' . $longS . 'tyle></style>', []) === '<style></' . $longS . 'tyle></style>', 'U5 long-s fake style end tag is content');
+check(renderOk('<script></script' . $longS . '></script>', []) === '<script></script' . $longS . '></script>', 'U5 long-s after the name is not the end tag');
+// A standalone </ſcript> is '</' followed by a non-letter: a syntax-error (§6.1).
+check(renderError('</' . $longS . 'cript>', []) === 'syntax-error 1:1', 'U5 standalone long-s end tag is a syntax-error');
+// {{ }} after the fake end tag is still inside raw text, so it is an error.
+check(renderError('<script></' . $longS . 'cript>{{ x }}</script>', []) === 'invalid-interpolation 1:18', 'U5 interpolation after long-s fake end tag');
+
+// uniq keeps the first occurrence of each distinct value; identity matches equals
+// (types distinct, maps order-independent, lists order-dependent, -0 == 0).
+$uniqXs = [1, '1', 1.0, true, 'true', null, ['a' => 1, 'b' => [2]], ['b' => [2], 'a' => 1], [1, 2], [2, 1], [1, 2], 0, -0.0, [], new stdClass()];
+$uniqOut = renderOk('<!-- @props x -->{{ x | uniq | json }}', ['x' => $uniqXs]);
+check($uniqOut === '[1,&#34;1&#34;,true,&#34;true&#34;,null,{&#34;a&#34;:1,&#34;b&#34;:[2]},[1,2],[2,1],0,[],{}]', 'U5 uniq identity matches equals', var_export($uniqOut, true));
+
+// None of these may be quadratic (PHP-4 uniq, PHP-10 long values). The bounds are
+// far above the linear time but far below the old quadratic time.
+$big = str_repeat('a', 1000000);
+$t0 = microtime(true);
+Ztml::render(Ztml::compile('<!-- @props x --><p title="{{ x }}">x</p>'), ['x' => $big]);
+check(microtime(true) - $t0 < 1.0, 'U5 1 MB value in an attribute is linear');
+$t0 = microtime(true);
+Ztml::render(Ztml::compile('<!-- @props x --><a href="{{ x }}">x</a>'), ['x' => $big]);
+check(microtime(true) - $t0 < 2.0, 'U5 1 MB value in a URL is linear');
+$maps = [];
+for ($i = 0; $i < 50000; $i++) {
+    $maps[] = ['a' => $i % 1000, 'b' => [$i % 1000]];
+}
+$t0 = microtime(true);
+$uniqSize = Ztml::render(Ztml::compile('<!-- @props xs -->{{ xs | uniq | size }}'), ['xs' => $maps]);
+check($uniqSize === '1000' && microtime(true) - $t0 < 4.0, 'U5 uniq on 50,000 maps is linear', var_export([$uniqSize, microtime(true) - $t0], true));
+$t0 = microtime(true);
+Ztml::render(Ztml::compile('<!-- @props x -->' . str_repeat('{{ x }}&amp;', 10000)), ['x' => 'a']);
+check(microtime(true) - $t0 < 2.0, 'U5 10,000 {{ x }}&amp; in text is linear');
+// The original PHP-4 repro: split a long string, then uniq.
+$t0 = microtime(true);
+$tagCount = Ztml::render(Ztml::compile('<!-- @props s -->{{ s | split: "," | uniq | size }}'), ['s' => implode(',', array_fill(0, 10000, 'tag'))]);
+check($tagCount === '1' && microtime(true) - $t0 < 2.0, 'U5 split+uniq on 10,000 tags is linear', var_export([$tagCount, microtime(true) - $t0], true));
 
 
 // ---- Report ---------------------------------------------------------------
