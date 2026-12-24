@@ -794,6 +794,52 @@ check($cs2->output === 'B|<b>2</b>' && $cs2->stacks->count() === 0, 'once+stacks
 check($cs1b->output === $cs1->output && $cs1b->stacks->count() === 0, 'once+stacks render 1 again unchanged');
 
 
+// ---- U3: nesting limits and deep input never crash PHP (§4.1, §5.4, §7.2) ---
+
+// Very deep JSON text (3 MB of '[') is a data error, not a stack overflow.
+$deepJsonOk = false;
+try {
+    Json::decode(str_repeat('[', 3000000));
+} catch (ZtmlDataError $e) {
+    $deepJsonOk = str_contains($e->getMessage(), 'nested too deep');
+}
+check($deepJsonOk, 'U3 decodeJson 3MB of [ is a ZtmlDataError, no crash');
+
+// 60,000 nested brackets / lookups in an expression hit the 100 limit while
+// parsing, so they are a syntax-error instead of a segmentation fault (PHP-11).
+$deepExprOk = false;
+try {
+    Ztml::render(Ztml::compile('{{ ' . str_repeat('[', 60000) . '1' . str_repeat(']', 60000) . ' }}'), []);
+} catch (ZtmlError $e) {
+    $deepExprOk = $e->toCodeLineColumn() === 'syntax-error 1:104';
+}
+check($deepExprOk, 'U3 60k nested brackets: syntax-error at the 101st, no crash');
+
+$deepLookupOk = false;
+try {
+    Ztml::render(Ztml::compile('<!-- @props x -->{{ x' . str_repeat('[x', 60000) . '[0]' . str_repeat(']', 60000) . ' }}'), ['x' => []]);
+} catch (ZtmlError $e) {
+    $deepLookupOk = $e->toCodeLineColumn() === 'syntax-error 1:222';
+}
+check($deepLookupOk, 'U3 60k nested lookups: syntax-error at the 101st, no crash');
+
+// A json-merge body with 3 MB of '[' is a compile syntax-error, not a crash.
+$deepMergeOk = false;
+try {
+    Ztml::render(Ztml::compile('<script type="application/json" data-zt-json-merge="nil">{"a":' . str_repeat('[', 3000000) . '</script>'), []);
+} catch (ZtmlError $e) {
+    $deepMergeOk = $e->toCodeLineColumn() === 'syntax-error 1:162';
+}
+check($deepMergeOk, 'U3 json-merge 3MB of [: syntax-error, no crash');
+
+// The boundary: 100 open brackets/not are allowed, the 101st is an error.
+check(renderOk('{{ ' . str_repeat('(', 100) . '1' . str_repeat(')', 100) . ' }}', []) === '1', 'U3 100 groups allowed');
+check(renderOk('{{ ' . str_repeat('not ', 100) . 'true }}', []) === 'true', 'U3 100 nots allowed');
+check(renderOk('{{ ' . str_repeat('(', 101) . '1' . str_repeat(')', 101) . ' }}', []) === null, 'U3 101 groups rejected');
+// A not counts toward the same limit as brackets.
+check(renderOk('{{ ' . str_repeat('(', 100) . 'not true' . str_repeat(')', 100) . ' }}', []) === null, 'U3 not counts with brackets');
+
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Engine tests: $passed passed, $failed failed\n";

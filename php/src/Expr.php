@@ -21,6 +21,8 @@ final class Expr
     /** When set, variable declarations are exactly these names (used for @props
      *  defaults, which see only the names before them; §5.3). */
     private ?array $scopeOverride = null;
+    /** Open `(`, `[`, `{` and `not` nesting (§5.4): at most 100 inside each other. */
+    private int $depth = 0;
 
     /**
      * @param list<string> $chars decoded code points
@@ -70,6 +72,20 @@ final class Expr
     private function note(string $code, int $off, string $message): void
     {
         $this->errors[] = ['code' => $code, 'offset' => $off, 'message' => $message];
+    }
+
+    /**
+     * Open one nesting level (§5.4): a `(`, `[`, `{` or `not` open inside each
+     * other. At most 100 may be open; the 101st is a syntax-error at its first
+     * character. Checking while parsing also keeps very deep input from exhausting
+     * the PHP stack (review PHP-11).
+     */
+    private function openNest(int $off): void
+    {
+        $this->depth++;
+        if ($this->depth > 100) {
+            $this->syntax($off, 'expression nested too deeply (limit 100)');
+        }
     }
 
     // ---- Lexer ------------------------------------------------------------
@@ -666,7 +682,9 @@ final class Expr
     {
         if ($this->isWord('not')) {
             $off = $this->advance()['off'];
+            $this->openNest($off); // a not is open until the end of its operand (§5.4)
             $inner = $this->parseNot();
+            $this->depth--;
             return ['kind' => 'not', 'inner' => $inner, 'off' => $off];
         }
         return $this->parseComp();
@@ -734,8 +752,10 @@ final class Expr
                 $steps[] = ['op' => 'dot', 'key' => $key, 'optional' => $optional, 'off' => $off];
             } elseif ($this->isOp('[')) {
                 $off = $this->advance()['off'];
+                $this->openNest($off); // a lookup counts too (§5.4)
                 $keyExpr = $this->parsePipe();
                 $this->expect(']');
+                $this->depth--;
                 $optional = false;
                 if ($this->isOp('?')) {
                     $this->advance();
@@ -803,14 +823,17 @@ final class Expr
                 return $this->parseMap();
             case '(':
                 $this->advance();
+                $this->openNest($off);
                 $inner = $this->parsePipe();
                 if ($this->isOp('..')) {
                     $rangeOff = $this->advance()['off'];
                     $end = $this->parsePipe();
                     $this->expect(')');
+                    $this->depth--;
                     return ['kind' => 'range', 'start' => $inner, 'end' => $end, 'off' => $rangeOff, 'head' => $off];
                 }
                 $this->expect(')');
+                $this->depth--;
                 return ['kind' => 'group', 'inner' => $inner, 'off' => $off];
             default:
                 $this->syntax($off, 'expected an expression');
@@ -820,6 +843,7 @@ final class Expr
     private function parseList(): array
     {
         $off = $this->expect('[')['off'];
+        $this->openNest($off);
         $items = [];
         if (!$this->isOp(']')) {
             $items[] = $this->parseNoPipe();
@@ -832,12 +856,14 @@ final class Expr
             }
         }
         $this->expect(']');
+        $this->depth--;
         return ['kind' => 'list', 'items' => $items, 'off' => $off];
     }
 
     private function parseMap(): array
     {
         $off = $this->expect('{')['off'];
+        $this->openNest($off);
         $entries = [];
         if (!$this->isOp('}')) {
             $entries[] = $this->parseMapEntry();
@@ -850,6 +876,7 @@ final class Expr
             }
         }
         $this->expect('}');
+        $this->depth--;
         return ['kind' => 'map', 'entries' => $entries, 'off' => $off];
     }
 

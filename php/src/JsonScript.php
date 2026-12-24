@@ -51,7 +51,8 @@ final class JsonScript
             if ($s[$p->pos] !== '{') {
                 $p->fail($p->pos, 'the body must be one JSON object');
             }
-            $value = $p->object(0);
+            // The body's opening { counts as the first nesting level (§7.2).
+            $value = $p->object(1);
             $p->skipWs();
             if ($p->pos < $end) {
                 $p->fail($p->pos, 'unexpected content after the JSON object');
@@ -116,18 +117,18 @@ final class JsonScript
 
     private function value(int $depth): mixed
     {
-        if ($depth > 1024) {
-            $this->fail($this->pos, 'JSON nested too deep');
-        }
         if ($this->pos >= $this->end) {
             $this->fail($this->endTagOff, 'the body ends too early');
         }
         $c = $this->s[$this->pos];
-        if ($c === '{') {
-            return $this->object($depth);
-        }
-        if ($c === '[') {
-            return $this->array($depth);
+        if ($c === '{' || $c === '[') {
+            // §7.2: a { or [ inside 100 others, counting the one of the body, is a
+            // syntax-error at that character. $depth is this bracket's number (the
+            // body is 1). Checking while parsing keeps deep input off the PHP stack.
+            if ($depth > 100) {
+                $this->fail($this->pos, 'JSON nested too deep');
+            }
+            return $c === '{' ? $this->object($depth) : $this->array($depth);
         }
         if ($c === '"') {
             return $this->string();

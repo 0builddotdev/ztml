@@ -571,6 +571,16 @@ checkCase('U2 top-level foreignObject raw text is HTML', '<foreignObject><style>
     [], 'strict', '<foreignObject><style>"<b>"</style></foreignObject>', null);
 
 
+// ---- U3: nesting limits (§5.4, §7.2) ---------------------------------------
+// The json-merge limit counts { as well as [ (the suite only nests arrays).
+$nestObj100 = str_repeat('{"a":', 100) . '1' . str_repeat('}', 100);
+checkCase('U3 json-merge 100 nested objects', '<script type="application/json" data-zt-json-merge="nil">' . $nestObj100 . '</script>',
+    [], 'strict', '<script type="application/json">' . $nestObj100 . '</script>', null);
+$nestObj101 = str_repeat('{"a":', 101) . '1' . str_repeat('}', 101);
+checkCase('U3 json-merge 101 nested objects', '<script type="application/json" data-zt-json-merge="nil">' . $nestObj101 . '</script>',
+    [], 'strict', null, 'syntax-error 1:558');
+
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";
