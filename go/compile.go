@@ -89,7 +89,7 @@ func (c *compiler) block(from, to int) error {
 			if t.tag.isDirective() {
 				i, err = c.chain(i)
 			} else {
-				err = c.attributes(t)
+				err = c.attributes(t.tag)
 			}
 		}
 		if err != nil {
@@ -207,8 +207,8 @@ func commentEnd(src string, pos int) (bodyEnd, end int) {
 // and tabs shares its lines, that is those full lines, including the final line
 // ending, and alone is true.
 func wholeLines(src string, start, end int) (unitStart, unitEnd int, alone bool) {
-	lineStart := strings.LastIndexByte(src[:start], '\n') + 1
-	if strings.Trim(src[lineStart:start], " \t") != "" {
+	lineStart := len(strings.TrimRight(src[:start], " \t"))
+	if lineStart > 0 && src[lineStart-1] != '\n' {
 		return start, end, false
 	}
 	rest := strings.TrimLeft(src[end:], " \t")

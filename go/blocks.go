@@ -149,10 +149,9 @@ func (p *parser) inputs(value func(in *input, hasValue bool) error) ([]input, er
 // ---- Compiling
 
 // blockScope declares the inputs of a fragment, snippet or fill. For the first
-// two, they are the only variables. It ignores errors, because directive reports
-// them when it gets to the attribute.
-func (c *compiler) blockScope(a attribute) {
-	scope := c.scope
+// two, they are the only variables. outside is the scope around the element. It ignores
+// errors, because directive reports them when it gets to the attribute.
+func (c *compiler) blockScope(a attribute, outside *names) {
 	c.scope = nil
 	var inputs []input
 	if a.quoted {
@@ -168,7 +167,7 @@ func (c *compiler) blockScope(a attribute) {
 	}
 	c.scope = nil
 	if a.name == "data-zt-fill" {
-		c.scope = scope
+		c.scope = outside
 		if c.caller != nil {
 			c.scope = c.caller.scope
 		}

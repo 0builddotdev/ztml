@@ -49,6 +49,13 @@ Settled:
 - An expression can be nested 100 levels deep, and so can the JSON in a
   `data-zt-json-merge` (§5.4, §7.2): `syntax/nesting-*`, `json-merge/nesting-*`
 - A byte order mark at the start of a file is ignored (§6): `*/byte-order-mark*`
+- A file that isn't valid UTF-8 is a `syntax-error` (§6). In a Latin-1 file, a character
+  such as `é` could hide a quote from the JavaScript check: `*/invalid-utf-8*`
+- A mistake in the end tag after `data-zt-html` or `data-zt-stack` is reported where it is
+  (§5.2, §5.7): `raw-html/mistake-in-end-tag*`, `stack/mistake-in-end-tag`
+- Which variables a misplaced `data-zt-fill` sees, and that the first of several
+  `data-zt-for` on a tag declares its variable. Both are errors anyway (§5.2, §5.6):
+  `fill/outside-render-*`, `fill/inside-other-directive-sees-place`, `for/twice-*`
 - Data that can't be read isn't a template error, and an engine may limit how deeply
   data is nested (§4.1). The suite doesn't cover this.
 
@@ -65,6 +72,10 @@ errors (§6.2):
   `noscript/self-closing*`, `html/svg-closed-by-parent`
 - `data-zt-render`, `data-zt-slot`, `data-zt-push` and `data-zt-stack` in `noscript`, `svg`
   and `math`, because the markup was checked for another place: `render/in-*`, `slot/in-*`
+- `/>` inside a `foreignObject`, `desc` or a MathML element for text doesn't close an element
+  anymore, except `svg` and `math`, because browsers read HTML there. Write `<path></path>`
+  for an icon in a `foreignObject`: `*/self-closing-in-*`, `directive/svg-context`
+- `<frameset>`, because browsers ignore most tags in it: `html/frameset*`
 
 For template authors: `<script src>`, `<base href>` and `<link href>` load code from any
 `https:` address, so keep untrusted data out of them (§8.3). This isn't new, but it wasn't

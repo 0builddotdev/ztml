@@ -148,6 +148,11 @@ These are places where a language's normal behavior differs from the spec.
   `<img src=a data-zt-if="ok"/>` becomes `<img src=a/>`, which loads `a/`.
 - **Browsers ignore some end tags.** After `<span><div><svg></span>`, a browser is still in
   the SVG. That is why `svg`, `math` and `noscript` need matching tags (§5.2).
+- **`/>` doesn't always close an element in an SVG.** Browsers read the inside of a
+  `foreignObject` or `desc` as HTML, where `<g/>` stays open. Keep one list of open
+  elements, so that every check agrees on what is closed.
+- **A byte that isn't UTF-8 can hide the one after it.** A decoder that trusts the first
+  byte of a character skips a quote with it. Check the whole file before you scan it (§6).
 - **Quotes can change.** `data-zt-class` always writes double quotes, so a `"` in
   `class='["*"]'` has to become `&#34;`.
 - **Browsers decode `&#39` and `&quot` without the `;`.** In an `on*` attribute,

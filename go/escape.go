@@ -49,14 +49,12 @@ func kindOf(element, name string) attributeKind {
 	return plainAttribute
 }
 
-// attributeValue compiles the value of a static attribute.
-func (c *compiler) attributeValue(element string, a attribute, noscript bool) (node, error) {
+// attributeValue compiles the value of a static attribute of t.
+func (c *compiler) attributeValue(t *tag, a attribute) (node, error) {
 	first := c.nextInterpolation(a.valueStart, a.valueEnd)
-	// A browser with JavaScript sees no attributes in a <noscript>, only text until
-	// the next </noscript (SPEC §6.2). Printed values could complete one.
 	checkText := func(from, to int) error {
-		if less := strings.IndexByte(c.src[from:to], '<'); noscript && less >= 0 {
-			return c.fail(from+less, SyntaxError, "write &lt; for a < in an attribute inside <noscript>")
+		if less := strings.IndexByte(c.src[from:to], '<'); less >= 0 && t.inNoscript {
+			return c.lessInNoscript(from + less)
 		}
 		return nil
 	}
@@ -67,7 +65,7 @@ func (c *compiler) attributeValue(element string, a attribute, noscript bool) (n
 	if err := checkText(a.valueStart, textEnd); err != nil {
 		return node{}, err
 	}
-	kind := kindOf(element, a.name)
+	kind := kindOf(t.name, a.name)
 	if first < 0 {
 		kind = plainAttribute // the author wrote all of it
 	}

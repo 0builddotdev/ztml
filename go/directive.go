@@ -166,7 +166,7 @@ func (c *compiler) branch(e element, follows bool) (branch, *directives, error) 
 	// The loop variable and the inputs of a block are known in the whole tag, even
 	// before the directives that declare them.
 	for _, a := range e.attributes {
-		if a.name == "data-zt-for" && a.quoted {
+		if a.name == "data-zt-for" {
 			if name, ok := c.loopVariable(a); ok {
 				c.declare("forloop")
 				c.declare(name)
@@ -177,7 +177,7 @@ func (c *compiler) branch(e element, follows bool) (branch, *directives, error) 
 	directives.inLoop = c.scope
 	for _, a := range e.attributes {
 		if a.name == "data-zt-fragment" || a.name == "data-zt-snippet" || a.name == "data-zt-fill" {
-			c.blockScope(a)
+			c.blockScope(a, directives.outside)
 			break
 		}
 	}
@@ -422,6 +422,9 @@ func bracesOutsideString(src string) int {
 // loopVariable reads the start of a data-zt-for. It returns false if that part
 // has an error.
 func (c *compiler) loopVariable(a attribute) (string, bool) {
+	if !a.quoted {
+		return "", false
+	}
 	name, err := c.directiveParser(a).loopStart()
 	return name, err == nil
 }

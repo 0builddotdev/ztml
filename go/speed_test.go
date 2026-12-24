@@ -8,7 +8,7 @@ import (
 )
 
 // These took seconds or minutes when the time grew with the square of the input.
-// Now each takes a few milliseconds, so the limit also holds on a slow computer.
+// Now each takes less than 0.2 seconds, so the limit also holds on a slow computer.
 func TestTimeIsLinear(t *testing.T) {
 	long := strings.Repeat("a", 1_000_000)
 	maps := make([]map[string]int, 50_000)
@@ -27,6 +27,8 @@ func TestTimeIsLinear(t *testing.T) {
 		"uniq":       {`{{ x | uniq | size }}`, maps},
 		"class":      {`<p data-zt-class="x"></p>`, classes},
 		"references": {strings.Repeat("{{ x }}&amp;", 10_000), 1},
+		"one line":   {strings.Repeat(`<b data-zt-if="x">x</b>`, 40_000), 1},
+		"end tags":   {strings.Repeat("<b>", 50_000) + strings.Repeat("</i>", 50_000), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()

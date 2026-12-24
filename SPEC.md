@@ -389,11 +389,12 @@ not. Any other attribute name that starts with `data-zt-` is an
   `/` before `>` on a void start tag is allowed.
 - **Self-closing tags in `<svg>` and `<math>`:** a start tag with `/` directly
   before `>` (outside an attribute value) closes itself, and has no content or
-  end tag, if it is `svg` or `math`, or if it is in SVG or MathML. This never applies to
-  `template`, `foreignObject`, `noscript` and the special elements of §6.2.
-- **In SVG or MathML:** an element is in SVG or MathML if the innermost open `svg`, `math`
-  or `foreignObject` around it is `svg` or `math`. A `foreignObject` only counts here if
-  the innermost open `svg` or `math` around it is `svg`: in `math`, browsers don't know it.
+  end tag, if it is `svg` or `math`, or if it is inside an open `svg` or `math`. Except
+  for `svg` and `math`, this doesn't apply to:
+  - anything inside an open `foreignObject`, `desc`, `mi`, `mo`, `mn`, `ms`, `mtext` or
+    `annotation-xml`. Browsers read what is in these as HTML, where the `/` means
+    nothing (§6.2). So an icon in a `foreignObject` needs `<path></path>`.
+  - `template`, `foreignObject`, `noscript` and the special elements of §6.2
 - **Open elements:** an element is open from its start tag to its end tag.
   Where tags don't have to match (see the next point), an end tag closes
   the innermost open element with its name and everything opened inside that
@@ -511,7 +512,8 @@ for_param  = "limit" ":" no_pipe_expr
   any outer variable of the same name until the element's end tag. If the element
   is a fragment, only its conditions and its `data-zt-fragment` see them (§5.6).
   A following
-  `data-zt-else` sibling is outside the loop and doesn't see them.
+  `data-zt-else` sibling is outside the loop and doesn't see them. If a start tag has
+  more than one `data-zt-for`, which is an error, only the first one declares them.
 - **Evaluation:**
   1. Evaluate the collection `pipe_expr`:
      - `list`: its items in order.
@@ -597,7 +599,9 @@ When the element is rendered, `expr` (§5.4) is evaluated:
 
 - Between the start tag and end tag of an element carrying `data-zt-html`, only
   whitespace (§6) may appear; any other character
-  (including `<` or `{{`) is a `syntax-error` at that character.
+  (including `<` or `{{`) is a `syntax-error` at that character. The end tag also ends
+  the content if there is a mistake after its name, and only that mistake is reported:
+  in `<p data-zt-html="x"></p y>`, it is the `y` (§6.2).
 - When the element is rendered, `expr` (§5.4) must evaluate to a `string` or
   `nil`; `bool`, `number`, `list` or `map` raises `type-error` at the first
   character of `expr`, in both `strict` and `lax` modes.
@@ -1187,8 +1191,9 @@ can pass on its own slots.
   `data-zt-fragment` or `data-zt-snippet`, the first of those directives decides the
   tag's scope). They hide other variables with the same name. Conditions and loops on
   the same tag are an error (§5.2). They don't see these inputs, and a loop variable
-  from there isn't declared in the fill. This only matters for which error is the
-  earliest (§3).
+  from there isn't declared in the fill. A fill in a place where it isn't allowed sees
+  its inputs and the variables around its element. This only matters for which error is
+  the earliest (§3).
 - An `@assign` in the content is visible in the rest of the content (§5.3), but not
   in fills.
 
@@ -1267,7 +1272,8 @@ error.
 #### `data-zt-stack`
 
 - Between its tags, only whitespace (§6) is allowed. Any other character is a
-  `syntax-error` at that character, also if the end tag is missing.
+  `syntax-error` at that character, also if the end tag is missing. A mistake in the
+  end tag is reported as for `data-zt-html` (§5.2).
 - The first `data-zt-stack` with a name that is rendered outputs everything that is
   pushed to that name in the whole render, also after it. This replaces its unit. If
   nothing is pushed, its unit is removed.
@@ -1302,6 +1308,10 @@ and whitespace.
 In this section, whitespace means TAB, LF, FF, CR and SPACE, "letter" means
 `[A-Za-z]`, and element and attribute names are compared without regard to ASCII
 case.
+
+A file must be valid UTF-8. If it isn't, that is a `syntax-error` at the first byte that
+isn't part of a valid character, and no other error in that file is reported, also if it
+comes before.
 
 A byte order mark (U+FEFF) as the first character of a file isn't part of the template. It
 isn't output, and columns are counted without it. Anywhere else, U+FEFF is an ordinary
@@ -1374,7 +1384,7 @@ element's name and then whitespace, `/` or `>`; without one, it is a
 
 #### Content that browsers read differently
 
-In two places, a browser doesn't split the page into tags as this section does. Markup
+In three places, a browser doesn't split the page into tags as this section does. Markup
 that looks like text here could then run there, so it is an error. These rules look only
 at the file itself and its open elements (§5.2).
 
@@ -1390,10 +1400,13 @@ at the file itself and its open elements (§5.2).
   MathML. So anywhere inside an open `svg` or `math` element, also in a `foreignObject`, a
   `<` followed by a letter, `/`, `!` or `?` in the content of such an element is a
   `syntax-error` at that `<`.
+- **In `<frameset>`:** browsers ignore most tags in this obsolete element, so a `<style>`
+  isn't special there either. Every `<frameset>` start tag is a `syntax-error` at its `<`.
 
-For both, ztml and browsers have to agree on where these elements end. That is why their
-tags must match (§5.2): a browser ignores the `</span>` in `<span><div><svg></span>`, for
-example, and is still in the SVG after it.
+ztml and browsers also have to agree on where a `noscript`, `svg` or `math` ends. That is
+why their tags must match, and why `/>` doesn't close what browsers read as HTML (§5.2). A
+browser ignores the `</span>` in `<span><div><svg></span>`, for example, and is still in
+the SVG after it.
 
 Markup from another place isn't checked for the place where it is output. So
 `data-zt-render`, `data-zt-slot`, `data-zt-push` and `data-zt-stack` are an

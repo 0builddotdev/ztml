@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"strings"
+	"unicode/utf8"
 )
 
 // Files and the order in which they are checked (SPEC §5.6).
@@ -119,10 +120,15 @@ func (o Options) compile(path, src string) (*Template, error) {
 // first error.
 func compileFile(path, src string, appKeys map[string]bool) (*file, error) {
 	src = strings.TrimPrefix(src, "\ufeff") // some editors write a byte order mark (SPEC §6)
+	if valid := validUTF8(src); valid < len(src) {
+		err := errorAt(src, valid, SyntaxError, "this file isn't valid UTF-8")
+		err.File = path
+		return nil, err
+	}
 	f := &file{path: path, src: src, blocks: map[string]*block{}, openEnd: -1}
 	f.body = &block{file: f}
 	c := &compiler{src: src, file: f, owner: f.body, appKeys: appKeys}
-	scanErr := (&scanner{compiler: c}).scan()
+	scanErr := (&scanner{compiler: c, openNames: map[string]int{}}).scan()
 	err := c.block(0, len(c.tokens))
 	if err == nil || scanErr != nil && scanErr.(*Error).offset < err.(*Error).offset {
 		err = scanErr
@@ -140,6 +146,19 @@ func compileFile(path, src string, appKeys map[string]bool) (*file, error) {
 	}
 	f.openEnd = c.openEnd()
 	return f, nil
+}
+
+// validUTF8 returns the length of the part of src that is valid UTF-8.
+func validUTF8(src string) int {
+	pos := 0
+	for pos < len(src) {
+		ch, size := utf8.DecodeRuneInString(src[pos:])
+		if ch == utf8.RuneError && size == 1 {
+			break
+		}
+		pos += size
+	}
+	return pos
 }
 
 // openEnd returns where a comment starts that has no end, or a < that is the

@@ -37,16 +37,16 @@ type tagAttribute struct {
 // ---- Compiling
 
 // attributes compiles the start tag of an element without directives.
-func (c *compiler) attributes(t token) error {
-	for _, a := range t.tag.attributes {
+func (c *compiler) attributes(t *tag) error {
+	for _, a := range t.attributes {
 		if err := c.checkName(a); err != nil {
 			return err
 		}
-		if a.valueStart == a.valueEnd || !t.noscript && c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
+		if a.valueStart == a.valueEnd || !t.inNoscript && c.nextInterpolation(a.valueStart, a.valueEnd) < 0 {
 			continue
 		}
 		c.copyTo(a.valueStart)
-		value, err := c.attributeValue(t.tag.name, a, t.noscript)
+		value, err := c.attributeValue(t, a)
 		if err != nil {
 			return err
 		}
@@ -73,7 +73,7 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 		end = a.end
 		if a.isDirective() {
 			problem := e.conflict(i, d)
-			if problem == "" && movesMarkup(a.name) && (c.tokens[e.first].noscript || e.name == "noscript" || e.isGraphic()) {
+			if problem == "" && movesMarkup(a.name) && (e.inNoscript || e.name == "noscript" || e.isGraphic()) {
 				problem = a.name + " can't be used in <noscript>, <svg> or <math>, because browsers read the markup there differently"
 			}
 			if problem == "" && a.isJSON() && !c.isJSONScript(e.tag) {
@@ -100,7 +100,7 @@ func (c *compiler) startTag(e element, d *directives) (*startTag, error) {
 			if e.name == "template" {
 				return nil, c.fail(a.start, SyntaxError, "a <template> with directives can't have other attributes")
 			}
-			value, err := c.attributeValue(e.name, a, c.tokens[e.first].noscript)
+			value, err := c.attributeValue(e.tag, a)
 			if err != nil {
 				return nil, err
 			}
@@ -226,7 +226,8 @@ func (c *compiler) emptyContent(e element, directive string) (int, error) {
 	if e.endTag < len(c.tokens) {
 		end = c.tokens[e.endTag].start
 	}
-	if pos := c.skip(e.end, htmlSpace); pos < end {
+	// scan has also reported an end tag with a mistake in it.
+	if pos := c.skip(e.end, htmlSpace); pos < end && !c.isEndTag(pos, e.name) {
 		return 0, c.fail(pos, SyntaxError, "an element with "+directive+" has to be empty")
 	}
 	return end, nil

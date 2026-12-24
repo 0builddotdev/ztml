@@ -21,6 +21,13 @@ var (
 	textElements = endTagPatterns("textarea", "title")
 )
 
+// htmlInGraphics are the elements of an <svg> or <math> whose content browsers can
+// read as HTML. There, /> closes nothing (SPEC §5.2).
+var htmlInGraphics = map[string]bool{
+	"foreignobject": true, "desc": true, "mi": true, "mo": true, "mn": true, "ms": true,
+	"mtext": true, "annotation-xml": true,
+}
+
 func endTagPatterns(names ...string) map[string]*regexp.Regexp {
 	patterns := map[string]*regexp.Regexp{}
 	for _, name := range names {
@@ -64,14 +71,15 @@ const (
 // directive element. It knows nothing about expressions.
 type scanner struct {
 	*compiler
-	open   []openElement
-	strict int // how many of the open elements are strict
+	open      []openElement
+	openNames map[string]int // how many of the open elements have this name
+	strict    int            // how many of the open elements are strict
 }
 
 type openElement struct {
-	tag       *tag
-	noscript  bool // it is a <noscript> or inside one
-	inForeign bool // its children are SVG or MathML, where <path/> closes itself
+	tag      *tag
+	noscript bool // it is a <noscript> or inside one
+	html     bool // it is in htmlInGraphics or inside one that is
 }
 
 // scan stops at the first tag or comment that can't be read. The tokens before
@@ -101,16 +109,6 @@ func (s *scanner) scan() error {
 func (s *scanner) add(t token) {
 	t.noscript = len(s.open) > 0 && s.open[len(s.open)-1].noscript
 	s.tokens = append(s.tokens, t)
-}
-
-// inSVG returns whether <svg> is the innermost open <svg> or <math>.
-func (s *scanner) inSVG() bool {
-	for _, e := range slices.Backward(s.open) {
-		if e.tag.name == "svg" || e.tag.name == "math" {
-			return e.tag.name == "svg"
-		}
-	}
-	return false
 }
 
 // noscriptEnd finds the end tag that a browser with JavaScript sees. For it, the
@@ -212,11 +210,14 @@ func (s *scanner) endTag(start int) error {
 // has to be the innermost one. Elsewhere, as in ordinary HTML, it may
 // leave elements such as <p> unclosed, or match nothing.
 func (s *scanner) close(start int, name string) error {
-	last := len(s.open) - 1
 	if s.strict > 0 {
-		t := s.open[last].tag
+		t := s.open[len(s.open)-1].tag
 		if t.name != name {
-			return s.fail(start, SyntaxError, "expected </"+t.name+"> before </"+name+">")
+			message := "expected </" + t.name + "> before </" + name + ">"
+			if t.slash >= 0 {
+				message += ", because /> doesn't close a <" + t.name + "> here"
+			}
+			return s.fail(start, SyntaxError, message)
 		}
 		if t.isDirective() {
 			t.endTag = len(s.tokens)
@@ -224,16 +225,28 @@ func (s *scanner) close(start int, name string) error {
 		if t.isStrict() {
 			s.strict--
 		}
-		s.open = s.open[:last]
+		s.pop()
 		return nil
 	}
-	for i := last; i >= 0; i-- {
-		if s.open[i].tag.name == name {
-			s.open = s.open[:i]
-			break
+	if s.openNames[name] > 0 {
+		for s.pop() != name {
 		}
 	}
 	return nil
+}
+
+func (s *scanner) push(e openElement) {
+	s.open = append(s.open, e)
+	s.openNames[e.tag.name]++
+}
+
+// pop removes the innermost open element and returns its name.
+func (s *scanner) pop() string {
+	last := len(s.open) - 1
+	name := s.open[last].tag.name
+	s.open = s.open[:last]
+	s.openNames[name]--
+	return name
 }
 
 var voidElements = map[string]bool{
@@ -243,14 +256,18 @@ var voidElements = map[string]bool{
 
 func (s *scanner) startTag(start int) error {
 	t := &tag{start: start}
+	var parent openElement
 	if len(s.open) > 0 {
-		parent := s.open[len(s.open)-1]
-		t.inForeign = parent.inForeign
+		parent = s.open[len(s.open)-1]
+		t.inNoscript = parent.noscript
 		t.inGraphic = parent.tag.isGraphic()
 	}
 	err := s.scanTag(t)
 	index := len(s.tokens)
 	s.add(token{kind: startTagToken, start: start, end: t.end, tag: t})
+	if t.name == "frameset" {
+		return s.fail(start, SyntaxError, "<frameset> can't be used, because browsers ignore most tags in it")
+	}
 	if err != nil {
 		return err
 	}
@@ -263,26 +280,24 @@ func (s *scanner) startTag(start int) error {
 	if special == nil {
 		special = textElements[t.name]
 	}
-	inForeign := t.inForeign
-	switch t.name {
-	case "svg", "math":
-		inForeign = true
-	case "foreignobject":
-		if s.inSVG() { // in <math> it is an unknown MathML element
-			inForeign = false
-		}
-	}
 	if t.slash >= 0 {
-		needsEndTag := special != nil || t.name == "noscript"
-		if inForeign && t.name != "template" && !needsEndTag {
+		closesItself := false
+		switch t.name {
+		case "svg", "math":
+			closesItself = true
+		case "template", "foreignobject", "noscript":
+		default:
+			closesItself = t.inGraphic && !parent.html && special == nil
+		}
+		if closesItself {
 			t.endTag = index
 			return nil
 		}
-		if t.isDirective() || needsEndTag {
-			return s.fail(t.slash, SyntaxError, "<"+t.name+"> needs a separate end tag")
+		if special != nil || t.isDirective() || t.name == "noscript" {
+			return s.fail(t.slash, SyntaxError, "<"+t.name+"> needs a separate end tag here")
 		}
 	}
-	s.open = append(s.open, openElement{t, s.tokens[index].noscript || t.name == "noscript", inForeign})
+	s.push(openElement{t, parent.noscript || t.name == "noscript", parent.html || htmlInGraphics[t.name]})
 	if t.isStrict() {
 		s.strict++
 	}
@@ -304,7 +319,7 @@ type tag struct {
 	start, end int
 	nameEnd    int
 	slash      int  // where the / of a final /> is, or -1
-	inForeign  bool // it is SVG or MathML
+	inNoscript bool // it is somewhere inside a <noscript>
 	inGraphic  bool // it is somewhere inside an <svg> or <math>, also in a <foreignObject>
 	endTag     int  // for a directive element: the index of its last token
 }
@@ -434,6 +449,9 @@ func (c *compiler) scanAttribute(t *tag, start int) (int, error) {
 		a.valueStart = pos
 		a.valueEnd = c.skipUntil(pos, htmlSpace+">")
 		if brace := c.nextInterpolation(a.valueStart, a.valueEnd); brace >= 0 {
+			if less := strings.IndexByte(c.src[pos:brace], '<'); less >= 0 && t.inNoscript && !strings.HasPrefix(a.name, "data-zt-") {
+				return 0, c.lessInNoscript(pos + less)
+			}
 			a.broken = true
 			a.valueStart, a.valueEnd = 0, 0 // treat it as an attribute without a value
 			t.attributes = append(t.attributes, a)
@@ -448,6 +466,21 @@ func (c *compiler) scanAttribute(t *tag, start int) (int, error) {
 
 func (c *compiler) unclosed(t *tag) error {
 	return c.fail(t.start, SyntaxError, "this tag is never closed")
+}
+
+// lessInNoscript is the error for a < in an attribute value inside a <noscript>. A
+// browser with JavaScript sees no attributes there, only text until the next
+// </noscript, and printed values could complete one (SPEC §6.2).
+func (c *compiler) lessInNoscript(offset int) error {
+	return c.fail(offset, SyntaxError, "write &lt; for a < in an attribute inside <noscript>")
+}
+
+// isEndTag returns whether an end tag of the element name starts at pos. It may have a
+// mistake after the name.
+func (c *compiler) isEndTag(pos int, name string) bool {
+	rest, found := strings.CutPrefix(c.src[pos:], "</")
+	return found && len(rest) > len(name) && asciiLower(rest[:len(name)]) == name &&
+		strings.IndexByte(htmlSpace+"/>", rest[len(name)]) >= 0
 }
 
 // ---- Characters
