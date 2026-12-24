@@ -15,8 +15,7 @@ declare(strict_types=1);
  * ->errorColumn. Invalid host data or JSON throws Ztml\ZtmlDataError (a
  * separate class, not a template error). Data may be any host value (see
  * Ztml\Host) or a JSON string decoded with Ztml\Json::decode.
- * Implements ztml spec 0.3.0-draft at commit 8f398fe (Ztml\Ztml::SPEC_VERSION /
- * SPEC_COMMIT). No Composer packages;
+ * Implements ztml spec 0.3.0 (Ztml\Ztml::SPEC_VERSION). No Composer packages;
  * see php/README.md for the PHP extensions used.
  */
 
@@ -36,7 +35,7 @@ spl_autoload_register(static function (string $class): void {
 final class Ztml
 {
     /** The one spec version this engine implements (§2). */
-    public const SPEC_VERSION = '0.3.0-draft';
+    public const SPEC_VERSION = '0.3.0';
 
     /** For a draft, the suite commit it implements (PORTING.md "Saying what you
      *  support"): drafts change without a new number, so name the commit. */

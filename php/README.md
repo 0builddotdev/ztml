@@ -1,8 +1,8 @@
 # ztml for PHP
 
 A PHP engine for the [ztml](../README.md) template language, written from
-[SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0-draft at commit
-`8f398fe`** (`Ztml\Ztml::SPEC_VERSION` / `SPEC_COMMIT`) and passes all 1135
+[SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0**
+(`Ztml\Ztml::SPEC_VERSION`) and passes all 1135
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -62,8 +62,8 @@ echo $result->output;                          // the output bytes
 $result->stacks;                               // ZtmlMap name => content, in order
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
-Ztml::SPEC_VERSION;                   // "0.3.0-draft"
-Ztml::SPEC_COMMIT;                    // "8f398fe" (the suite commit for a draft)
+Ztml::SPEC_VERSION;                   // "0.3.0"
+Ztml::SPEC_COMMIT;                    // "8f398fe" (the last commit that changed the spec or suite)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 ```
 

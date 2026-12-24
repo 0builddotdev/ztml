@@ -6,7 +6,7 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
-## 0.3.0-draft (not released)
+## 0.3.0 (2026-12-24)
 
 A second engine, in PHP, showed where the rules could be read in two ways. Templates that
 work keep their result, except as listed under "Settled".

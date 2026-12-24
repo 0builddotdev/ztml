@@ -9,7 +9,7 @@ import (
 
 // SpecVersion is the version of the ztml spec that this engine implements
 // (SPEC §2). It isn't the version of the engine itself.
-const SpecVersion = "0.3.0-draft"
+const SpecVersion = "0.3.0"
 
 // Mode decides what happens to missing values and printed lists and maps
 // (SPEC §4.6). The zero value is Strict.

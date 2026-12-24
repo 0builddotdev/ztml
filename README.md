@@ -298,8 +298,8 @@ The exact rules are in [SPEC.md §8](SPEC.md#8-escaping).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.3.0-draft | 1,135 of 1,135 |
-| [PHP](php) | 0.3.0-draft | 1,135 of 1,135 |
+| [Go](go) | 0.3.0 | 1,135 of 1,135 |
+| [PHP](php) | 0.3.0 | 1,135 of 1,135 |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 
