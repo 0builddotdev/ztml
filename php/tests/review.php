@@ -581,6 +581,19 @@ checkCase('U3 json-merge 101 nested objects', '<script type="application/json" d
     [], 'strict', null, 'syntax-error 1:558');
 
 
+// ---- U4: byte order mark (§6) ----------------------------------------------
+// Only the first character of a file is stripped; elsewhere U+FEFF is ordinary.
+checkCase('U4 BOM in the middle is ordinary', "x\u{FEFF}y",
+    [], 'strict', "x\u{FEFF}y", null);
+checkCase('U4 only the first BOM is stripped', "\u{FEFF}\u{FEFF}x",
+    [], 'strict', "\u{FEFF}x", null);
+checkCase('U4 BOM-only file is empty', "\u{FEFF}",
+    [], 'strict', '', null);
+// A BOM before @props does not count as output, and columns skip it (§5.3, §6).
+checkCase('U4 BOM before props and column', "\u{FEFF}<!-- @props x -->{{ y }}",
+    ['x' => 'a'], 'strict', null, 'undeclared-variable 1:21');
+
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Review tests: $passed passed, $failed failed\n";

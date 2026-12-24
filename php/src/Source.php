@@ -16,8 +16,19 @@ final class Source
     /** @var list<int> byte offset of the first character of each line */
     private readonly array $lineStarts;
 
-    public function __construct(public readonly string $text, public readonly string $path = 'template')
+    public readonly string $text;
+
+    public function __construct(string $text, public readonly string $path = 'template')
     {
+        // §6: a byte order mark (U+FEFF, UTF-8 EF BB BF) as the first character of
+        // a file isn't part of the template. It isn't output, and columns are
+        // counted without it. This applies to every file, also a rendered one, so
+        // it is stripped here where each file's Source is built. Anywhere else
+        // U+FEFF is an ordinary character and is left alone.
+        if (str_starts_with($text, "\xEF\xBB\xBF")) {
+            $text = substr($text, 3);
+        }
+        $this->text = $text;
         $starts = [0];
         $n = strlen($text);
         for ($i = 0; $i < $n; $i++) {
