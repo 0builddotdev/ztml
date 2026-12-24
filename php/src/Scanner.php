@@ -28,6 +28,25 @@ final class Scanner
         return in_array($lname, self::RAW_TEXT, true) || in_array($lname, self::TEXT_ONLY, true);
     }
 
+    /**
+     * Whether a start tag with `/` directly before `>` self-closes in its context
+     * (§5.2). It does if it is `svg` or `math`, or if it is in SVG or MathML; never
+     * for `template`, `foreignObject`, `noscript` or the special elements (§6.2).
+     * Shared by the scanner's open-element stack and the tree builder so the two
+     * agree on what is open (review PHP-2).
+     */
+    public static function selfClosesIn(string $lname, bool $svgMath): bool
+    {
+        if ($lname === 'template' || $lname === 'foreignobject' || $lname === 'noscript'
+            || self::isSpecial($lname)) {
+            return false;
+        }
+        if ($lname === 'svg' || $lname === 'math') {
+            return true;
+        }
+        return $svgMath;
+    }
+
     private readonly string $s;
     private readonly int $n;
     private int $i = 0;
@@ -928,9 +947,15 @@ final class Scanner
         } elseif (in_array($lname, self::TEXT_ONLY, true)) {
             $special = 'text';
         }
-        if ($special !== null && $selfClose) {
-            $this->err('syntax-error', $lastSlash, 'a special element cannot self-close');
+        // A special element (§6.2) or a <noscript> may not self-close: `/` directly
+        // before `>` is a syntax-error at that `/`, everywhere. The tag breaks a
+        // rule for tags, so the EOF unclosed-element check is suppressed (§5.2;
+        // review PHP-9) and the error at the `/` stands.
+        if (($special !== null || $lname === 'noscript') && $selfClose) {
+            $this->err('syntax-error', $lastSlash, $lname === 'noscript'
+                ? 'noscript cannot self-close' : 'a special element cannot self-close');
             $this->aborted = true;
+            $this->breakOff = true;
         }
 
         $this->tokens[] = [
@@ -943,7 +968,13 @@ final class Scanner
             'inNoscript' => $this->noscriptOpen(), 'inSvgMath' => $this->inSvgMath(),
         ];
         $this->outputSeen = true;
-        if ($readable && !$selfClose && !in_array($lname, self::VOID, true)) {
+        // The open-element stack uses the same self-close rule as the tree builder
+        // (§5.2): `/` only closes the element in SVG/MathML, never for template,
+        // foreignObject, noscript or special elements. Otherwise a `<div/>` would
+        // look closed here and an end tag could pop a noscript/svg around it,
+        // turning off the §6.2 checks (review PHP-2).
+        $closesItself = $selfClose && self::selfClosesIn($lname, $this->inSvgMath());
+        if ($readable && !$closesItself && !in_array($lname, self::VOID, true)) {
             $this->pushOpen($lname);
         }
 

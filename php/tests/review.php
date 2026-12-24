@@ -457,9 +457,14 @@ checkCase('6.2 noscript style end', '<noscript><style>a::after { content: "</nos
     [], 'strict', null, 'syntax-error 1:39');
 checkCase('6.2 svg style markup', '<svg><style>a::after { content: "<img src=x onerror=run()>" }</style></svg>',
     [], 'strict', null, 'syntax-error 1:34');
-// Special content of both kinds counts inside <noscript>.
-checkCase('6.2 noscript title content', '<noscript><title></noscript></title>',
+// Special content of both kinds counts inside <noscript>. The noscript is closed
+// so the §6.2 content error stands. Left unclosed, U1's unclosed-noscript error at
+// its '<' (1:1) is earlier and wins (§3): the </noscript> is title text, not an end
+// tag, so the noscript never gets its end tag.
+checkCase('6.2 noscript title content', '<noscript><title></noscript></title></noscript>',
     [], 'strict', null, 'syntax-error 1:18');
+checkCase('6.2 noscript title content, unclosed noscript', '<noscript><title></noscript></title>',
+    [], 'strict', null, 'syntax-error 1:1');
 // noscript's own start-tag attribute is not inside an open noscript yet.
 checkCase('6.2 noscript own attribute is safe', '<noscript title="</noscript>">x</noscript>',
     [], 'strict', '<noscript title="</noscript>">x</noscript>', null);
@@ -507,8 +512,38 @@ checkCase('T2 push in math foreignObject', '<math><foreignObject><template data-
 checkCase('T2 math>svg>foreignObject is HTML', '<math><svg><foreignObject><style>"<b>"</style></foreignObject></svg></math>',
     [], 'strict', '<math><svg><foreignObject><style>"<b>"</style></foreignObject></svg></math>', null);
 // T2: push/stack in a foreignObject that is in svg are allowed (HTML).
+// NOTE: e6dd533 (U2) reverses this — moved markup is now an error anywhere inside
+// svg/math, also in a foreignObject. The expectation is updated in the U2 step.
 checkCase('T2 push/stack in svg foreignObject allowed', '<svg><foreignObject><template data-zt-stack="s"></template></foreignObject></svg><template data-zt-push="s">x</template>',
     [], 'strict', '<svg><foreignObject>x</foreignObject></svg>', null);
+
+
+// ---- U1: matching end tags for noscript/svg/math (§5.2, §6.2) --------------
+// Edge cases the conformance suite does not cover.
+
+// PHP-2: a <div/> inside <noscript> does not self-close, so the </div> closes it
+// (not the noscript around it) and the §6.2 '<' in the next attribute is checked.
+checkCase('U1 noscript div self-close keeps noscript open', '<div><noscript><div/></div><p title="</noscript>">x</p></noscript></div>',
+    [], 'strict', null, 'syntax-error 1:38');
+// PHP-2: same in a svg foreignObject; the </div> closes the inner div, the
+// foreignObject closes, and the style after it is still in the open svg.
+checkCase('U1 svg foreignObject div self-close keeps svg open', '<div><svg><foreignObject><div/></div></foreignObject><style>a<b</style></svg></div>',
+    [], 'strict', null, 'syntax-error 1:62');
+// A non-directive <div/> inside <noscript> still needs a matching end tag: the
+// </noscript> does not match the innermost open element (the div).
+checkCase('U1 noscript non-directive needs end tag', '<noscript><div/></noscript>',
+    [], 'strict', null, 'syntax-error 1:17');
+// The '/' self-close error is for directive elements and noscript itself, not for
+// an ordinary element inside noscript that has its matching end tag.
+checkCase('U1 noscript ordinary div with end tag is fine', '<noscript><div/></div></noscript>',
+    [], 'strict', '<noscript><div/></div></noscript>', null);
+// Inside a noscript in a directive element, the parent's </div> does not match the
+// innermost open element (the noscript): a mismatch at that end tag's '<'.
+checkCase('U1 end tag mismatch inside noscript in directive', '<div data-zt-if="true"><noscript>x</div>',
+    [], 'strict', null, 'syntax-error 1:35');
+// svg self-closes, so it needs no end tag; an ordinary element after it is fine.
+checkCase('U1 svg self-close needs no end tag', '<p><svg/><b>x</b></p>',
+    [], 'strict', '<p><svg/><b>x</b></p>', null);
 
 
 // ---- Report ---------------------------------------------------------------

@@ -255,10 +255,11 @@ final class TreeBuilder
     }
 
     /**
-     * Parse siblings until EOF or the end tag closing $stopName. $inDirective
-     * is true inside a directive element (proper nesting required).
+     * Parse siblings until EOF or the end tag closing $stopName. $strict is true
+     * inside a directive element or a noscript/svg/math element (proper nesting
+     * required, §5.2, §6.2).
      */
-    private function children(int &$pos, ?string $stopName, array &$decls, bool $inDirective): array
+    private function children(int &$pos, ?string $stopName, array &$decls, bool $strict): array
     {
         $nodes = [];
         while ($pos < $this->n) {
@@ -267,7 +268,7 @@ final class TreeBuilder
                 if ($stopName !== null && strtolower($t['name']) === $stopName) {
                     return $nodes; // leave the end tag for the caller to consume
                 }
-                if ($inDirective) {
+                if ($strict) {
                     $this->err('syntax-error', $t['start'], 'end tag does not match the innermost open element');
                     $this->mismatch = true;
                 }
@@ -276,7 +277,7 @@ final class TreeBuilder
                 continue;
             }
             if ($t['kind'] === 'start') {
-                $nodes[] = $this->element($pos, $decls, $inDirective);
+                $nodes[] = $this->element($pos, $decls, $strict);
                 continue;
             }
             $nodes[] = $this->nonElement($pos, $decls);
@@ -286,7 +287,7 @@ final class TreeBuilder
     }
 
     /** Parse one element (start tag at $pos). Consumes its end tag when present. */
-    private function element(int &$pos, array &$decls, bool $inDirective): array
+    private function element(int &$pos, array &$decls, bool $strict): array
     {
         $idx = $pos;
         $t = $this->tokens[$pos];
@@ -475,8 +476,11 @@ final class TreeBuilder
         $children = [];
         $endTag = null;
         if (!$noContent) {
-            $childInDirective = $inDirective || $isDirective;
-            $children = $this->children($pos, $lname, $innerDecls, $childInDirective);
+            // Proper nesting is required inside a directive element and inside a
+            // noscript/svg/math element, and so is it for everything they contain
+            // (§5.2, §6.2).
+            $childStrict = $strict || $isDirective || self::strictNesting($lname);
+            $children = $this->children($pos, $lname, $innerDecls, $childStrict);
             $children = $this->buildChains($children);
             if ($pos < $this->n && $this->tokens[$pos]['kind'] === 'end'
                 && strtolower($this->tokens[$pos]['name']) === $lname) {
@@ -673,13 +677,14 @@ final class TreeBuilder
     /** Whether a start tag self-closes in its context (§5.2). */
     private function selfCloses(string $lname, bool $svgMath): bool
     {
-        if ($lname === 'template' || $lname === 'foreignobject' || Scanner::isSpecial($lname)) {
-            return false;
-        }
-        if ($lname === 'svg' || $lname === 'math') {
-            return true;
-        }
-        return $svgMath;
+        return Scanner::selfClosesIn($lname, $svgMath);
+    }
+
+    /** Whether an element needs properly nested end tags even without directives
+     *  (§5.2, §6.2): noscript, svg and math, and everything inside them. */
+    private static function strictNesting(string $lname): bool
+    {
+        return $lname === 'noscript' || $lname === 'svg' || $lname === 'math';
     }
 
     private function buildElementNode(array $t, array $dirs, bool $isDirective, bool $isTemplate,
@@ -1392,8 +1397,8 @@ final class TreeBuilder
     }
 
     /**
-     * Report the earliest unclosed directive element at EOF (§5.2). All open
-     * elements are tracked, not only directive ones: an end tag closes the
+     * Report the earliest unclosed directive, noscript, svg or math element at EOF
+     * (§5.2). All open elements are tracked, not only those: an end tag closes the
      * innermost open element with its name, so a non-directive element opened
      * inside a directive element can consume the end tag the directive needs.
      */
@@ -1428,7 +1433,7 @@ final class TreeBuilder
             }
         }
         foreach ($stack as $t) {
-            if ($this->isDirectiveToken($t)) {
+            if ($this->isDirectiveToken($t) || self::strictNesting($t['lname'])) {
                 $this->err('syntax-error', $t['start'], 'unclosed directive element');
                 return;
             }
