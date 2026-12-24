@@ -415,12 +415,15 @@ final class TreeBuilder
             }
         }
 
-        // §5.7: push/stack move markup to another place, so they are not allowed
-        // inside an open <noscript> or in SVG or MathML (§5.2, §6.2). This looks
-        // only at the file itself.
-        foreach ([$pushDir, $stackDir] as $pd) {
-            if ($pd !== null && (($t['inNoscript'] ?? false) || ($t['inSvgMath'] ?? false))) {
-                $this->err('invalid-directive', $pd['attr']['nameStart'], 'push/stack in noscript or svg/math');
+        // §6.2: markup from another place isn't checked for the place where it is
+        // output, so data-zt-render/slot/push/stack are an invalid-directive on or
+        // anywhere inside an open noscript, svg or math element, also in a
+        // foreignObject. This looks only at the file itself (§5.2, §5.7).
+        $movedForbidden = ($t['inNoscript'] ?? false) || ($t['inSvgMathAny'] ?? false)
+            || in_array($lname, ['noscript', 'svg', 'math'], true);
+        foreach ([$renderDir, $slotDir, $pushDir, $stackDir] as $pd) {
+            if ($pd !== null && $movedForbidden) {
+                $this->err('invalid-directive', $pd['attr']['nameStart'], 'render/slot/push/stack in noscript or svg/math');
             }
         }
 

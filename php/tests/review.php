@@ -479,9 +479,12 @@ checkCase('6.2 noscript plural is safe', '<noscript><style>"</noscripts>"</style
 // Once noscript is closed the rule no longer applies.
 checkCase('6.2 after noscript closes', '<noscript>x</noscript><style>"</noscript>"</style>',
     [], 'strict', '<noscript>x</noscript><style>"</noscript>"</style>', null);
-// foreignObject resets the svg/math context; a nested svg re-applies it.
-checkCase('6.2 foreignObject resets svg', '<svg><foreignObject><style>"<b>"</style></foreignObject></svg>',
-    [], 'strict', '<svg><foreignObject><style>"<b>"</style></foreignObject></svg>', null);
+// U2: a foreignObject does NOT reset the raw-text rule — markup in a style inside
+// an open svg is an error even in a foreignObject (§6.2). (It still resets the
+// self-close context, §5.2; see the U2 self-close case below.) A nested svg also
+// re-applies the rule.
+checkCase('U2 raw-text markup in svg foreignObject', '<svg><foreignObject><style>"<b>"</style></foreignObject></svg>',
+    [], 'strict', null, 'syntax-error 1:29');
 checkCase('6.2 svg inside foreignObject', '<svg><foreignObject><svg><style>"<b>"</style></svg></foreignObject></svg>',
     [], 'strict', null, 'syntax-error 1:34');
 // In svg/math raw content, < followed by space or a quote is not markup.
@@ -508,14 +511,18 @@ checkCase('T2 top-level foreignObject is HTML', '<foreignObject><style>"<b>"</st
 // T2: a foreignObject in math is transparent, so a push there is in MathML.
 checkCase('T2 push in math foreignObject', '<math><foreignObject><template data-zt-push="s">x</template></foreignObject></math>',
     [], 'strict', null, 'invalid-directive 1:32');
-// T2: a foreignObject in svg (even inside math) resets to HTML.
-checkCase('T2 math>svg>foreignObject is HTML', '<math><svg><foreignObject><style>"<b>"</style></foreignObject></svg></math>',
-    [], 'strict', '<math><svg><foreignObject><style>"<b>"</style></foreignObject></svg></math>', null);
-// T2: push/stack in a foreignObject that is in svg are allowed (HTML).
-// NOTE: e6dd533 (U2) reverses this — moved markup is now an error anywhere inside
-// svg/math, also in a foreignObject. The expectation is updated in the U2 step.
-checkCase('T2 push/stack in svg foreignObject allowed', '<svg><foreignObject><template data-zt-stack="s"></template></foreignObject></svg><template data-zt-push="s">x</template>',
-    [], 'strict', '<svg><foreignObject>x</foreignObject></svg>', null);
+// U2: a foreignObject in svg (even inside math) does NOT reset the raw-text rule:
+// the style is still inside an open svg, so its markup is an error (§6.2).
+checkCase('U2 math>svg>foreignObject raw-text markup', '<math><svg><foreignObject><style>"<b>"</style></foreignObject></svg></math>',
+    [], 'strict', null, 'syntax-error 1:35');
+// U2: moved markup (push/stack/render/slot) is an error anywhere inside svg/math,
+// also in a foreignObject that is in svg (§6.2).
+checkCase('U2 stack in svg foreignObject', '<svg><foreignObject><template data-zt-stack="s"></template></foreignObject></svg><template data-zt-push="s">x</template>',
+    [], 'strict', null, 'invalid-directive 1:31');
+// The foreignObject still resets the SELF-CLOSE context (§5.2): a directive <p/>
+// in a svg foreignObject is in HTML, so '/' does not self-close and is an error.
+checkCase('U2 foreignObject resets self-close for directives', '<svg><foreignObject><p data-zt-if="true"/></foreignObject></svg>',
+    [], 'strict', null, 'syntax-error 1:41');
 
 
 // ---- U1: matching end tags for noscript/svg/math (§5.2, §6.2) --------------
@@ -544,6 +551,24 @@ checkCase('U1 end tag mismatch inside noscript in directive', '<div data-zt-if="
 // svg self-closes, so it needs no end tag; an ordinary element after it is fine.
 checkCase('U1 svg self-close needs no end tag', '<p><svg/><b>x</b></p>',
     [], 'strict', '<p><svg/><b>x</b></p>', null);
+
+
+// ---- U2: raw text and moved markup (§6.2, §5.7) ----------------------------
+// Edge cases the conformance suite does not cover.
+
+// Raw-text markup is an error in math too, not only svg.
+checkCase('U2 math raw-text markup', '<math><style>"<b>"</style></math>',
+    [], 'strict', null, 'syntax-error 1:15');
+// Moved markup is an error ON a noscript/svg/math element, for all four directives.
+checkCase('U2 render on noscript', '<b data-zt-snippet="s">x</b><noscript data-zt-render="s"></noscript>',
+    [], 'strict', null, 'invalid-directive 1:39');
+checkCase('U2 render on math', '<b data-zt-snippet="s">x</b><math data-zt-render="s"></math>',
+    [], 'strict', null, 'invalid-directive 1:35');
+checkCase('U2 slot on svg', '<svg data-zt-slot="a"></svg>',
+    [], 'strict', null, 'invalid-directive 1:6');
+// A top-level foreignObject is still ordinary HTML: raw text there is special.
+checkCase('U2 top-level foreignObject raw text is HTML', '<foreignObject><style>"<b>"</style></foreignObject>',
+    [], 'strict', '<foreignObject><style>"<b>"</style></foreignObject>', null);
 
 
 // ---- Report ---------------------------------------------------------------

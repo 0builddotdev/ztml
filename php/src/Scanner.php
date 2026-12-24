@@ -192,6 +192,22 @@ final class Scanner
     }
 
     /**
+     * Whether any open svg or math element surrounds this point, also through a
+     * foreignObject (§6.2). Unlike inSvgMath() this does not reset at a
+     * foreignObject: markup in raw text and moved markup are errors anywhere inside
+     * an open svg or math, because a browser reads them as foreign content there.
+     */
+    private function anySvgMathOpen(): bool
+    {
+        foreach ($this->openStack as $e) {
+            if ($e === 'svg' || $e === 'math') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether the element is in SVG or MathML (§5.2): the innermost open
      * svg/math/foreignObject around it is svg or math. A foreignObject only
      * counts as the HTML boundary when the innermost open svg/math around it is
@@ -964,8 +980,9 @@ final class Scanner
             'attrs' => $attrs, 'interps' => $interps, 'selfClose' => $selfClose,
             'void' => in_array($lname, self::VOID, true), 'special' => $special, 'readable' => $readable,
             'slashOff' => $lastSlash,
-            // Ancestors at this start tag, for the §5.7 push/stack place rules.
+            // Ancestors at this start tag, for the §5.7/§6.2 moved-markup place rules.
             'inNoscript' => $this->noscriptOpen(), 'inSvgMath' => $this->inSvgMath(),
+            'inSvgMathAny' => $this->anySvgMathOpen(),
         ];
         $this->outputSeen = true;
         // The open-element stack uses the same self-close rule as the tree builder
@@ -1056,9 +1073,11 @@ final class Scanner
             $bad = false;
             // §6.2: in <svg>/<math> the raw text elements are not special, so a
             // browser reads their content as real tags: any markup start is an
-            // error. A JSON script's body is otherwise checked by the §7.2 parser,
-            // which finds the earliest of the JSON mistakes and the {{ / <!-- errors.
-            $svgMath = $this->inSvgMath();
+            // error. This holds anywhere inside an open svg or math, also in a
+            // foreignObject (anySvgMathOpen, not the self-close context). A JSON
+            // script's body is otherwise checked by the §7.2 parser, which finds the
+            // earliest of the JSON mistakes and the {{ / <!-- errors.
+            $svgMath = $this->anySvgMathOpen();
             if ($svgMath || !$jsonScript) {
                 for ($j = $contentStart; $j < $endTagStart; $j++) {
                     if ($svgMath && $this->markupStart($j)) {
