@@ -28,13 +28,14 @@ final class Compiler
      * caller) and a target naming it means the entry; without it the entry is a
      * pathless string that no target can name — "template" goes to the loader
      * like any other path (review M3). Without a loader no other file can be
-     * read.
+     * read. With $cache, files that didn't change aren't compiled again; the
+     * checks between files (step 2) always run.
      */
-    public static function compile(Source $entrySrc, array $appKeys = [], ?callable $loader = null, ?string $entryPath = null): CompiledTemplate
+    public static function compile(Source $entrySrc, array $appKeys = [], ?callable $loader = null, ?string $entryPath = null, ?Cache $cache = null): CompiledTemplate
     {
         $files = [];
         $order = [];
-        $entry = self::compileFile($entrySrc, $appKeys);
+        $entry = self::cachedFile($entrySrc, $appKeys, $cache);
         // '' is not a valid path, so a pathless entry can never be named by a
         // target; with a path, the entry is registered under it like any file.
         $entryKey = $entryPath ?? '';
@@ -77,7 +78,7 @@ final class Compiler
                     $files[$fp] = null; // missing file: skipped in step 1, unknown-block in step 2
                     continue;
                 }
-                $fd = self::compileFile(new Source($text, $fp), $appKeys);
+                $fd = self::cachedFile(new Source($text, $fp), $appKeys, $cache);
                 $fd['path'] = $fp;
                 $files[$fp] = $fd;
                 $order[] = $fp;
@@ -177,6 +178,24 @@ final class Compiler
             throw new \TypeError('the loader must return a string or null for path "' . $path . '", got ' . get_debug_type($text));
         }
         return $text;
+    }
+
+    /**
+     * compileFile through the cache. The result depends only on the file's text
+     * and $appKeys, so 'src' (which has the path) is left out of what is stored.
+     * A file with an error of its own isn't stored.
+     */
+    private static function cachedFile(Source $src, array $appKeys, ?Cache $cache): array
+    {
+        $file = $cache?->get($src->text, $appKeys);
+        if ($file === null) {
+            $file = self::compileFile($src, $appKeys);
+            unset($file['src']);
+            if ($file['ownError'] === null) {
+                $cache?->set($src->text, $appKeys, $file);
+            }
+        }
+        return ['src' => $src] + $file;
     }
 
     /**

@@ -12,8 +12,10 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/ztml.php';
 
+use Ztml\Cache;
 use Ztml\Host;
 use Ztml\Json;
+use Ztml\Views;
 use Ztml\Ztml;
 use Ztml\ZtmlDataError;
 use Ztml\ZtmlError;
@@ -980,6 +982,125 @@ $bigText = <<<'PHP'
     PHP;
 exec(escapeshellarg(PHP_BINARY) . ' -d memory_limit=128M -r ' . escapeshellarg($bigText) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/ztml.php') . ' 2>&1', $bigOut);
 check($bigOut === ['fine'], 'H6 7 MB of text within 128 MB', substr(implode(' ', $bigOut), 0, 300));
+
+// ---- Views and Cache ------------------------------------------------------
+
+$dir = sys_get_temp_dir() . '/ztml-test-' . bin2hex(random_bytes(6));
+$views = "$dir/views";
+$stored = "$dir/new/cache"; // doesn't exist yet
+mkdir("$views/ui", 0777, true);
+$removeFolder = static function (string $folder) use (&$removeFolder): void {
+    foreach (array_diff(scandir($folder), ['.', '..']) as $name) {
+        is_dir("$folder/$name") ? $removeFolder("$folder/$name") : unlink("$folder/$name");
+    }
+    rmdir($folder);
+};
+
+file_put_contents("$views/layout.html", '<!-- @props title --><h1>{{ title }}</h1><main data-zt-slot></main>');
+file_put_contents("$views/home.html", "<!-- @props posts -->\n<!-- @layout 'layout', title: \$app.site -->\n"
+    . '<p data-zt-for="post in posts" data-zt-fragment="row, post">{{ post }}</p>');
+$site = new Views($views, $stored, ['site' => 'Mine']);
+$first = $site->render('home', ['posts' => ['a', 'b']]);
+check(str_contains($first, '<h1>Mine</h1>') && str_contains($first, '<p>a</p>'), 'Views renders a file, its layout and $app', $first);
+$count = count(glob("$stored/*"));
+check($count === 2, 'one stored file per template, nothing else', (string) $count);
+check($site->render('home', ['posts' => ['a', 'b']]) === $first && count(glob("$stored/*")) === 2, 'Views renders the same from the cache');
+check($site->render('home', ['post' => 'c'], block: 'row') === '<p>c</p>', 'Views renders one block');
+check($site->renderResult('home', ['posts' => []])->stacks->count() === 0, 'Views renderResult');
+check((new Views($views, null, ['site' => 'Mine']))->render('home', ['posts' => ['a', 'b']]) === $first, 'Views without a cache');
+
+// The page didn't change, but its layout did: same size, same time.
+$time = filemtime("$views/layout.html");
+file_put_contents("$views/layout.html", '<!-- @props title --><h2>{{ title }}</h2><main data-zt-slot></main>');
+touch("$views/layout.html", $time);
+check(str_contains($site->render('home', ['posts' => []]), '<h2>Mine</h2>'), 'a changed layout is used at once');
+
+// Another set of $app keys is another compile: this one has no "site".
+try {
+    (new Views($views, $stored, ['user' => 1]))->render('home', ['posts' => []]);
+    check(false, 'the $app keys are part of what is stored');
+} catch (ZtmlError $e) {
+    check(str_contains($e->getMessage(), ' in home at 2:'), 'the $app keys are part of what is stored', $e->getMessage());
+}
+
+// Checks between files also run for stored files.
+rename("$views/layout.html", "$views/ui/layout.html");
+try {
+    $site->render('home', ['posts' => []]);
+    check(false, 'a deleted layout is an error');
+} catch (ZtmlError $e) {
+    check($e->toConformance() === 'unknown-block 2:14 home', 'a deleted layout is an error', $e->toConformance());
+}
+
+$count = count(glob("$stored/*"));
+file_put_contents("$views/broken.html", '{{ nope }}');
+for ($i = 0; $i < 2; $i++) {
+    try {
+        $site->render('broken');
+        check(false, 'a broken template is an error each time');
+    } catch (ZtmlError $e) {
+        check($e->toConformance() === 'undeclared-variable 1:4 broken', 'a broken template is an error each time', $e->toConformance());
+    }
+}
+check(count(glob("$stored/*")) === $count, 'a broken template is not stored');
+
+foreach (['missing' => \RuntimeException::class, '../views/home' => \InvalidArgumentException::class] as $path => $class) {
+    try {
+        $site->render($path);
+        check(false, "Views rejects $path");
+    } catch (\Exception $e) {
+        check($e::class === $class, "Views rejects $path", $e::class);
+    }
+}
+try {
+    new Views("$dir/nowhere");
+    check(false, 'Views needs an existing folder');
+} catch (\InvalidArgumentException $e) {
+    check(true, 'Views needs an existing folder');
+}
+// As frameworks do: leave errors silenced by @ alone.
+set_error_handler(static fn(int $severity): bool => (error_reporting() & $severity) === 0);
+try {
+    (new Views($views, "$views/broken.html/cache"))->render('ui/layout', ['title' => 'x']);
+    check(false, 'a cache folder that can\'t be made is an error');
+} catch (\RuntimeException $e) {
+    check(str_contains($e->getMessage(), 'cache folder'), 'a cache folder that can\'t be made is an error', $e->getMessage());
+}
+restore_error_handler();
+
+// What comes back is exactly what was stored, whatever php.ini says.
+$cache = new Cache($stored);
+$values = [0.1 + 0.2, 1.0, -0.0, 1e100, 5e-324, 7, "a'b\\c\0d\r\n\$x?>", null, true, 'k' => [], "\0k" => ['1' => 'x'],
+    'map' => new ZtmlMap([['1', 0.1], ['__proto__', new ZtmlList([1.0, new ZtmlMap()])]])];
+$precision = ini_set('serialize_precision', '5');
+$cache->set('values', [], $values);
+ini_set('serialize_precision', $precision);
+check(serialize($cache->get('values', [])) === serialize($values), 'values survive the cache');
+
+// PHP can't parse arrays nested this deep, so this template is compiled each time.
+file_put_contents("$views/deep.html", '<!-- @props x -->' . str_repeat('<b data-zt-if="x">', 3000) . str_repeat('</b>', 3000));
+$deep = $site->render('deep', ['x' => true]);
+check($site->render('deep', ['x' => true]) === $deep, 'a very deep template still renders with a cache');
+
+// Every template of the suite, compiled and then read back.
+$compared = 0;
+foreach (glob(dirname(__DIR__, 3) . '/tests/*/*/template.html') as $file) {
+    $folder = dirname($file);
+    $loader = static fn(string $path): ?string => is_file("$folder/$path.html") ? file_get_contents("$folder/$path.html") : null;
+    $keys = is_file("$folder/app.json") ? array_map(fn($entry) => $entry[0], Json::decode(file_get_contents("$folder/app.json"))->entries()) : [];
+    try {
+        $plain = serialize(Ztml::compileFile('template', $loader, $keys));
+    } catch (ZtmlError) {
+        continue;
+    }
+    Ztml::compileFile('template', $loader, $keys, $cache);
+    $compared++;
+    if (serialize(Ztml::compileFile('template', $loader, $keys, $cache)) !== $plain) {
+        check(false, 'the cache changes nothing', $folder);
+    }
+}
+check($compared > 500, 'the suite was read back from the cache', (string) $compared);
+$removeFolder($dir);
 
 // ---- Report ---------------------------------------------------------------
 

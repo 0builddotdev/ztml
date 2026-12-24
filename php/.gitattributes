@@ -1,0 +1,7 @@
+# Left out of the Composer package.
+/.gitattributes export-ignore
+/tests          export-ignore
+/tools          export-ignore
+/ztml.php       export-ignore
+/GAPS.md        export-ignore
+/STATUS.md      export-ignore

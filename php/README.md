@@ -1,15 +1,90 @@
 # ztml for PHP
 
-A PHP engine for the [ztml](../README.md) template language, written from
-[SPEC.md](../SPEC.md) alone. It implements **ztml spec 0.3.0**
+A PHP engine for the [ztml](https://github.com/0builddotdev/ztml) template language, written from
+[SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.3.0**
 (`Ztml\Ztml::SPEC_VERSION`) and passes all 1135
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
-- No Composer packages, no template or HTML parser library. The HTML scanner
-  (§6) is written by hand so original bytes are preserved.
+- Works with any framework or none.
+- No dependencies, also no template or HTML parser library. The HTML scanner (§6) is
+  written by hand so original bytes are preserved.
 - Compile first, then render. All compile errors are found without any data; a
   compiled template holds no data and can be rendered many times, concurrently.
+
+## Install
+
+The package is `0build/ztml`. It isn't on Packagist yet, so point your app at a clone:
+
+```sh
+composer config repositories.ztml path ../ztml/php
+composer require 0build/ztml:@dev
+```
+
+Without Composer, `require 'php/ztml.php'` from a clone does the same.
+
+## Render a folder of templates
+
+```php
+$views = new Ztml\Views(
+    '/app/views',            // 'pages/home' is /app/views/pages/home.html
+    '/app/writable/ztml',    // where compiled templates are kept
+    ['user' => $user],       // $app, for every template
+);
+
+echo $views->render('pages/home', ['posts' => $posts]);
+echo $views->render('pages/home', ['post' => $post], block: 'post-row'); // one fragment
+```
+
+A fourth argument, `'lax'`, prints nothing for missing values. `renderResult()` also
+returns the stacks that weren't output (§5.7). In a server that stays running between
+requests, make a new `Views` per request, because it holds the values of `$app`.
+
+### CodeIgniter 4
+
+Add a service to `app/Config/Services.php`:
+
+```php
+public static function ztml(bool $getShared = true): \Ztml\Views
+{
+    if ($getShared) {
+        return static::getSharedInstance('ztml');
+    }
+
+    return new \Ztml\Views(APPPATH . 'Views', WRITEPATH . 'cache/ztml', [
+        'csrf' => ['name' => csrf_token(), 'hash' => csrf_hash()],
+    ]);
+}
+```
+
+Then use it in a controller:
+
+```php
+return service('ztml')->render('posts/index', ['posts' => $posts]);
+```
+
+Templates are `.html` files, so they can stand next to your `.php` views.
+`php spark cache:clear` also clears the compiled templates.
+
+## Cache
+
+PHP starts from nothing for each request, so without a cache every request compiles its
+templates again. With a cache folder, each compiled file is stored as PHP code, which
+OPcache keeps in memory. For a template of 17 KB, that is 0.3 ms instead of 11 ms.
+
+- **You never have to clear it.** The name of a stored file is a hash of the template's
+  text, the `$app` keys and the engine. Whatever changes, the old file isn't used again.
+- Old files stay in the folder. Delete the folder whenever you like, for example when you
+  deploy.
+- The folder holds PHP code that is run. Keep it outside the public folder, and let only
+  your app write to it.
+- Without OPcache the cache saves little: PHP then reads the stored code again each time.
+  That is normal on the command line.
+- Those 17 KB take about 1.3 MB of OPcache's memory (`opcache.memory_consumption`, 128 MB
+  by default). A layout or component is stored once, however many pages use it.
+
+For templates that aren't in a folder, give `Ztml::compileFile` a loader and a
+`Ztml\Cache` (below).
 
 ## Extensions
 
@@ -21,9 +96,9 @@ files (generator committed under `php/tools`).
 
 ## Public API
 
-```php
-require 'php/ztml.php';               // registers the Ztml\ autoloader
+`Ztml\Views` is built on these steps:
 
+```php
 use Ztml\Ztml;
 use Ztml\ZtmlError;
 
@@ -44,6 +119,7 @@ $t = Ztml::compile($templateString, [], fn(string $path) => $files[$path] ?? nul
 // its name — compile it from the loader with compileFile:
 $t = Ztml::compileFile('pages/home', $loader);           // entry = $loader('pages/home')
 $t = Ztml::compileFile('pages/home', $loader, ['user']); // with registered $app keys
+$t = Ztml::compileFile('pages/home', $loader, ['user'], new Ztml\Cache($folder)); // and a cache
 // The entry path must be a valid §5.6 file path (no #block): an invalid path
 // throws InvalidArgumentException, a missing entry file RuntimeException.
 
@@ -86,27 +162,6 @@ errors and `ZtmlDataError` for bad data.
 `CompiledTemplate::render(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app =
 null, ?string $block = null)` renders already-bound ztml data; `$block` renders only
 that fragment/snippet of the entry.
-
-## Keep compiled templates
-
-PHP starts from nothing for each request, so without a cache every request compiles its
-templates again. A compiled template can be stored with `serialize`. For a template of
-22 KB, compiling takes about 30 ms and `unserialize` about 4 ms:
-
-```php
-$key = 'ztml:' . Ztml::SPEC_COMMIT . ':pages/home:' . filemtime("$views/pages/home.html");
-$stored = apcu_fetch($key, $found);
-$t = $found ? unserialize($stored) : Ztml::compileFile('pages/home', $loader);
-if (!$found) {
-    apcu_store($key, serialize($t));
-}
-```
-
-- The key above only notices changes in `home.html`. A compiled template also contains the
-  files it renders and its layout, so clear the cache when you deploy.
-- Stored templates are big, about 800 KB for those 22 KB. APCu's default of 32 MB
-  (`apc.shm_size`) fits about 40 of them.
-- Only `unserialize` what your own server stored, never anything a visitor can change.
 
 ## Host binding (§4.2, PHP)
 
@@ -270,8 +325,9 @@ cannot hide behind a warning.
 
 | Path | What |
 |---|---|
-| `ztml.php` | public API + autoloader |
-| `src/` | engine, small files by topic, comments name spec sections |
+| `composer.json` | the package `0build/ztml` |
+| `ztml.php` | autoloader for use without Composer |
+| `src/` | public API (`Views.php`, `Ztml.php`, `Cache.php`) and engine, small files by topic, comments name spec sections |
 | `tests/run.php` | conformance runner |
 | `tests/engine/` | engine tests beyond the suite (host binding, re-render, random) |
 | `tests/review.php` | regression tests for the slice 1–6 review examples |

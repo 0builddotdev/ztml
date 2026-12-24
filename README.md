@@ -84,19 +84,17 @@ maps, pointers and `time.Time` all work, and anything that can't be used is an e
 says where it is. For data that is already JSON, use `ztml.DecodeJSON`. Data can be nested
 up to 1,024 levels deep.
 
-From PHP 8.5 code, pass your variables directly:
+From PHP 8.5 code, in any framework or none:
 
 ```php
-require 'php/ztml.php';
-use Ztml\Ztml;
+$views = new Ztml\Views('/app/views', '/app/cache/ztml', ['user' => $user]); // 'user' is for $app
 
-$loader = fn(string $path) => is_file("views/$path.html") ? file_get_contents("views/$path.html") : null;
-$page = Ztml::compileFile('posts/index', $loader, ['user']); // 'user' is for $app
-
-echo Ztml::render($page, ['posts' => $posts], 'strict', ['user' => $user]);
+echo $views->render('posts/index', ['posts' => $posts]);                    // the whole page
+echo $views->render('posts/index', ['post' => $posts[0]], block: 'post-row'); // one fragment
 ```
 
-More is in the [PHP README](php/README.md).
+It's a Composer package. How to install it, use it in CodeIgniter 4 and keep compiled
+templates is in the [PHP README](php/README.md).
 
 ## Guide
 

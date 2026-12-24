@@ -30,11 +30,8 @@ final class Source
         }
         $this->text = $text;
         $starts = [0];
-        $n = strlen($text);
-        for ($i = 0; $i < $n; $i++) {
-            if ($text[$i] === "\n") {
-                $starts[] = $i + 1;
-            }
+        for ($i = strpos($text, "\n"); $i !== false; $i = strpos($text, "\n", $i + 1)) {
+            $starts[] = $i + 1;
         }
         $this->lineStarts = $starts;
     }

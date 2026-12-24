@@ -2,9 +2,21 @@
 
 **Complete for spec 0.3.0.** Every
 conformance case passes: **1135 passed, 0 failed (1135 cases)** — no case is
-skipped. Beyond the suite: engine tests **239 passed, 0 failed**, review
+skipped. Beyond the suite: engine tests **258 passed, 0 failed**, review
 regression tests **154 passed, 0 failed**. No known bugs are open. The older
 record below is kept as history.
+
+## Composer package, `Views` and `Cache` (done, by `claude`)
+
+At the user's request. No rule or result changed.
+
+- `composer.json` makes `php/` the package `0build/ztml`. The class `Ztml` moved to `src/`;
+  `ztml.php` is only the autoloader for use without Composer.
+- `Views` renders a folder of templates. `Cache` stores each compiled file as PHP code,
+  named by a hash of its text, the `$app` keys and the engine's files. The checks between
+  files always run. The engine tests read every template of the suite back from it.
+- The message of a `ZtmlError` names the file, because a framework's error page shows only
+  the message.
 
 ## Bug fixes and the rules of `8f398fe` (done, by `claude`)
 

@@ -27,7 +27,8 @@ final class ZtmlError extends \RuntimeException
         $this->errorColumn = $column;
         $this->errorPath = $path;
         $detail = $message !== '' ? $message : $errorCode;
-        parent::__construct(sprintf('%s at %d:%d: %s', $errorCode, $line, $column, $detail));
+        $file = $path !== 'template' ? " in $path" : '';
+        parent::__construct(sprintf('%s%s at %d:%d: %s', $errorCode, $file, $line, $column, $detail));
     }
 
     /** The conformance form: "code line:column". */

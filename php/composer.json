@@ -1,0 +1,17 @@
+{
+    "name": "0build/ztml",
+    "description": "HTML templates that give the same output in every language",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["template", "templating", "html", "views", "htmx"],
+    "homepage": "https://github.com/0builddotdev/ztml",
+    "require": {
+        "php": "^8.5",
+        "ext-bcmath": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Ztml\\": "src/"
+        }
+    }
+}
