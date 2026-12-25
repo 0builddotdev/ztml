@@ -22,7 +22,7 @@ backends and keep your views.
 | **Templates are locked to one language.** Changing the backend means rewriting every view. | One language, defined by a spec. Any backend can implement it. |
 | **Ports drift apart.** The same template gives different results in each one. | The tests fix the output byte for byte, and also each error with its line and column. |
 | **Custom syntax needs custom tools.** | It's HTML: attributes, comments and `{{ }}`. Your editor already understands it. |
-| **Rendering part of a page is awkward.** Tools like htmx need one row, not the whole page. | Mark any element as a fragment and render only that. No extra file. |
+| **Rendering part of a page is awkward.** Sometimes you need one row, not the whole page. | Mark any element as a fragment and render only that. No extra file. |
 | **Passing data to JavaScript is unsafe.** | JSON scripts and the `json` filter, escaped so that data can't break out. |
 | **Typos turn into blank spots.** | Unknown names and missing values are errors. Mark optional values with `?`. |
 
