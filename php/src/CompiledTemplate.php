@@ -24,6 +24,7 @@ final class CompiledTemplate
         private readonly array $order,
         private readonly array $appKeys = [],
         private readonly string $entryKey = '',
+        private readonly array $plugins = [],
     ) {
     }
 
@@ -63,7 +64,7 @@ final class CompiledTemplate
                 }
             }
         }
-        $renderer = new Renderer($this->files, $this->entryKey, $mode, $appMap);
+        $renderer = new Renderer($this->files, $this->entryKey, $mode, $appMap, $this->plugins);
         if ($block !== null) {
             $output = $renderer->renderHostBlock($this->entryKey, $block, $data);
         } else {

@@ -58,6 +58,10 @@ final class TreeBuilder
         private readonly array $appKeys = [],
         /** @var list<int> the tokens of the start tags that are never closed */
         private readonly array $open = [],
+        /** @var list<Plugin> */
+        private readonly array $plugins = [],
+        /** @var array<string, true> */
+        private readonly array $pluginOnSet = [],
     ) {
         $this->n = count($tokens);
         $this->s = $src->text;
@@ -625,8 +629,9 @@ final class TreeBuilder
         array $children, ?array $endTag, array $innerDecls, ?array $forDir, ?array $htmlDir, int $contentEnd): array
     {
         if (!$isDirective) {
-            // Ordinary element: output byte for byte (start tag, content, end tag).
-            $nodes = $this->startTagNodes($t, $innerDecls);
+            // Ordinary element: check if any registered plugins apply (§9).
+            $pluginNodes = $this->ordinaryStartTagNodes($t, $innerDecls);
+            $nodes = $pluginNodes;
             foreach ($children as $c) {
                 $nodes[] = $c;
             }
@@ -915,33 +920,264 @@ final class TreeBuilder
         $items = [];
         $prevEnd = $t['nameEnd'];
         $hasStaticClass = false;
+        $present = [];
         foreach ($t['attrs'] as $attr) {
             $sep = [$prevEnd, $attr['nameStart']];
             $lower = strtolower($attr['name']);
             if (isset($dirByStart[$attr['nameStart']])) {
                 $d = $dirByStart[$attr['nameStart']];
                 if ($d['kind'] === 'bind') {
+                    $tlower = strtolower($d['target']);
+                    $present[$tlower] = true;
                     $items[] = ['sep' => $sep, 'kind' => 'bind', 'target' => $d['target'],
+                        'lower' => $tlower, 'allowComplex' => isset($this->pluginOnSet[$tlower]),
                         'expr' => $d['expr'], 'exprOff' => $d['exprOff']];
                 } elseif ($d['kind'] === 'class') {
-                    $items[] = ['sep' => $sep, 'kind' => 'class', 'expr' => $d['expr'], 'exprOff' => $d['exprOff']];
+                    $present['class'] = true;
+                    $items[] = ['sep' => $sep, 'kind' => 'class', 'lower' => 'class',
+                        'expr' => $d['expr'], 'exprOff' => $d['exprOff']];
                 } else {
-                    $items[] = ['sep' => $sep, 'kind' => 'removed'];
+                    $items[] = ['sep' => $sep, 'kind' => 'removed', 'lower' => ''];
                 }
             } else {
                 if ($lower === 'class') {
                     $hasStaticClass = true;
                 }
+                $present[$lower] = true;
+                $aEnd = $attrEnd($attr);
                 $items[] = ['sep' => $sep, 'kind' => 'static', 'isClass' => $lower === 'class',
-                    'name' => $attr['name'], 'hasEquals' => $attr['hasEquals'],
-                    'valueStart' => $attr['valueStart'], 'valueEnd' => $attr['valueEnd'],
+                    'name' => $attr['name'], 'lower' => $lower, 'hasEquals' => $attr['hasEquals'],
+                    'nameStart' => $attr['nameStart'], 'valueStart' => $attr['valueStart'],
+                    'valueEnd' => $attr['valueEnd'], 'attrEnd' => $aEnd,
                     'valueInterps' => $this->attrInterps($t, $attr),
-                    'nodes' => $this->staticAttrNodes($t, $attr, $decls, $spans)];
+                    'nodes' => $this->staticAttrNodes($t, $attr, $decls, $spans),
+                    'valNodes' => $this->plugins !== [] && $attr['hasEquals']
+                        ? $this->staticAttrValNodes($t, $attr, $decls, $spans) : []];
             }
             $prevEnd = $attrEnd($attr);
         }
-        return ['head' => [$t['start'], $t['nameEnd']], 'items' => $items,
-            'tail' => [$prevEnd, $t['end']], 'hasStaticClass' => $hasStaticClass];
+        $plan = ['head' => [$t['start'], $t['nameEnd']], 'items' => $items,
+            'tail' => [$prevEnd, $t['end']], 'hasStaticClass' => $hasStaticClass,
+            'plugins' => []];
+
+        if ($this->plugins !== [] && $t['lname'] !== 'template') {
+            [$indices, $watched] = PluginRunner::relevant($present, $this->plugins);
+            $this->checkPluginAttrs($t, $watched, true);
+            if ($indices !== []) {
+                $dynamicWatched = false;
+                foreach ($plan['items'] as $it) {
+                    if ($it['lower'] === '' || !isset($watched[$it['lower']])) {
+                        continue;
+                    }
+                    if ($it['kind'] === 'bind' || $it['kind'] === 'class' || ($it['kind'] === 'static' && $it['valueInterps'] !== [])) {
+                        $dynamicWatched = true;
+                        break;
+                    }
+                }
+                if (!$dynamicWatched) {
+                    $plan['items'] = $this->compileStaticPlugins($t['lname'], $plan['items'], $indices, $watched);
+                } else {
+                    $plan['plugins'] = $indices;
+                }
+            }
+        }
+        return $plan;
+    }
+
+    /** Start-tag nodes for an ordinary element, running plugins when relevant (§9). */
+    private function ordinaryStartTagNodes(array $t, array $decls): array
+    {
+        if ($this->plugins === []) {
+            return $this->startTagNodes($t, $decls);
+        }
+        $present = [];
+        foreach ($t['attrs'] as $attr) {
+            $present[strtolower($attr['name'])] = true;
+        }
+        [$indices, $watched] = PluginRunner::relevant($present, $this->plugins);
+        if ($indices === []) {
+            return $this->startTagNodes($t, $decls);
+        }
+        $this->checkPluginAttrs($t, $watched, false);
+
+        $spans = $this->attributeSpans($t, [], $decls);
+        $attrEnd = static fn(array $a): int => $a['hasEquals']
+            ? ($a['quote'] !== '' ? $a['valueEnd'] + 1 : $a['valueEnd'])
+            : $a['nameEnd'];
+
+        $items = [];
+        $prevEnd = $t['nameEnd'];
+        $dynamicWatched = false;
+        $anyDynamic = false;
+        foreach ($t['attrs'] as $attr) {
+            $sep = [$prevEnd, $attr['nameStart']];
+            $lower = strtolower($attr['name']);
+            $aEnd = $attrEnd($attr);
+            $interps = $this->attrInterps($t, $attr);
+            if ($interps !== []) {
+                $anyDynamic = true;
+                if (isset($watched[$lower])) {
+                    $dynamicWatched = true;
+                }
+            }
+            $items[] = [
+                'sep' => $sep, 'kind' => 'static', 'isClass' => false,
+                'name' => $attr['name'], 'lower' => $lower, 'hasEquals' => $attr['hasEquals'],
+                'nameStart' => $attr['nameStart'], 'valueStart' => $attr['valueStart'],
+                'valueEnd' => $attr['valueEnd'], 'attrEnd' => $aEnd,
+                'valueInterps' => $interps,
+                'nodes' => $this->staticAttrNodes($t, $attr, $decls, $spans),
+                'valNodes' => $attr['hasEquals'] ? $this->staticAttrValNodes($t, $attr, $decls, $spans) : [],
+            ];
+            $prevEnd = $aEnd;
+        }
+
+        $head = [$t['start'], $t['nameEnd']];
+        $tail = [$prevEnd, $t['end']];
+        $plan = ['head' => $head, 'items' => $items, 'tail' => $tail, 'hasStaticClass' => false, 'plugins' => []];
+        if (!$dynamicWatched) {
+            $plan['items'] = $this->compileStaticPlugins($t['lname'], $plan['items'], $indices, $watched);
+            if (!$anyDynamic) {
+                $assembled = [];
+                foreach ($plan['items'] as $it) {
+                    $gap = $it['sepText'] ?? substr($this->s, $it['sep'][0], $it['sep'][1] - $it['sep'][0]);
+                    if ($it['kind'] === 'removed') {
+                        $assembled[] = ['gap' => $gap, 'omitted' => true, 'text' => '', 'bare' => false];
+                    } elseif ($it['kind'] === 'lit') {
+                        $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => $it['text'], 'bare' => $it['bare']];
+                    } elseif (!$it['hasEquals']) {
+                        $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => $it['name'], 'bare' => true];
+                    } else {
+                        $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => substr($this->s, $it['nameStart'], $it['attrEnd'] - $it['nameStart']), 'bare' => false];
+                    }
+                }
+                $html = PluginRunner::assembleTag(
+                    substr($this->s, $head[0], $head[1] - $head[0]),
+                    $assembled,
+                    substr($this->s, $tail[0], $tail[1] - $tail[0]),
+                );
+                return [['kind' => 'lit', 'text' => $html]];
+            }
+        } else {
+            $plan['plugins'] = $indices;
+        }
+        return [['kind' => 'starttag', 'lname' => $t['lname'], 'plan' => $plan]];
+    }
+
+    /** Run relevant plugins at compile time on static watched items (§9.5). */
+    private function compileStaticPlugins(string $tagName, array $items, array $indices, array $watched): array
+    {
+        $in = [];
+        foreach ($items as $i => $it) {
+            $gap = $it['sepText'] ?? substr($this->s, $it['sep'][0], $it['sep'][1] - $it['sep'][0]);
+            if ($it['kind'] === 'removed') {
+                $in[] = ['gap' => $gap, 'name' => '', 'lower' => '', 'omitted' => true,
+                    'text' => '', 'bare' => false, 'value' => null, 'changed' => false,
+                    'fromPlugin' => false, 'origIndex' => $i];
+            } elseif (isset($watched[$it['lower']])) {
+                if (!$it['hasEquals']) {
+                    $in[] = ['gap' => $gap, 'name' => $it['name'], 'lower' => $it['lower'], 'omitted' => false,
+                        'text' => $it['name'], 'bare' => true, 'value' => true, 'changed' => false,
+                        'fromPlugin' => false, 'origIndex' => $i];
+                } else {
+                    $raw = substr($this->s, $it['valueStart'], $it['valueEnd'] - $it['valueStart']);
+                    $text = substr($this->s, $it['nameStart'], $it['attrEnd'] - $it['nameStart']);
+                    $in[] = ['gap' => $gap, 'name' => $it['name'], 'lower' => $it['lower'], 'omitted' => false,
+                        'text' => $text, 'bare' => false, 'value' => References::decodeText($raw), 'changed' => false,
+                        'fromPlugin' => false, 'origIndex' => $i];
+                }
+            } else {
+                // Unwatched attribute: keep slot intact (invisible to plugins).
+                $in[] = ['gap' => $gap, 'name' => $it['name'] ?? '', 'lower' => '', 'omitted' => false,
+                    'text' => "\0", 'bare' => false, 'value' => null, 'changed' => false,
+                    'fromPlugin' => false, 'origIndex' => $i];
+            }
+        }
+
+        $out = PluginRunner::apply($tagName, $in, $this->plugins, $indices);
+        $result = [];
+        foreach ($out as $ra) {
+            if ($ra['omitted']) {
+                if ($ra['origIndex'] >= 0) {
+                    $orig = $items[$ra['origIndex']];
+                    $result[] = ['kind' => 'removed', 'sep' => $orig['sep'] ?? null,
+                        'sepText' => $orig['sepText'] ?? null, 'lower' => ''];
+                } else {
+                    $result[] = ['kind' => 'removed', 'sep' => null,
+                        'sepText' => $ra['gap'], 'lower' => ''];
+                }
+            } elseif ($ra['fromPlugin']) {
+                $result[] = ['kind' => 'lit', 'sepText' => $ra['gap'], 'text' => $ra['text'],
+                    'bare' => $ra['bare'], 'lower' => $ra['lower']];
+            } elseif ($ra['changed']) {
+                $orig = $items[$ra['origIndex']];
+                $result[] = ['kind' => 'lit', 'sep' => $orig['sep'] ?? null,
+                    'sepText' => $orig['sepText'] ?? null, 'text' => $ra['text'],
+                    'bare' => $ra['bare'], 'lower' => $ra['lower']];
+            } else {
+                $result[] = $items[$ra['origIndex']];
+            }
+        }
+        return $result;
+    }
+
+    /** Check duplicate plugin trigger attributes (§9.2) and unsupported character
+     *  references in watched static attributes (§9.3). */
+    private function checkPluginAttrs(array $t, array $watched, bool $skipDirectives): void
+    {
+        $seenOn = [];
+        foreach ($t['attrs'] as $attr) {
+            $lower = strtolower($attr['name']);
+            if ($skipDirectives && str_starts_with($lower, 'data-zt-')) {
+                continue;
+            }
+            if (isset($this->pluginOnSet[$lower])) {
+                if (isset($seenOn[$lower])) {
+                    $this->err('invalid-directive', $attr['nameStart'], 'duplicate plugin trigger attribute: ' . $attr['name']);
+                } else {
+                    $seenOn[$lower] = true;
+                }
+            }
+            if (isset($watched[$lower]) && $attr['hasEquals'] && $attr['valueStart'] < $attr['valueEnd']) {
+                $cursor = $attr['valueStart'];
+                $ve = $attr['valueEnd'];
+                $segments = [];
+                foreach ($this->attrInterps($t, $attr) as $interp) {
+                    if ($interp['start'] > $cursor) {
+                        $segments[] = [$cursor, $interp['start']];
+                    }
+                    $cursor = $interp['end'];
+                }
+                if ($cursor < $ve) {
+                    $segments[] = [$cursor, $ve];
+                }
+                foreach ($segments as [$segStart, $segEnd]) {
+                    $i = $segStart;
+                    while ($i < $segEnd) {
+                        [, $off, $unsupported, $next] = References::at($this->s, $i, $segEnd);
+                        if ($unsupported) {
+                            $this->err('syntax-error', $off, 'unsupported character reference in plugin attribute');
+                            break 2;
+                        }
+                        $i = $next;
+                    }
+                }
+            }
+        }
+    }
+
+    /** Only the nodes inside an attribute's value (for plugin decoding). */
+    private function staticAttrValNodes(array $t, array $attr, array $decls, array $spans): array
+    {
+        $nodes = [];
+        $cursor = $attr['valueStart'];
+        foreach ($this->valueNodes($t, $attr, $decls, $spans) as [$start, $end, $node]) {
+            $this->addRaw($nodes, $cursor, $start);
+            $nodes[] = $node;
+            $cursor = $end;
+        }
+        $this->addRaw($nodes, $cursor, $attr['valueEnd']);
+        return $nodes;
     }
 
     /** The nodes of one kept static attribute (raw bytes, {{ }}, URL/CSS spans). */

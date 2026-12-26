@@ -15,6 +15,7 @@ require dirname(__DIR__, 2) . '/ztml.php';
 use Ztml\Cache;
 use Ztml\Host;
 use Ztml\Json;
+use Ztml\Plugin;
 use Ztml\Views;
 use Ztml\Ztml;
 use Ztml\ZtmlDataError;
@@ -1100,6 +1101,175 @@ foreach (glob(dirname(__DIR__, 3) . '/tests/*/*/template.html') as $file) {
     }
 }
 check($compared > 500, 'the suite was read back from the cache', (string) $compared);
+
+// ---- Plugins (§9): compile-time vs render-time, cache key, validation -----
+
+$pCalls = 0;
+$boxPlugin = new Plugin(
+    on: ['data-box'],
+    with: ['class', 'style'],
+    run: static function (string $tag, array $attrs) use (&$pCalls): array {
+        $pCalls++;
+        $out = [];
+        if (isset($attrs['class'])) {
+            $out['class'] = $attrs['class'];
+        }
+        if (isset($attrs['style'])) {
+            $out['style'] = $attrs['style'];
+        }
+        if (($attrs['data-box'] ?? null) === 'p=4') {
+            $out['class'] = isset($out['class']) ? $out['class'] . ' p' : 'p';
+            $out['style'] = '--p: 4;' . (isset($out['style']) ? ' ' . $out['style'] : '');
+        }
+        return $out;
+    },
+    version: '1',
+);
+
+// Ordinary static tag: runs once at compile time, 0 times at render time.
+$pCalls = 0;
+$pt = Ztml::compile('<div data-box="p=4"></div>', plugins: [$boxPlugin]);
+check($pCalls === 1, 'plugin static compile-time called once', (string) $pCalls);
+check(Ztml::render($pt) === '<div class="p" style="--p: 4;"></div>', 'plugin static output');
+check(Ztml::render($pt) === '<div class="p" style="--p: 4;"></div>', 'plugin static output 2');
+check($pCalls === 1, 'plugin static not re-run on render', (string) $pCalls);
+
+// Dynamic unwatched attr alongside static plugin attr: still compile-time!
+$pCalls = 0;
+$pt = Ztml::compile('<!-- @props id --><div id="{{ id }}" data-box="p=4"></div>', plugins: [$boxPlugin]);
+check($pCalls === 1, 'plugin mixed unwatched compile-time called once', (string) $pCalls);
+check(Ztml::render($pt, ['id' => 'a']) === '<div id="a" class="p" style="--p: 4;"></div>', 'plugin mixed unwatched output');
+check($pCalls === 1, 'plugin mixed unwatched not re-run on render', (string) $pCalls);
+
+// Directive element with static plugin attr: still compile-time!
+$pCalls = 0;
+$pt = Ztml::compile('<!-- @props show --><div data-zt-if="show" data-box="p=4"></div>', plugins: [$boxPlugin]);
+check($pCalls === 1, 'plugin directive static compile-time called once', (string) $pCalls);
+check(Ztml::render($pt, ['show' => false]) === '', 'plugin directive static hidden');
+check(Ztml::render($pt, ['show' => true]) === '<div class="p" style="--p: 4;"></div>', 'plugin directive static shown');
+check($pCalls === 1, 'plugin directive static not re-run on render', (string) $pCalls);
+
+// Dynamic watched attr: 0 calls at compile time, runs per render when triggered.
+$pCalls = 0;
+$pt = Ztml::compile('<!-- @props show, v --><div data-zt-if="show" data-zt-bind:data-box="v"></div>', plugins: [$boxPlugin]);
+check($pCalls === 0, 'plugin dynamic not run at compile time', (string) $pCalls);
+check(Ztml::render($pt, ['show' => false, 'v' => 'p=4']) === '', 'plugin dynamic skipped when if false');
+check($pCalls === 0, 'plugin dynamic not called when if false', (string) $pCalls);
+check(Ztml::render($pt, ['show' => true, 'v' => false]) === '<div></div>', 'plugin dynamic falsy bind');
+check($pCalls === 0, 'plugin dynamic not called when bind false', (string) $pCalls);
+check(Ztml::render($pt, ['show' => true, 'v' => 'p=4']) === '<div class="p" style="--p: 4;"></div>', 'plugin dynamic render');
+check($pCalls === 1, 'plugin dynamic called once on triggered render', (string) $pCalls);
+
+// Isolation: plugin never sees unwatched attributes.
+$seenKeys = null;
+$isoPlugin = new Plugin(
+    on: ['data-u'],
+    with: ['class'],
+    run: static function (string $tag, array $attrs) use (&$seenKeys): array {
+        $seenKeys = array_keys($attrs);
+        return $attrs;
+    },
+    version: '1',
+);
+Ztml::compile('<a id="x" href="/y" data-secret="z" class="c" data-u="p=1"></a>', plugins: [$isoPlugin]);
+check($seenKeys === ['class', 'data-u'], 'plugin isolation keys', json_encode($seenKeys));
+
+// Cache key includes plugin version, on, and with.
+$pCacheDir = $dir . '/pcache';
+$pViewsDir = $dir . '/pviews';
+mkdir($pViewsDir, 0777, true);
+file_put_contents("$pViewsDir/p.html", '<div data-box="x"></div>');
+file_put_contents("$pViewsDir/d.html", '<!-- @props v --><div data-zt-bind:data-box="v"></div>');
+$v1Calls = 0;
+$pV1 = new Plugin(
+    on: ['data-box'],
+    with: ['class'],
+    run: static function (string $t, array $a) use (&$v1Calls): array {
+        $v1Calls++;
+        return ['class' => 'v1-' . ($a['data-box'] ?? '')];
+    },
+    version: '1',
+);
+$pV2 = new Plugin(
+    on: ['data-box'],
+    with: ['class'],
+    run: static fn(string $t, array $a): array => ['class' => 'v2-' . ($a['data-box'] ?? '')],
+    version: '2',
+);
+$site1 = new Views($pViewsDir, $pCacheDir, plugins: [$pV1]);
+check($site1->render('p') === '<div class="v1-x"></div>' && $v1Calls === 1, 'plugin cache miss compiles');
+check($site1->render('p') === '<div class="v1-x"></div>' && $v1Calls === 1, 'plugin cache hit skips compile-time run');
+$site2 = new Views($pViewsDir, $pCacheDir, plugins: [$pV2]);
+check($site2->render('p') === '<div class="v2-x"></div>', 'plugin version invalidates cache');
+check($site1->render('d', ['v' => 'y']) === '<div class="v1-y"></div>', 'cached dynamic template runs live plugin v1');
+check($site2->render('d', ['v' => 'y']) === '<div class="v2-y"></div>', 'cached dynamic template runs live plugin v2');
+
+// Validation errors.
+$badPlugins = [
+    static fn() => new Plugin(on: [], run: static fn() => [], version: '1'),
+    static fn() => new Plugin(on: ['data-u'], run: static fn() => [], version: ''),
+    static fn() => new Plugin(on: ['data u'], run: static fn() => [], version: '1'),
+    static fn() => new Plugin(on: ['data-zt-foo'], run: static fn() => [], version: '1'),
+    static fn() => new Plugin(on: ['data-u'], with: ['DATA-ZT-BAR'], run: static fn() => [], version: '1'),
+    static fn() => new Plugin(on: ['a=b'], run: static fn() => [], version: '1'),
+    static fn() => new Plugin(on: ["\xff"], run: static fn() => [], version: '1'),
+];
+foreach ($badPlugins as $bi => $factory) {
+    $threw = false;
+    try {
+        $factory();
+    } catch (\InvalidArgumentException) {
+        $threw = true;
+    }
+    check($threw, "invalid plugin config #$bi rejected");
+}
+
+$threwUndeclared = false;
+try {
+    Ztml::compile('<div data-u="1"></div>', plugins: [
+        new Plugin(on: ['data-u'], run: static fn() => ['onclick' => 'alert(1)'], version: '1'),
+    ]);
+} catch (\LogicException) {
+    $threwUndeclared = true;
+}
+check($threwUndeclared, 'plugin returning undeclared attribute rejected');
+
+$threwType = false;
+try {
+    Ztml::compile('<div data-u="1"></div>', plugins: [
+        new Plugin(on: ['data-u'], run: static fn() => ['data-u' => 42], version: '1'),
+    ]);
+} catch (\LogicException) {
+    $threwType = true;
+}
+check($threwType, 'plugin returning invalid value type rejected');
+
+// Returning a modified map/list is a host error (§9.4).
+$threwModMap = false;
+try {
+    $mt = Ztml::compile('<!-- @props x --><div data-zt-bind:data-u="x"></div>', plugins: [
+        new Plugin(on: ['data-u'], run: static fn() => ['data-u' => ['a' => false]], version: '1'),
+    ]);
+    Ztml::render($mt, ['x' => ['a' => true]]);
+} catch (\LogicException) {
+    $threwModMap = true;
+}
+check($threwModMap, 'plugin returning modified map rejected');
+
+// Duplicate with attribute: removed when first removed, kept when first edited (§9.2).
+$dropPlugin = new Plugin(on: ['data-drop'], with: ['class'], run: static fn() => [], version: '1');
+$dt = Ztml::compile('<p class="a" class="b" data-drop></p>', plugins: [$dropPlugin]);
+check(Ztml::render($dt) === '<p></p>', 'plugin removes duplicate with when first removed');
+
+$editPlugin = new Plugin(
+    on: ['data-edit'],
+    with: ['class'],
+    run: static fn(string $t, array $a): array => isset($a['class']) ? ['class' => $a['class'] . ' x'] : [],
+    version: '1',
+);
+$et = Ztml::compile('<p class="a" class="b" data-edit></p>', plugins: [$editPlugin]);
+check(Ztml::render($et) === '<p class="a x" class="b"></p>', 'plugin keeps duplicate with when first edited');
+
 $removeFolder($dir);
 
 // ---- Report ---------------------------------------------------------------

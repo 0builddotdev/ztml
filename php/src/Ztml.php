@@ -21,11 +21,11 @@ namespace Ztml;
 final class Ztml
 {
     /** The one spec version this engine implements (§2). */
-    public const SPEC_VERSION = '0.3.0';
+    public const SPEC_VERSION = '0.4.0-draft';
 
     /** For a draft, the suite commit it implements (PORTING.md "Saying what you
      *  support"): drafts change without a new number, so name the commit. */
-    public const SPEC_COMMIT = '8f398fe';
+    public const SPEC_COMMIT = '4850758';
 
     /** Compile a template string. Throws ZtmlError on any compile error (§3).
      *  $appKeys are the registered keys of $app (§4.7), known before compile.
@@ -35,9 +35,9 @@ final class Ztml
      *  means it, so "template" goes to the loader like any other path (review
      *  M3). Use compileFile to give the entry a path. Without a loader, no
      *  other file can be read, so any file target is an unknown-block. */
-    public static function compile(string $template, array $appKeys = [], ?callable $loader = null): CompiledTemplate
+    public static function compile(string $template, array $appKeys = [], ?callable $loader = null, array $plugins = []): CompiledTemplate
     {
-        return Compiler::compile(new Source($template), $appKeys, $loader);
+        return Compiler::compile(new Source($template), $appKeys, $loader, null, null, $plugins);
     }
 
     /** Compile the file at $path, taken from the loader, as the entry (§5.6,
@@ -47,8 +47,9 @@ final class Ztml
      *  null for the entry throws RuntimeException (the entry must exist), any
      *  other non-string throws TypeError. $appKeys are the registered keys of
      *  $app (§4.7). With $cache, a file that didn't change isn't compiled again.
+     *  $plugins are start-tag attribute plugins (§9).
      *  Throws ZtmlError on any compile error (§3). */
-    public static function compileFile(string $path, callable $loader, array $appKeys = [], ?Cache $cache = null): CompiledTemplate
+    public static function compileFile(string $path, callable $loader, array $appKeys = [], ?Cache $cache = null, array $plugins = []): CompiledTemplate
     {
         if (!Blocks::validFilePath($path)) {
             throw new \InvalidArgumentException('the entry path must be a valid file path (§5.6), got: ' . $path);
@@ -57,7 +58,7 @@ final class Ztml
         if ($text === null) {
             throw new \RuntimeException('the entry file does not exist: ' . $path);
         }
-        return Compiler::compile(new Source($text, $path), $appKeys, $loader, $path, $cache);
+        return Compiler::compile(new Source($text, $path), $appKeys, $loader, $path, $cache, $plugins);
     }
 
     /**

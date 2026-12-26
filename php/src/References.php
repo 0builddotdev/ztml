@@ -94,6 +94,26 @@ final class References
         return ['&', $i, false, $i + 1];
     }
 
+    /**
+     * Decode character references in $s once (§6.4), keeping unsupported
+     * references verbatim (matching Go's decode().src).
+     */
+    public static function decodeText(string $s): string
+    {
+        if (!str_contains($s, '&')) {
+            return $s;
+        }
+        $out = '';
+        $len = strlen($s);
+        $i = 0;
+        while ($i < $len) {
+            [$ch, , $unsupported, $next] = self::at($s, $i, $len);
+            $out .= $unsupported ? substr($s, $i, $next - $i) : $ch;
+            $i = $next;
+        }
+        return $out;
+    }
+
     private static function isLetter(string $c): bool
     {
         return ($c >= 'A' && $c <= 'Z') || ($c >= 'a' && $c <= 'z');

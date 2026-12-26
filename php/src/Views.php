@@ -21,12 +21,14 @@ final class Views
      *        null compiles them again for every render
      * @param array<string, mixed> $app the values of $app (§4.7), for every template
      * @param string $mode "strict" or "lax"
+     * @param list<Plugin> $plugins start-tag attribute plugins (§9)
      */
     public function __construct(
         private readonly string $folder,
         ?string $cacheFolder = null,
         private readonly array $app = [],
         private readonly string $mode = 'strict',
+        private readonly array $plugins = [],
     ) {
         if (!is_dir($folder)) {
             throw new \InvalidArgumentException('the ztml views folder does not exist: ' . $folder);
@@ -48,7 +50,7 @@ final class Views
 
     private function compile(string $path): CompiledTemplate
     {
-        return Ztml::compileFile($path, $this->load(...), array_keys($this->app), $this->cache);
+        return Ztml::compileFile($path, $this->load(...), array_keys($this->app), $this->cache, $this->plugins);
     }
 
     /** The engine only asks for valid paths (§5.6), which can't leave the folder. */

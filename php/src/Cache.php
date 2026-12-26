@@ -23,9 +23,9 @@ final class Cache
     }
 
     /** The compiled file for this template text, or null when it isn't stored. */
-    public function get(string $text, array $appKeys): ?array
+    public function get(string $text, array $appKeys, array $pluginSig = []): ?array
     {
-        $path = $this->path($text, $appKeys);
+        $path = $this->path($text, $appKeys, $pluginSig);
         try {
             // The @ is for a file that is deleted between the two calls.
             $file = is_file($path) ? @include $path : null;
@@ -36,12 +36,12 @@ final class Cache
         return is_array($file) ? $file : null;
     }
 
-    public function set(string $text, array $appKeys, array $file): void
+    public function set(string $text, array $appKeys, array $file, array $pluginSig = []): void
     {
         if (!is_dir($this->folder) && !@mkdir($this->folder, 0777, true) && !is_dir($this->folder)) {
             throw new \RuntimeException('can\'t create the ztml cache folder: ' . $this->folder);
         }
-        $path = $this->path($text, $appKeys);
+        $path = $this->path($text, $appKeys, $pluginSig);
         $code = "<?php\nreturn " . self::export($file) . ";\n";
         // Written under another name first, so that no request reads half a file.
         $temporary = $path . '.' . bin2hex(random_bytes(6));
@@ -51,10 +51,10 @@ final class Cache
         }
     }
 
-    private function path(string $text, array $appKeys): string
+    private function path(string $text, array $appKeys, array $pluginSig = []): string
     {
         $this->engine ??= self::engine();
-        return $this->folder . '/' . hash('xxh128', serialize([$this->engine, $appKeys, $text])) . '.php';
+        return $this->folder . '/' . hash('xxh128', serialize([$this->engine, $appKeys, $pluginSig, $text])) . '.php';
     }
 
     /** Changes with any file of the engine, so an update never reads what an older one stored. */

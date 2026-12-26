@@ -40,6 +40,7 @@ final class Renderer
         private readonly string $entryKey,
         private readonly string $mode,
         private readonly ZtmlMap $app,
+        private readonly array $plugins = [],
     ) {
         $this->src = $this->files[$this->entryKey]['src'];
         $this->currentFile = $this->files[$this->entryKey];
@@ -364,6 +365,10 @@ final class Renderer
         switch ($node['kind']) {
             case 'raw':
                 return substr($this->src->text, $node['start'], $node['end'] - $node['start']);
+            case 'lit':
+                return $node['text'];
+            case 'starttag':
+                return $this->renderStartPlan($node['plan'], $node['lname'], $scope);
             case 'interp':
                 return $this->output($this->eval($node['node'], $scope), $node);
             case 'attrvalue':
@@ -722,114 +727,134 @@ final class Renderer
                 $classDir = $item;
             }
         }
+        $pluginIndices = $plan['plugins'] ?? [];
+        if ($pluginIndices !== []) {
+            $attrs = [];
+            foreach ($items as $i => $item) {
+                $gap = $item['sepText'] ?? $this->rawBytes($item['sep'][0], $item['sep'][1]);
+                if ($item['kind'] === 'removed') {
+                    $attrs[] = ['gap' => $gap, 'name' => '', 'lower' => '', 'omitted' => true,
+                        'text' => '', 'bare' => false, 'value' => null, 'changed' => false,
+                        'fromPlugin' => false, 'origIndex' => $i];
+                } elseif ($item['kind'] === 'lit') {
+                    $attrs[] = ['gap' => $gap, 'name' => $item['lower'] ?? '', 'lower' => $item['lower'] ?? '',
+                        'omitted' => false, 'text' => $item['text'], 'bare' => $item['bare'],
+                        'value' => null, 'changed' => false, 'fromPlugin' => false, 'origIndex' => $i];
+                } elseif ($item['kind'] === 'static') {
+                    if ($item['isClass'] && $classDir !== null) {
+                        $tokens = $this->staticClassTokens($item, $scope);
+                        $v = $this->evalClass($classDir, $scope);
+                        $mapTokens = $v instanceof ZtmlMap ? $this->mapClassTokens($v) : [];
+                        $tokens = $this->mergeTokens($tokens, $mapTokens);
+                        $joined = implode(' ', $tokens);
+                        $attrs[] = ['gap' => $gap, 'name' => $item['name'], 'lower' => $item['lower'],
+                            'omitted' => false, 'text' => $item['name'] . '="' . $joined . '"', 'bare' => false,
+                            'value' => References::decodeText($joined), 'changed' => false,
+                            'fromPlugin' => false, 'origIndex' => $i];
+                    } elseif (!$item['hasEquals']) {
+                        $attrs[] = ['gap' => $gap, 'name' => $item['name'], 'lower' => $item['lower'],
+                            'omitted' => false, 'text' => $item['name'], 'bare' => true,
+                            'value' => true, 'changed' => false, 'fromPlugin' => false, 'origIndex' => $i];
+                    } else {
+                        $valText = $this->renderNodes($item['valNodes'], $scope);
+                        $full = $this->rawBytes($item['nameStart'], $item['valueStart'])
+                            . $valText . $this->rawBytes($item['valueEnd'], $item['attrEnd']);
+                        $attrs[] = ['gap' => $gap, 'name' => $item['name'], 'lower' => $item['lower'],
+                            'omitted' => false, 'text' => $full, 'bare' => false,
+                            'value' => References::decodeText($valText), 'changed' => false,
+                            'fromPlugin' => false, 'origIndex' => $i];
+                    }
+                } elseif ($item['kind'] === 'bind') {
+                    $emit = $this->evalBind($item, $lname, $scope);
+                    if ($emit === null) {
+                        $attrs[] = ['gap' => $gap, 'name' => $item['target'], 'lower' => '',
+                            'omitted' => true, 'text' => '', 'bare' => false, 'value' => null,
+                            'exprOff' => $item['exprOff'], 'changed' => false, 'fromPlugin' => false, 'origIndex' => $i];
+                    } else {
+                        $attrs[] = ['gap' => $gap, 'name' => $item['target'], 'lower' => $item['lower'],
+                            'omitted' => false, 'text' => $emit['text'], 'bare' => $emit['boolean'],
+                            'value' => $emit['value'], 'exprOff' => $item['exprOff'],
+                            'changed' => false, 'fromPlugin' => false, 'origIndex' => $i];
+                    }
+                } elseif ($item['kind'] === 'class') {
+                    if ($plan['hasStaticClass']) {
+                        $attrs[] = ['gap' => $gap, 'name' => '', 'lower' => '', 'omitted' => true,
+                            'text' => '', 'bare' => false, 'value' => null, 'changed' => false,
+                            'fromPlugin' => false, 'origIndex' => $i];
+                    } else {
+                        $v = $this->evalClass($item, $scope);
+                        $tokens = $v instanceof ZtmlMap ? $this->mergeTokens([], $this->mapClassTokens($v)) : [];
+                        if ($tokens !== []) {
+                            $joined = implode(' ', $tokens);
+                            $attrs[] = ['gap' => $gap, 'name' => 'class', 'lower' => 'class',
+                                'omitted' => false, 'text' => 'class="' . $joined . '"', 'bare' => false,
+                                'value' => References::decodeText($joined), 'changed' => false,
+                                'fromPlugin' => false, 'origIndex' => $i];
+                        } else {
+                            $attrs[] = ['gap' => $gap, 'name' => '', 'lower' => '', 'omitted' => true,
+                                'text' => '', 'bare' => false, 'value' => null, 'changed' => false,
+                                'fromPlugin' => false, 'origIndex' => $i];
+                        }
+                    }
+                }
+            }
+            $attrs = PluginRunner::apply($lname, $attrs, $this->plugins, $pluginIndices);
+            foreach ($attrs as $a) {
+                if (!$a['omitted'] && is_array($a['value'])) {
+                    throw $this->src->error('type-error', $a['exprOff'], 'data-zt-bind needs a scalar value');
+                }
+            }
+            return PluginRunner::assembleTag(
+                $this->rawBytes($plan['head'][0], $plan['head'][1]),
+                $attrs,
+                $this->rawBytes($plan['tail'][0], $plan['tail'][1]),
+            );
+        }
+
+        $assembled = [];
         foreach ($items as $i => $item) {
-            $boolean[$i] = false;
+            $gap = $item['sepText'] ?? $this->rawBytes($item['sep'][0], $item['sep'][1]);
             if ($item['kind'] === 'removed') {
-                $removed[$i] = true;
-                $text[$i] = '';
+                $assembled[] = ['gap' => $gap, 'omitted' => true, 'text' => '', 'bare' => false];
+            } elseif ($item['kind'] === 'lit') {
+                $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => $item['text'], 'bare' => $item['bare']];
             } elseif ($item['kind'] === 'static') {
-                $removed[$i] = false;
                 if ($item['isClass'] && $classDir !== null) {
                     // Replace the static class in place with the merged tokens.
                     $tokens = $this->staticClassTokens($item, $scope);
                     $v = $this->evalClass($classDir, $scope);
                     $mapTokens = $v instanceof ZtmlMap ? $this->mapClassTokens($v) : [];
                     $tokens = $this->mergeTokens($tokens, $mapTokens);
-                    $text[$i] = $item['name'] . '="' . implode(' ', $tokens) . '"';
+                    $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => $item['name'] . '="' . implode(' ', $tokens) . '"', 'bare' => false];
                 } else {
-                    $text[$i] = $this->renderNodes($item['nodes'], $scope);
+                    $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => $this->renderNodes($item['nodes'], $scope), 'bare' => false];
                 }
             } elseif ($item['kind'] === 'bind') {
                 $emit = $this->evalBind($item, $lname, $scope);
                 if ($emit === null) {
-                    $removed[$i] = true;
-                    $text[$i] = '';
+                    $assembled[] = ['gap' => $gap, 'omitted' => true, 'text' => '', 'bare' => false];
                 } else {
-                    $removed[$i] = false;
-                    $text[$i] = $emit['text'];
-                    $boolean[$i] = $emit['boolean'];
+                    $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => $emit['text'], 'bare' => $emit['boolean']];
                 }
             } elseif ($item['kind'] === 'class') {
                 if ($plan['hasStaticClass']) {
-                    $removed[$i] = true; // merged into the static class
-                    $text[$i] = '';
+                    $assembled[] = ['gap' => $gap, 'omitted' => true, 'text' => '', 'bare' => false];
                 } else {
                     $v = $this->evalClass($item, $scope);
                     $tokens = $v instanceof ZtmlMap ? $this->mergeTokens([], $this->mapClassTokens($v)) : [];
                     if ($tokens !== []) {
-                        $removed[$i] = false;
-                        $text[$i] = 'class="' . implode(' ', $tokens) . '"';
+                        $assembled[] = ['gap' => $gap, 'omitted' => false, 'text' => 'class="' . implode(' ', $tokens) . '"', 'bare' => false];
                     } else {
-                        $removed[$i] = true;
-                        $text[$i] = '';
+                        $assembled[] = ['gap' => $gap, 'omitted' => true, 'text' => '', 'bare' => false];
                     }
                 }
             }
         }
-
-        // Stripping (§5.2): a run of removed items drops its own separators and
-        // the separator before it when whitespace or '>' follows the run.
-        $dropSep = [];
-        $i = 0;
-        while ($i < $n) {
-            if (!$removed[$i]) {
-                $i++;
-                continue;
-            }
-            $j = $i;
-            while ($j + 1 < $n && $removed[$j + 1]) {
-                $j++;
-            }
-            // Byte directly after the run.
-            $after = $j + 1 < $n ? $items[$j + 1]['sep'][0] : $plan['tail'][0];
-            $follows = $after < $plan['tail'][1] && (Scanner::ws($this->src->text[$after]) || $this->src->text[$after] === '>');
-            if ($follows) {
-                $dropSep[$i] = true;
-            }
-            for ($k = $i + 1; $k <= $j; $k++) {
-                $dropSep[$k] = true; // separators between removed items
-            }
-            $i = $j + 1;
-        }
-
-        // Assemble. A boolean bind attribute needs a space before the next
-        // output byte unless that byte is whitespace, '/' or '>'.
-        $out = $this->rawBytes($plan['head'][0], $plan['head'][1]);
-        $pendingBoolean = false;
-        $append = function (string $s) use (&$out, &$pendingBoolean): void {
-            if ($s === '') {
-                return;
-            }
-            if ($pendingBoolean) {
-                $c = $s[0];
-                if (!Scanner::ws($c) && $c !== '/' && $c !== '>') {
-                    $out .= ' ';
-                }
-                $pendingBoolean = false;
-            }
-            $out .= $s;
-        };
-        for ($i = 0; $i < $n; $i++) {
-            if ($removed[$i]) {
-                // At the start of a removed run, a kept before-separator stays.
-                $runStart = $i === 0 || !$removed[$i - 1];
-                if ($runStart && !isset($dropSep[$i])) {
-                    $append($this->rawBytes($items[$i]['sep'][0], $items[$i]['sep'][1]));
-                }
-                continue;
-            }
-            if (!isset($dropSep[$i])) {
-                $append($this->rawBytes($items[$i]['sep'][0], $items[$i]['sep'][1]));
-            }
-            $append($text[$i]);
-            $pendingBoolean = $boolean[$i];
-        }
-        $tail = $this->rawBytes($plan['tail'][0], $plan['tail'][1]);
-        if ($pendingBoolean && $tail !== '' && !Scanner::ws($tail[0]) && $tail[0] !== '/' && $tail[0] !== '>') {
-            $out .= ' ';
-        }
-        $out .= $tail;
-        return $out;
+        return PluginRunner::assembleTag(
+            $this->rawBytes($plan['head'][0], $plan['head'][1]),
+            $assembled,
+            $this->rawBytes($plan['tail'][0], $plan['tail'][1]),
+        );
     }
 
     /** Evaluate a class directive: map or nil, else type-error (§5.2). */
@@ -850,7 +875,7 @@ final class Renderer
             return null;
         }
         if ($v === true) {
-            return ['text' => $item['target'], 'boolean' => true];
+            return ['text' => $item['target'], 'boolean' => true, 'value' => true];
         }
         if (is_string($v) || is_float($v)) {
             $printed = is_string($v) ? $v : Number::toString($v);
@@ -859,7 +884,10 @@ final class Renderer
                     $printed = 'about:invalid#ztml';
                 }
             }
-            return ['text' => $item['target'] . '="' . Escape::html($printed) . '"', 'boolean' => false];
+            return ['text' => $item['target'] . '="' . Escape::html($printed) . '"', 'boolean' => false, 'value' => $printed];
+        }
+        if ($item['allowComplex'] ?? false) {
+            return ['text' => '', 'boolean' => false, 'value' => PluginRunner::toHostValue($v)];
         }
         throw $this->src->error('type-error', $item['exprOff'], 'data-zt-bind needs a scalar value');
     }

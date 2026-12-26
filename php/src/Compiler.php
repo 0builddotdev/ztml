@@ -31,11 +31,12 @@ final class Compiler
      * read. With $cache, files that didn't change aren't compiled again; the
      * checks between files (step 2) always run.
      */
-    public static function compile(Source $entrySrc, array $appKeys = [], ?callable $loader = null, ?string $entryPath = null, ?Cache $cache = null): CompiledTemplate
+    public static function compile(Source $entrySrc, array $appKeys = [], ?callable $loader = null, ?string $entryPath = null, ?Cache $cache = null, array $plugins = []): CompiledTemplate
     {
+        [$pluginList, $pluginOnSet, $pluginSig] = PluginRunner::validateAll($plugins);
         $files = [];
         $order = [];
-        $entry = self::cachedFile($entrySrc, $appKeys, $cache);
+        $entry = self::cachedFile($entrySrc, $appKeys, $cache, $pluginList, $pluginOnSet, $pluginSig);
         // '' is not a valid path, so a pathless entry can never be named by a
         // target; with a path, the entry is registered under it like any file.
         $entryKey = $entryPath ?? '';
@@ -78,7 +79,7 @@ final class Compiler
                     $files[$fp] = null; // missing file: skipped in step 1, unknown-block in step 2
                     continue;
                 }
-                $fd = self::cachedFile(new Source($text, $fp), $appKeys, $cache);
+                $fd = self::cachedFile(new Source($text, $fp), $appKeys, $cache, $pluginList, $pluginOnSet, $pluginSig);
                 $fd['path'] = $fp;
                 $files[$fp] = $fd;
                 $order[] = $fp;
@@ -160,7 +161,7 @@ final class Compiler
             }
         }
 
-        return new CompiledTemplate($files, $order, $appKeys, $entryKey);
+        return new CompiledTemplate($files, $order, $appKeys, $entryKey, $pluginList);
     }
 
     /**
@@ -185,14 +186,14 @@ final class Compiler
      * and $appKeys, so 'src' (which has the path) is left out of what is stored.
      * A file with an error of its own isn't stored.
      */
-    private static function cachedFile(Source $src, array $appKeys, ?Cache $cache): array
+    private static function cachedFile(Source $src, array $appKeys, ?Cache $cache, array $plugins = [], array $pluginOnSet = [], array $pluginSig = []): array
     {
-        $file = $cache?->get($src->text, $appKeys);
+        $file = $cache?->get($src->text, $appKeys, $pluginSig);
         if ($file === null) {
-            $file = self::compileFile($src, $appKeys);
+            $file = self::compileFile($src, $appKeys, $plugins, $pluginOnSet);
             unset($file['src']);
             if ($file['ownError'] === null) {
-                $cache?->set($src->text, $appKeys, $file);
+                $cache?->set($src->text, $appKeys, $file, $pluginSig);
             }
         }
         return ['src' => $src] + $file;
@@ -202,20 +203,20 @@ final class Compiler
      * Compile one file by itself (§5.6 step 1): scan, build the tree, parse every
      * expression. Returns the file data with its earliest own error (or null).
      */
-    public static function compileFile(Source $src, array $appKeys = []): array
+    public static function compileFile(Source $src, array $appKeys = [], array $plugins = [], array $pluginOnSet = []): array
     {
         $valid = Utf8::validLength($src->text);
         if ($valid < strlen($src->text)) {
             // Such a file can't be read, and this is its only error (§6). The checks
             // for the whole set of files (§5.6) still see a file, an empty one.
-            $file = self::compileFile(new Source('', $src->path), $appKeys);
+            $file = self::compileFile(new Source('', $src->path), $appKeys, $plugins, $pluginOnSet);
             $file['src'] = $src;
             $file['ownError'] = ['code' => 'syntax-error', 'offset' => $valid, 'message' => 'the file is not valid UTF-8'];
             return $file;
         }
         $scanner = new Scanner($src);
         $res = $scanner->scan();
-        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff'], $appKeys, $res['open']);
+        $builder = new TreeBuilder($src, $res['tokens'], $scanner, $res['props'], $res['aborted'], $res['breakOff'], $appKeys, $res['open'], $plugins, $pluginOnSet);
         $tree = $builder->build();
 
         $errors = array_merge($res['errors'], $tree['errors']);

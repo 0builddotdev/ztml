@@ -16,8 +16,152 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/ztml.php';
 
 use Ztml\Json;
+use Ztml\Number;
+use Ztml\Plugin;
 use Ztml\Ztml;
 use Ztml\ZtmlError;
+
+/** Conformance test plugins (SPEC §9.6). */
+function testPlugin(string $name): Plugin
+{
+    if ($name === 'box') {
+        return new Plugin(
+            on: ['data-box', 'data-flag'],
+            with: ['class', 'style'],
+            run: static function (string $tag, array $attrs): array {
+                $out = [];
+                foreach ($attrs as $k => $v) {
+                    if ($k === 'class' || $k === 'style') {
+                        $out[$k] = $v;
+                    }
+                }
+                if (array_key_exists('data-box', $attrs)) {
+                    $classes = [];
+                    $styles = [];
+                    $addString = static function (string $s) use (&$classes, &$styles): void {
+                        foreach (explode(' ', $s) as $tok) {
+                            if ($tok === '') {
+                                continue;
+                            }
+                            $eq = strpos($tok, '=');
+                            if ($eq !== false) {
+                                $k = substr($tok, 0, $eq);
+                                $v = substr($tok, $eq + 1);
+                                $classes[] = $k;
+                                $styles[] = '--' . $k . ': ' . $v . ';';
+                            } else {
+                                $classes[] = $tok;
+                            }
+                        }
+                    };
+                    $box = $attrs['data-box'];
+                    if ($box === true) {
+                        $classes[] = 'box';
+                    } elseif (is_string($box)) {
+                        $addString($box);
+                    } elseif (is_array($box) && array_is_list($box)) {
+                        foreach ($box as $item) {
+                            if (is_string($item)) {
+                                $addString($item);
+                            } elseif (is_float($item) || is_int($item)) {
+                                $classes[] = Number::toString((float) $item);
+                            }
+                        }
+                    } elseif (is_array($box)) {
+                        foreach ($box as $k => $v) {
+                            $k = (string) $k;
+                            if ($v === true) {
+                                $classes[] = $k;
+                            } elseif (is_string($v) && $v !== '') {
+                                $classes[] = $k;
+                                $styles[] = '--' . $k . ': ' . $v . ';';
+                            } elseif (is_float($v) || is_int($v)) {
+                                $classes[] = $k;
+                                $styles[] = '--' . $k . ': ' . Number::toString((float) $v) . ';';
+                            }
+                        }
+                    }
+                    if ($classes !== []) {
+                        $joined = implode(' ', $classes);
+                        $existing = $out['class'] ?? null;
+                        $out['class'] = (is_string($existing) && $existing !== '') ? $existing . ' ' . $joined : $joined;
+                    }
+                    if ($styles !== []) {
+                        $joined = implode(' ', $styles);
+                        $existing = $out['style'] ?? null;
+                        $out['style'] = (is_string($existing) && $existing !== '') ? $joined . ' ' . $existing : $joined;
+                    }
+                }
+                if (array_key_exists('data-flag', $attrs)) {
+                    $flag = $attrs['data-flag'];
+                    if ($tag === 'z-widget') {
+                        if (is_array($flag) && !array_is_list($flag)) {
+                            $parts = [];
+                            foreach ($flag as $k => $v) {
+                                if (is_string($v) && $v !== '') {
+                                    $parts[] = $k . ': ' . $v;
+                                }
+                            }
+                            if ($parts !== []) {
+                                $out['data-flag'] = implode('; ', $parts);
+                            }
+                        } elseif ($flag === true) {
+                            $out['data-flag'] = true;
+                        } elseif (is_string($flag) && $flag !== '') {
+                            $out['data-flag'] = $flag;
+                        }
+                    } elseif ($flag !== '') {
+                        $out['data-flag'] = $flag;
+                    }
+                }
+                // Output key order: existing kept keys first (in input order),
+                // then newly added class, then newly added style.
+                $ordered = [];
+                foreach ($attrs as $k => $_) {
+                    if ($k === 'data-box') {
+                        continue;
+                    }
+                    if (array_key_exists($k, $out)) {
+                        $ordered[$k] = $out[$k];
+                    }
+                }
+                foreach (['class', 'style'] as $k) {
+                    if (!array_key_exists($k, $ordered) && array_key_exists($k, $out)) {
+                        $ordered[$k] = $out[$k];
+                    }
+                }
+                return $ordered;
+            },
+            version: '1',
+        );
+    }
+    if ($name === 'mark') {
+        return new Plugin(
+            on: ['data-mark'],
+            with: ['data-box', 'data-seen'],
+            run: static function (string $tag, array $attrs): array {
+                $out = [];
+                foreach ($attrs as $k => $v) {
+                    if ($k === 'data-box' || $k === 'data-seen') {
+                        $out[$k] = $v;
+                    }
+                }
+                if (array_key_exists('data-mark', $attrs)) {
+                    $m = $attrs['data-mark'];
+                    if (is_string($m) && $m !== '') {
+                        $out['data-box'] = $m;
+                        $out['data-seen'] = $tag;
+                    } elseif ($m === true) {
+                        $out['data-seen'] = true;
+                    }
+                }
+                return $out;
+            },
+            version: '1',
+        );
+    }
+    throw new RuntimeException('unknown test plugin: ' . $name);
+}
 
 // PHP warnings and notices are engine bugs: turn them into exceptions so the
 // case fails loudly instead of hiding behind a warning (review E7).
@@ -110,7 +254,11 @@ foreach ($groups as $group) {
             };
             // The case is compiled as the path "template" (§5.6): the entry
             // comes from the loader like any other file (review M3).
-            $compiled = Ztml::compileFile('template', $loader, $appKeys);
+            $plugins = [];
+            foreach ($meta['plugins'] ?? [] as $pname) {
+                $plugins[] = testPlugin($pname);
+            }
+            $compiled = Ztml::compileFile('template', $loader, $appKeys, null, $plugins);
             $block = $meta['block'] ?? null;
             $result = Ztml::renderResult($compiled, $data, $mode, $app, $block);
             $got = $result->output;
