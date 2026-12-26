@@ -14,10 +14,19 @@ conformance cases.
 
 ## Install
 
-The package is `0builddotdev/ztml`. Once submitted to Packagist:
+The package is `0builddotdev/ztml` on [Packagist](https://packagist.org/packages/0builddotdev/ztml). Requires PHP 8.5+ and `ext-bcmath`.
 
 ```sh
-composer require 0builddotdev/ztml
+composer require 0builddotdev/ztml:dev-main
+```
+
+Once a release tag is published, run `composer require 0builddotdev/ztml`.
+
+```php
+require __DIR__ . '/vendor/autoload.php';
+
+$views = new Ztml\Views(__DIR__ . '/views');
+echo $views->render('home', ['name' => 'Ada']);
 ```
 
 From a local clone:

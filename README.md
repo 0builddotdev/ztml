@@ -29,6 +29,28 @@ backends and keep your views.
 **The goal:** same template, same data, same spec version, same output. Any
 difference is a bug.
 
+## Install
+
+### PHP (Composer / Packagist)
+
+Requires PHP 8.5+ and `ext-bcmath`.
+
+```sh
+composer require 0builddotdev/ztml:dev-main
+```
+
+Once a release tag is published, run `composer require 0builddotdev/ztml`. Without Composer, `require 'php/ztml.php';` from a clone works too.
+
+### Go
+
+Requires Go 1.27+.
+
+```sh
+go get github.com/0builddotdev/ztml/go@main
+```
+
+Once a `go/v*` release tag is published, run `go get github.com/0builddotdev/ztml/go`.
+
 ## Quick start
 
 With [Go](https://go.dev/dl/) 1.27 or newer, save the template above as `hello.html`
@@ -57,9 +79,7 @@ go run ./cmd/ztml hello.html hello.json
 | `-app app.json` | Values for `$app` |
 | `-lax` | Print nothing for missing values |
 
-From Go code (once a `go/v*` tag is published, run `go get github.com/0builddotdev/ztml/go`;
-from a local clone, point your project at it with
-`go mod edit -require=github.com/0builddotdev/ztml/go@v0.0.0 -replace=github.com/0builddotdev/ztml/go=../ztml/go`):
+From Go code (after `go get github.com/0builddotdev/ztml/go@main`):
 
 ```go
 type Post struct {
