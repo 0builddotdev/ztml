@@ -14,10 +14,16 @@ conformance cases.
 
 ## Install
 
-The package is `0build/ztml`. It isn't on Packagist yet, so point your app at a clone:
+The package is `0build/ztml`. Once submitted to Packagist:
 
 ```sh
-composer config repositories.ztml path ../ztml/php
+composer require 0build/ztml
+```
+
+From a local clone:
+
+```sh
+composer config repositories.ztml path ../ztml
 composer require 0build/ztml:@dev
 ```
 

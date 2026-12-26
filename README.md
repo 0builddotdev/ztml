@@ -57,8 +57,9 @@ go run ./cmd/ztml hello.html hello.json
 | `-app app.json` | Values for `$app` |
 | `-lax` | Print nothing for missing values |
 
-From Go code (the module isn't published yet, so point your project at a clone with
-`go mod edit -require=ztml@v0.0.0 -replace=ztml=../ztml/go`):
+From Go code (once a `go/v*` tag is published, run `go get github.com/0builddotdev/ztml/go`;
+from a local clone, point your project at it with
+`go mod edit -require=github.com/0builddotdev/ztml/go@v0.0.0 -replace=github.com/0builddotdev/ztml/go=../ztml/go`):
 
 ```go
 type Post struct {

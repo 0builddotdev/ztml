@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ztml"
+	ztml "github.com/0builddotdev/ztml/go"
 )
 
 var (

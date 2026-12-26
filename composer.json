@@ -11,7 +11,7 @@
     },
     "autoload": {
         "psr-4": {
-            "Ztml\\": "src/"
+            "Ztml\\": "php/src/"
         }
     }
 }
