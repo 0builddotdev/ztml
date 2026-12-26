@@ -1,7 +1,7 @@
 # ztml for PHP
 
 A PHP engine for the [ztml](https://github.com/0builddotdev/ztml) template language, written from
-[SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.4.0-draft**
+[SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.4.0**
 (`Ztml\Ztml::SPEC_VERSION`) and passes all 1211
 conformance cases.
 
@@ -17,10 +17,8 @@ conformance cases.
 The package is `0builddotdev/ztml` on [Packagist](https://packagist.org/packages/0builddotdev/ztml). Requires PHP 8.5+ and `ext-bcmath`.
 
 ```sh
-composer require 0builddotdev/ztml:dev-main
+composer require 0builddotdev/ztml
 ```
-
-Once a release tag is published, run `composer require 0builddotdev/ztml`.
 
 ```php
 require __DIR__ . '/vendor/autoload.php';
@@ -154,8 +152,8 @@ echo $result->output;                          // the output bytes
 $result->stacks;                               // ZtmlMap name => content, in order
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
-Ztml::SPEC_VERSION;                   // "0.4.0-draft"
-Ztml::SPEC_COMMIT;                    // "4850758" (the last commit that changed the spec or suite)
+Ztml::SPEC_VERSION;                   // "0.4.0"
+Ztml::SPEC_COMMIT;                    // "bb973ab" (the last commit that changed the spec or suite)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 
 // Plugins (§9): rewrite start-tag attributes. `run` and a non-empty `version`

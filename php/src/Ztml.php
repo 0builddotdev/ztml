@@ -21,11 +21,11 @@ namespace Ztml;
 final class Ztml
 {
     /** The one spec version this engine implements (§2). */
-    public const SPEC_VERSION = '0.4.0-draft';
+    public const SPEC_VERSION = '0.4.0';
 
     /** For a draft, the suite commit it implements (PORTING.md "Saying what you
      *  support"): drafts change without a new number, so name the commit. */
-    public const SPEC_COMMIT = '4850758';
+    public const SPEC_COMMIT = 'bb973ab';
 
     /** Compile a template string. Throws ZtmlError on any compile error (§3).
      *  $appKeys are the registered keys of $app (§4.7), known before compile.

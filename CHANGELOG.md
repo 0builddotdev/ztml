@@ -6,7 +6,7 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
-## 0.4.0-draft
+## 0.4.0 (2026-12-26)
 
 New. All of it was unchanged or an error before:
 

@@ -36,20 +36,18 @@ difference is a bug.
 Requires PHP 8.5+ and `ext-bcmath`.
 
 ```sh
-composer require 0builddotdev/ztml:dev-main
+composer require 0builddotdev/ztml
 ```
 
-Once a release tag is published, run `composer require 0builddotdev/ztml`. Without Composer, `require 'php/ztml.php';` from a clone works too.
+Without Composer, `require 'php/ztml.php';` from a clone works too.
 
 ### Go
 
 Requires Go 1.27+.
 
 ```sh
-go get github.com/0builddotdev/ztml/go@main
+go get github.com/0builddotdev/ztml/go
 ```
-
-Once a `go/v*` release tag is published, run `go get github.com/0builddotdev/ztml/go`.
 
 ## Quick start
 
@@ -79,7 +77,7 @@ go run ./cmd/ztml hello.html hello.json
 | `-app app.json` | Values for `$app` |
 | `-lax` | Print nothing for missing values |
 
-From Go code (after `go get github.com/0builddotdev/ztml/go@main`):
+From Go code (after `go get github.com/0builddotdev/ztml/go`):
 
 ```go
 type Post struct {
@@ -324,8 +322,8 @@ The exact rules are in [SPEC.md §9](SPEC.md#9-plugins).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.4.0-draft | 1,211 of 1,211 |
-| [PHP](php) | 0.4.0-draft | 1,211 of 1,211 |
+| [Go](go) | 0.4.0 | 1,211 of 1,211 |
+| [PHP](php) | 0.4.0 | 1,211 of 1,211 |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 
