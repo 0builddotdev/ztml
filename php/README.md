@@ -14,17 +14,17 @@ conformance cases.
 
 ## Install
 
-The package is `0build/ztml`. Once submitted to Packagist:
+The package is `0builddotdev/ztml`. Once submitted to Packagist:
 
 ```sh
-composer require 0build/ztml
+composer require 0builddotdev/ztml
 ```
 
 From a local clone:
 
 ```sh
 composer config repositories.ztml path ../ztml
-composer require 0build/ztml:@dev
+composer require 0builddotdev/ztml:@dev
 ```
 
 Without Composer, `require 'php/ztml.php'` from a clone does the same.
@@ -344,7 +344,7 @@ cannot hide behind a warning.
 
 | Path | What |
 |---|---|
-| `composer.json` | the package `0build/ztml` |
+| `composer.json` | the package `0builddotdev/ztml` |
 | `ztml.php` | autoloader for use without Composer |
 | `src/` | public API (`Views.php`, `Ztml.php`, `Cache.php`) and engine, small files by topic, comments name spec sections |
 | `tests/run.php` | conformance runner |

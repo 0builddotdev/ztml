@@ -10,7 +10,7 @@ record below is kept as history.
 
 At the user's request. No rule or result changed.
 
-- `composer.json` makes `php/` the package `0build/ztml`. The class `Ztml` moved to `src/`;
+- `composer.json` makes `php/` the package `0builddotdev/ztml`. The class `Ztml` moved to `src/`;
   `ztml.php` is only the autoloader for use without Composer.
 - `Views` renders a folder of templates. `Cache` stores each compiled file as PHP code,
   named by a hash of its text, the `$app` keys and the engine's files. The checks between
