@@ -3,7 +3,7 @@
 **HTML templates that give the same output in every language.**
 
 ztml is a server-side template language. Templates are plain `.html` files, data is
-your own variables, and a [spec](SPEC.md) with [1,135 tests](tests) defines every result. Switch
+your own variables, and a [spec](SPEC.md) with [1,210 tests](tests) defines every result. Switch
 backends and keep your views.
 
 ```html
@@ -292,12 +292,19 @@ the places that ztml can't check:
 
 The exact rules are in [SPEC.md §8](SPEC.md#8-escaping).
 
+### Plugins
+
+Hosts can register pure start-tag attribute plugins (`ztml.Plugin` in Go, `Ztml\Plugin`
+in PHP) to rewrite attributes without adding template syntax. Static tags run at compile
+time; dynamic tags run at render time after `{{ }}`, `data-zt-bind` and `data-zt-class`.
+The exact rules are in [SPEC.md §9](SPEC.md#9-plugins).
+
 ## Engines
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.3.0 | 1,135 of 1,135 |
-| [PHP](php) | 0.3.0 | 1,135 of 1,135 |
+| [Go](go) | 0.4.0-draft | 1,210 of 1,210 |
+| [PHP](php) | 0.4.0-draft | 1,210 of 1,210 |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 

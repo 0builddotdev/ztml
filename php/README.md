@@ -1,8 +1,8 @@
 # ztml for PHP
 
 A PHP engine for the [ztml](https://github.com/0builddotdev/ztml) template language, written from
-[SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.3.0**
-(`Ztml\Ztml::SPEC_VERSION`) and passes all 1135
+[SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.4.0-draft**
+(`Ztml\Ztml::SPEC_VERSION`) and passes all 1210
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -73,7 +73,8 @@ templates again. With a cache folder, each compiled file is stored as PHP code, 
 OPcache keeps in memory. For a template of 17 KB, that is 0.3 ms instead of 11 ms.
 
 - **You never have to clear it.** The name of a stored file is a hash of the template's
-  text, the `$app` keys and the engine. Whatever changes, the old file isn't used again.
+  text, the `$app` keys, each plugin's `on`/`with`/`version` (§9.1) and the engine. Whatever
+  changes, the old file isn't used again.
 - Old files stay in the folder. Delete the folder whenever you like, for example when you
   deploy.
 - The folder holds PHP code that is run. Keep it outside the public folder, and let only
@@ -138,9 +139,21 @@ echo $result->output;                          // the output bytes
 $result->stacks;                               // ZtmlMap name => content, in order
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
-Ztml::SPEC_VERSION;                   // "0.3.0"
-Ztml::SPEC_COMMIT;                    // "8f398fe" (the last commit that changed the spec or suite)
+Ztml::SPEC_VERSION;                   // "0.4.0-draft"
+Ztml::SPEC_COMMIT;                    // "4850758" (the last commit that changed the spec or suite)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
+
+// Plugins (§9): rewrite start-tag attributes. `run` and a non-empty `version`
+// are required so the cache invalidates automatically when a plugin changes.
+$plugin = new Ztml\Plugin(
+    on: ['data-u', 'cls', 'stl'],
+    run: U\U::tag(...),
+    version: U\U::VERSION,
+    with: ['class', 'style'],
+);
+$views = new Ztml\Views('/app/views', '/app/writable/ztml', ['user' => $user], plugins: [$plugin]);
+$t = Ztml::compile($templateString, [], null, [$plugin]);
+$t = Ztml::compileFile('pages/home', $loader, ['user'], new Ztml\Cache($folder), [$plugin]);
 ```
 
 `ZtmlError` carries `->errorCode` (the §3 code), `->errorLine`, `->errorColumn`
