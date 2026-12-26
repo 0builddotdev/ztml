@@ -84,7 +84,7 @@ Each case is a folder, `tests/<group>/<case>/`:
 | `data.json` | The data. Always a JSON object. |
 | `app.json` | Optional. The values of `$app`. Its keys are the registered ones. |
 | Other `.html` files | Files that the template renders. `ui/table.html` has the path `ui/table`. |
-| `meta.json` | `mode` is `"strict"` or `"lax"`. If there is a `block`, render that fragment or snippet instead of the whole template. |
+| `meta.json` | `mode` is `"strict"` or `"lax"`. If there is a `block`, render that fragment or snippet instead of the whole template. Optional `plugins` lists conformance test plugin names (§9.6) in registration order. |
 | `expected.html` | The exact output, if the case succeeds |
 | `expected-stacks.json` | Optional, next to `expected.html`. What was pushed to stacks that aren't in the output (§5.7). |
 | `expected-error.txt` | The error as `code line:column`, if it fails. A path follows if the error is in another file: `code line:column ui/table`. |

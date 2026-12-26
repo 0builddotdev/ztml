@@ -30,7 +30,10 @@ func TestSpecVersion(t *testing.T) {
 }
 
 func runCase(t *testing.T, dir string) {
-	var meta struct{ Mode, Block string }
+	var meta struct {
+		Mode, Block string
+		Plugins     []string
+	}
 	if err := json.Unmarshal(read(t, dir, "meta.json"), &meta); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +49,7 @@ func runCase(t *testing.T, dir string) {
 
 	// An error is compared in the same form as expected-error.txt.
 	expectedFile := "expected.html"
-	result, err := renderCase(t, dir, meta.Block, data, mode)
+	result, err := renderCase(t, dir, meta.Block, meta.Plugins, data, mode)
 	got := result.HTML
 	if e := (*Error)(nil); errors.As(err, &e) {
 		expectedFile = "expected-error.txt"
@@ -82,8 +85,15 @@ func runCase(t *testing.T, dir string) {
 	}
 }
 
-func renderCase(t *testing.T, dir, block string, data *Map, mode Mode) (Result, error) {
+func renderCase(t *testing.T, dir, block string, pluginNames []string, data *Map, mode Mode) (Result, error) {
 	options := Options{Files: os.DirFS(dir)}
+	for _, name := range pluginNames {
+		p, ok := testPlugin(name)
+		if !ok {
+			t.Fatalf("unknown test plugin %q", name)
+		}
+		options.Plugins = append(options.Plugins, p)
+	}
 	app := NewMap()
 	if source, err := os.ReadFile(filepath.Join(dir, "app.json")); err == nil {
 		if app, err = DecodeJSON(source); err != nil {
@@ -99,6 +109,168 @@ func renderCase(t *testing.T, dir, block string, data *Map, mode Mode) (Result, 
 		return tmpl.RenderBlock(block, data, app, mode)
 	}
 	return tmpl.Render(data, app, mode)
+}
+
+// testPlugin returns the conformance test plugins defined in SPEC §9.6.
+func testPlugin(name string) (Plugin, bool) {
+	switch name {
+	case "box":
+		return Plugin{
+			On:      []string{"data-box", "data-flag"},
+			With:    []string{"class", "style"},
+			Version: "1",
+			Run:     runBoxPlugin,
+		}, true
+	case "mark":
+		return Plugin{
+			On:      []string{"data-mark"},
+			With:    []string{"data-box", "data-seen"},
+			Version: "1",
+			Run:     runMarkPlugin,
+		}, true
+	}
+	return Plugin{}, false
+}
+
+func runBoxPlugin(tag string, attrs *Map) *Map {
+	out := NewMap()
+	for _, k := range attrs.Keys() {
+		if k == "class" || k == "style" {
+			v, _ := attrs.Get(k)
+			out.Set(k, v)
+		}
+	}
+	if boxVal, hasBox := attrs.Get("data-box"); hasBox {
+		var classes, styles []string
+		addString := func(s string) {
+			for _, tok := range strings.Split(s, " ") {
+				if tok == "" {
+					continue
+				}
+				if k, v, hasEq := strings.Cut(tok, "="); hasEq {
+					classes = append(classes, k)
+					styles = append(styles, "--"+k+": "+v+";")
+				} else {
+					classes = append(classes, tok)
+				}
+			}
+		}
+		switch v := boxVal.(type) {
+		case bool:
+			if v {
+				classes = append(classes, "box")
+			}
+		case string:
+			addString(v)
+		case []any:
+			for _, item := range v {
+				switch it := item.(type) {
+				case string:
+					addString(it)
+				case float64:
+					classes = append(classes, formatNumber(it))
+				}
+			}
+		case *Map:
+			for _, k := range v.Keys() {
+				ev, _ := v.Get(k)
+				switch val := ev.(type) {
+				case bool:
+					if val {
+						classes = append(classes, k)
+					}
+				case string:
+					if val != "" {
+						classes = append(classes, k)
+						styles = append(styles, "--"+k+": "+val+";")
+					}
+				case float64:
+					classes = append(classes, k)
+					styles = append(styles, "--"+k+": "+formatNumber(val)+";")
+				}
+			}
+		}
+		if len(classes) > 0 {
+			joined := strings.Join(classes, " ")
+			if existing, ok := out.Get("class"); ok {
+				if es, ok := existing.(string); ok && es != "" {
+					joined = es + " " + joined
+				}
+			}
+			out.Set("class", joined)
+		}
+		if len(styles) > 0 {
+			joined := strings.Join(styles, " ")
+			if existing, ok := out.Get("style"); ok {
+				if es, ok := existing.(string); ok && es != "" {
+					joined = joined + " " + es
+				}
+			}
+			out.Set("style", joined)
+		}
+	}
+	if flagVal, hasFlag := attrs.Get("data-flag"); hasFlag {
+		if tag == "z-widget" {
+			if m, ok := flagVal.(*Map); ok {
+				var parts []string
+				for _, k := range m.Keys() {
+					ev, _ := m.Get(k)
+					if s, ok := ev.(string); ok && s != "" {
+						parts = append(parts, k+": "+s)
+					}
+				}
+				if len(parts) > 0 {
+					out.Set("data-flag", strings.Join(parts, "; "))
+				}
+			} else if flagVal == true {
+				out.Set("data-flag", true)
+			} else if s, ok := flagVal.(string); ok && s != "" {
+				out.Set("data-flag", s)
+			}
+		} else if flagVal != "" {
+			out.Set("data-flag", flagVal)
+		}
+	}
+	// Ensure output key order: existing kept keys first (in input order),
+	// then newly added class, then newly added style.
+	ordered := NewMap()
+	for _, k := range attrs.Keys() {
+		if k == "data-box" {
+			continue
+		}
+		if v, ok := out.Get(k); ok {
+			ordered.Set(k, v)
+		}
+	}
+	for _, k := range []string{"class", "style"} {
+		if _, had := ordered.Get(k); !had {
+			if v, ok := out.Get(k); ok {
+				ordered.Set(k, v)
+			}
+		}
+	}
+	return ordered
+}
+
+func runMarkPlugin(tag string, attrs *Map) *Map {
+	out := NewMap()
+	for _, k := range attrs.Keys() {
+		if k == "data-box" || k == "data-seen" {
+			v, _ := attrs.Get(k)
+			out.Set(k, v)
+		}
+	}
+	markVal, hasMark := attrs.Get("data-mark")
+	if !hasMark {
+		return out
+	}
+	if s, ok := markVal.(string); ok && s != "" {
+		out.Set("data-box", s)
+		out.Set("data-seen", tag)
+	} else if markVal == true {
+		out.Set("data-seen", true)
+	}
+	return out
 }
 
 func compileAndRender(src string, data *Map, mode Mode) (Result, error) {

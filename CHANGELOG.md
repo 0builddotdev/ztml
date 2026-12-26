@@ -6,6 +6,21 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
+## 0.4.0-draft
+
+New. All of it was unchanged or an error before:
+
+- Start-tag attribute plugins (§9): hosts can register plugins with `on`, `with`,
+  `run` and `version` to rewrite attributes of a start tag. Static tags run at
+  compile time; dynamic tags run at render time after `{{ }}`, `data-zt-bind` and
+  `data-zt-class`. Cases opt in via `"plugins"` in `meta.json`: `plugin/*`
+- `data-zt-bind:<name>` accepts a `list` or `map` when `<name>` (matched ASCII
+  case-insensitively) is in a registered plugin's `on` list (§5.2, §9). Without
+  plugins, lists and maps remain a `type-error`.
+- For engine authors: engines with a compile cache require a non-empty plugin
+  `version` and include each plugin's `on`, `with` and `version` in the cache
+  key (§9.1).
+
 ## 0.3.0 (2026-12-24)
 
 A second engine, in PHP, showed where the rules could be read in two ways. Templates that

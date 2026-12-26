@@ -5,7 +5,8 @@ import "strings"
 // Template is a compiled template. It is never modified after Compile, so it
 // can be rendered from several goroutines at once.
 type Template struct {
-	entry *file
+	entry   *file
+	plugins []compiledPlugin
 }
 
 // node is either literal text or, when expr is set, an {{ expression }}.
@@ -41,6 +42,8 @@ type compiler struct {
 	nodes     []node
 	file      *file
 	appKeys   map[string]bool
+	plugins   []compiledPlugin
+	pluginOn  map[string]bool
 	scope     *names // what is declared at the current position
 	hasProps  bool
 	hasAssign bool

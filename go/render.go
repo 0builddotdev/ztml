@@ -9,7 +9,7 @@ import (
 
 // SpecVersion is the version of the ztml spec that this engine implements
 // (SPEC §2). It isn't the version of the engine itself.
-const SpecVersion = "0.3.0"
+const SpecVersion = "0.4.0-draft"
 
 // Mode decides what happens to missing values and printed lists and maps
 // (SPEC §4.6). The zero value is Strict.
@@ -25,7 +25,7 @@ const (
 // are converted; a value that can't be is a *DataError. A mistake in the template is
 // an *Error.
 func (t *Template) Render(data, app any, mode Mode) (Result, error) {
-	return render(t.entry.body, data, app, mode)
+	return render(t.entry.body, data, app, mode, t.plugins)
 }
 
 // RenderBlock renders only the fragment or snippet with this name. inputs has
@@ -35,7 +35,7 @@ func (t *Template) RenderBlock(name string, inputs, app any, mode Mode) (Result,
 	if b == nil {
 		return Result{}, errors.New("the template has no block " + name)
 	}
-	return render(b, inputs, app, mode)
+	return render(b, inputs, app, mode, t.plugins)
 }
 
 // Result is the output of a render.
@@ -50,7 +50,7 @@ type Result struct {
 // Stack is the content of one data-zt-stack.
 type Stack struct{ Name, HTML string }
 
-func render(b *block, data, app any, mode Mode) (Result, error) {
+func render(b *block, data, app any, mode Mode, plugins []compiledPlugin) (Result, error) {
 	values, err := bindMap("data", data)
 	if err != nil {
 		return Result{}, err
@@ -59,7 +59,7 @@ func render(b *block, data, app any, mode Mode) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r := &renderer{app: appValues, mode: mode, out: &strings.Builder{}, once: map[string]bool{}}
+	r := &renderer{app: appValues, mode: mode, plugins: plugins, out: &strings.Builder{}, once: map[string]bool{}}
 	if err := r.block(b, values, nil); err != nil {
 		return Result{}, err
 	}
@@ -67,11 +67,12 @@ func render(b *block, data, app any, mode Mode) (Result, error) {
 }
 
 type renderer struct {
-	app   *Map
-	mode  Mode
-	depth int // how many data-zt-render and @layout are running
-	out   *strings.Builder
-	once  map[string]bool // the keys of data-zt-once that were rendered
+	app     *Map
+	mode    Mode
+	plugins []compiledPlugin
+	depth   int // how many data-zt-render and @layout are running
+	out     *strings.Builder
+	once    map[string]bool // the keys of data-zt-once that were rendered
 	stacking
 	environment
 }

@@ -15,6 +15,8 @@ type Options struct {
 	Files fs.FS
 	// AppKeys are the keys that $app can have. Any other key is a compile error.
 	AppKeys []string
+	// Plugins are the start-tag attribute plugins (SPEC §9), run in order.
+	Plugins []Plugin
 }
 
 // file is one compiled template file.
@@ -48,6 +50,11 @@ func Compile(src string) (*Template, error) {
 	return Options{}.compile("", src)
 }
 
+// Compile parses a template string using these options.
+func (o Options) Compile(src string) (*Template, error) {
+	return o.compile("", src)
+}
+
 // CompileFile parses the template with this path, such as "posts/index", and
 // every file that it renders.
 func (o Options) CompileFile(path string) (*Template, error) {
@@ -73,12 +80,16 @@ func (o Options) read(path string) (src string, found bool, err error) {
 }
 
 func (o Options) compile(path, src string) (*Template, error) {
+	plugins, pluginOn, err := preparePlugins(o.Plugins)
+	if err != nil {
+		return nil, err
+	}
 	appKeys := map[string]bool{}
 	for _, key := range o.AppKeys {
 		appKeys[key] = true
 	}
 
-	entry, err := compileFile(path, src, appKeys)
+	entry, err := compileFile(path, src, appKeys, plugins, pluginOn)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +106,7 @@ func (o Options) compile(path, src string) (*Template, error) {
 					files[c.path] = nil // link reports it
 					continue
 				}
-				f, err := compileFile(c.path, src, appKeys)
+				f, err := compileFile(c.path, src, appKeys, plugins, pluginOn)
 				if err != nil {
 					return nil, err
 				}
@@ -112,13 +123,13 @@ func (o Options) compile(path, src string) (*Template, error) {
 			return nil, err
 		}
 	}
-	return &Template{entry}, nil
+	return &Template{entry: entry, plugins: plugins}, nil
 }
 
 // compileFile compiles one file without looking at any other. It first splits
 // the source into tokens, and then compiles them from left to right until the
 // first error.
-func compileFile(path, src string, appKeys map[string]bool) (*file, error) {
+func compileFile(path, src string, appKeys map[string]bool, plugins []compiledPlugin, pluginOn map[string]bool) (*file, error) {
 	src = strings.TrimPrefix(src, "\ufeff") // some editors write a byte order mark (SPEC §6)
 	if valid := validUTF8(src); valid < len(src) {
 		err := errorAt(src, valid, SyntaxError, "this file isn't valid UTF-8")
@@ -127,14 +138,20 @@ func compileFile(path, src string, appKeys map[string]bool) (*file, error) {
 	}
 	f := &file{path: path, src: src, blocks: map[string]*block{}, openEnd: -1}
 	f.body = &block{file: f}
-	c := &compiler{src: src, file: f, owner: f.body, appKeys: appKeys}
+	c := &compiler{src: src, file: f, owner: f.body, appKeys: appKeys, plugins: plugins, pluginOn: pluginOn}
 	scanErr := (&scanner{compiler: c, openNames: map[string]int{}}).scan()
 	err := c.block(0, len(c.tokens))
-	if err == nil || scanErr != nil && scanErr.(*Error).offset < err.(*Error).offset {
+	if err == nil {
 		err = scanErr
+	} else if scanErr != nil {
+		if zerr, ok := err.(*Error); ok && scanErr.(*Error).offset < zerr.offset {
+			err = scanErr
+		}
 	}
 	if err != nil {
-		err.(*Error).File = path
+		if zerr, ok := err.(*Error); ok {
+			zerr.File = path
+		}
 		return nil, err
 	}
 	c.copyTo(len(src))

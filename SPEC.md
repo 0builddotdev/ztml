@@ -53,8 +53,8 @@ pass the suite and agree on randomly generated templates.
 
 ## 3. Errors
 
-A **compile error** depends only on the template, the files it renders and the
-registered keys of `$app` (§4.7). A **render error** depends on
+A **compile error** depends only on the template, the files it renders, the
+registered keys of `$app` (§4.7) and the registered plugins (§9). A **render error** depends on
 the data. Compile errors are reported before any rendering starts.
 
 | Code | Kind | Position | Raised when |
@@ -563,8 +563,9 @@ When the element is rendered, `expr` (§5.4) is evaluated:
   `number` via `Number::toString`), applies any URL check required by §8.2 and
   §8.3, escapes the text with §8.1, and outputs `<name>="<escaped>"`. (`""`
   and `0` are truthy, so they output `<name>=""` and `<name>="0"`.)
-- `list` or `map`: raises `type-error` at the first character of `expr`, in
-  both `strict` and `lax` modes.
+- `list` or `map`: allowed when `<name>` (matched without regard to ASCII case)
+  is in a registered plugin's `on` list (§9); otherwise raises `type-error` at
+  the first character of `expr`, in both `strict` and `lax` modes.
 
 #### Classes (`class`)
 
@@ -629,7 +630,8 @@ order:
    `class` attribute on an element with `data-zt-class` evaluates `data-zt-class`
    immediately afterwards), and each `data-zt-bind:<name>` (and `data-zt-class`
    when there is no static `class` attribute) is evaluated at its own position.
-6. `data-zt-html`, `data-zt-json`, `data-zt-json-merge`, `data-zt-render`,
+6. Any render-time plugins (§9) run on the tag's attributes after step 5.
+7. `data-zt-html`, `data-zt-json`, `data-zt-json-merge`, `data-zt-render`,
    `data-zt-slot`, or the element's child content from left to right.
 
 ### 5.3 Statement comments
@@ -1733,3 +1735,209 @@ literal, takes a full JavaScript parser. A mistake there would let data run as
 code, so those are errors instead. They are allowed after the last `{{ }}`, and in
 attributes without `{{ }}`. For anything longer, call a function that is defined
 in a script: `onclick="save({{ id | json }})"`.
+
+## 9. Plugins
+
+A host may register **plugins** that rewrite the attributes of HTML start tags.
+Without registered plugins, nothing in this section runs and templates behave
+exactly as in §1–§8.
+
+### 9.1 Registration
+
+A plugin consists of:
+
+- `on`: a non-empty list of trigger attribute names.
+- `with`: an optional list of additional attribute names the plugin may read and
+  write.
+- `run(tag, attrs) -> newAttrs`: a pure function taking the tag name and an
+  ordered map of attributes, and returning a new ordered map of attributes.
+- `version`: a string identifying the plugin's behavior. Engines that cache
+  compiled templates must require a non-empty `version` (an empty `version` is a
+  host error) and include each plugin's `on`, `with` and `version` in the cache
+  key so updating a plugin invalidates stale compiled templates.
+
+All names in `on` and `with` are matched without regard to ASCII case
+(normalized to ASCII lowercase). Every name must be non-empty, valid UTF-8,
+contain no HTML whitespace (§6), `/`, `>`, `=`, `"`, `'` or `<`, and must not
+start with `data-zt-` (matched without regard to ASCII case). Invalid plugin
+registration is a host error, not a template error.
+
+### 9.2 Scope and order
+
+- Plugins run on HTML start tags only. They never run on directive `<template>`
+  elements (which aren't output), nor inside `data-zt-html` output or HTML
+  comments, and they never see the content of special elements (§6.2); the start
+  tags of special elements are handled like any other start tag.
+- A plugin never sees attributes outside `on ∪ with` and never sees `data-zt-*`
+  directives.
+- A duplicate static attribute whose ASCII-lowercase name is in any registered
+  plugin's `on` list is an `invalid-directive` compile error at the first
+  character of the second attribute's name.
+- For duplicate static attributes in `with` (and not in `on`), only the first
+  occurrence is visible to plugins; later duplicates are left alone unless a
+  plugin removes the first one, in which case all later duplicates with that
+  ASCII-lowercase name are removed too (with §5.2 gap stripping).
+- Plugins run in registration order. A plugin `p` runs on a tag if and only if
+  at least one attribute in `p.on` is currently present on the tag (after any
+  earlier plugins have run).
+
+### 9.3 Input values
+
+In the literal text (outside `{{ }}`) of any static attribute in `watched`
+(§9.5) on a start tag with relevant plugins, an unsupported character reference
+(§6.4: an unsupported `&name;` or an excluded numeric reference `&#n;` /
+`&#xn;`) is a `syntax-error` at its `&`, even if the plugin wouldn't run at
+render time. Plain `&` or `&#` that doesn't form an unsupported reference stays
+literal.
+
+When plugin `p` runs:
+
+- `tag` is the element name in ASCII lowercase.
+- `attrs` is an ordered map (§4.1) keyed by ASCII-lowercase attribute name,
+  containing only the currently present attributes in `p.on ∪ p.with`, in their
+  current order on the tag:
+  - A static attribute without `=` has value `true`.
+  - A static attribute with a value and no `{{ }}` has a `string` value with
+    character references (§6.4) decoded once.
+  - A static attribute with `{{ }}` is evaluated and checked under §8.2–§8.5
+    first, then decoded once under §6.4 into a plain `string`.
+  - A `class` attribute produced or modified by `data-zt-class` (§5.2) is passed
+    as the merged class `string` decoded once under §6.4 (omitted when there is
+    no static `class` attribute and zero tokens).
+  - A `data-zt-bind:<name>` attribute (§5.2):
+    - `nil` or `false` omits the attribute (it isn't in `attrs` and doesn't
+      trigger `on`).
+    - `true` passes `true`.
+    - `string` passes the string (after any §8.3 URL check if it is a URL
+      attribute).
+    - `number` passes the string formatted by `Number::toString` (§4.5).
+    - `list` or `map` is passed directly. This is allowed only when `<name>`
+      (ASCII lowercase) is in some registered plugin's `on` list; otherwise
+      `data-zt-bind:<name>` raises `type-error` (§5.2). `data-zt-bind` still
+      forbids §8.2 `on*`, `srcdoc`, `style`, and `animate`/`set` targets at
+      compile time.
+
+In hosts without a separate ordered-map type (such as PHP, which passes plain
+arrays), an empty map or a map whose keys are `"0"`, `"1"`, `"2"`, … in order
+may look like a list to a plugin, and integer-like string keys may arrive as
+integers.
+
+### 9.4 Output values, escaping and placement
+
+The map returned by `run` may contain only keys in `p.on ∪ p.with` (matched
+without regard to ASCII case) and only values of type `string`, `bool` or `nil`
+— except that a plugin may return a `list` or `map` if it is equal by content
+(and key order for maps) to the input value of that same attribute, so a later
+plugin can receive it. Anything else is a host error.
+
+If any attribute still holds a `list` or `map` after the last plugin runs on the
+tag, it raises the `type-error` of §5.2 at the first character of its `expr`.
+
+For each attribute in `p.on ∪ p.with`:
+
+- Missing key, `nil`, or `false` removes the attribute from the tag.
+- `true` outputs the boolean attribute `<name>` (no `=` or value). If the next
+  character output in the start tag isn't HTML whitespace (§6), `/` or `>`, a
+  single space (`U+0020`) is written after `<name>`, as in `data-zt-bind` (§5.2).
+- `string` outputs `<name>="<escaped>"`, escaped with §8.1 HTML escaping (`&`,
+  `<`, `>`, `"`, `'`). **No §8.3 URL check or §8.4 CSS check is applied to plugin
+  output.** Untrusted data must never be passed to attributes handled by a
+  plugin that writes into `style`, URLs or event handlers.
+- **Unchanged value:** if an existing attribute is returned with the exact same
+  type and value it had on input, its original attribute text is preserved
+  verbatim (keeping quotes and formatting).
+- **Changed existing attribute:** stays in its original position, keeping its
+  original written attribute name (ASCII case preserved) and leading gap.
+- **New attribute:** an attribute present in the output with a `string` or
+  `true` value that wasn't already on the tag is placed at the **anchor** — the
+  first currently present attribute whose ASCII-lowercase name is in `p.on` —
+  in output key order, using the lowercase key name:
+  - If the anchor is removed, the first new attribute takes the anchor's slot
+    and leading gap; subsequent new attributes each get a single space (`U+0020`).
+  - If the anchor is kept, all new attributes are inserted immediately after the
+    anchor, each with a single leading space (`U+0020`).
+- **Removed attribute:** attributes removed with no replacement follow §5.2's
+  gap-stripping rule.
+
+### 9.5 Compile-time vs render-time
+
+Because plugins must be pure (the same `(tag, attrs)` always produces the same
+result), engines run them once at compile time whenever possible:
+
+1. Compute the potentially relevant plugins for a start tag in registration
+   order: start `present` with all static non-directive attribute names (ASCII
+   lowercase), all `data-zt-bind:<name>` targets (ASCII lowercase), and
+   `"class"` if `data-zt-class` is present. For each plugin `p`, if
+   `p.on ∩ present` is non-empty, mark `p` as relevant and add `p.on ∪ p.with`
+   to `present`.
+2. Let `watched` be the union of `p.on ∪ p.with` over all relevant plugins.
+3. If no attribute in `watched` on the tag has `{{ }}`, `data-zt-bind:<name>`,
+   or (for `class`) `data-zt-class`, run the relevant plugins once at compile
+   time. Otherwise run them at render time after `{{ }}`, `data-zt-bind` and
+   `data-zt-class` have been evaluated (§5.2).
+
+### 9.6 Conformance test plugins
+
+To test plugin behavior across engines without depending on any specific host
+library, conformance cases opt in via `"plugins": [...]` in `meta.json` (an
+array of plugin names in registration order; omitted means no plugins). Two test
+plugins are defined:
+
+#### `box`
+
+- `on`: `["data-box", "data-flag"]`
+- `with`: `["class", "style"]`
+- `version`: `"1"`
+
+Behavior:
+
+1. Start with an output map containing existing `class` and `style` from `attrs`
+   (if present), in input order.
+2. If `data-box` is present (it is always omitted from the output), collect
+   `classes` and `styles` lists:
+   - `true`: add class `"box"`.
+   - `string`: split on ASCII space (`U+0020`), skipping empty pieces. For each
+     token, if it contains `=`, split at the first `=` into `(k, v)`, add class
+     `k` and style `--k: v;`; otherwise add class `token`.
+   - `list`: for each item, if `string`, process it as a `string`; if `number`,
+     add class `Number::toString(item)`; ignore `nil` and `false`.
+   - `map`: for each `(k, v)` in insertion order:
+     - `v === true`: add class `k`.
+     - `v` is a non-empty `string`: add class `k` and style `--k: v;`.
+     - `v` is a `number`: add class `k` and style `--k: <Number::toString(v)>;`.
+     - `false`, `nil` or `""`: skip.
+   - If `classes` is non-empty: if existing `class` is a non-empty `string`, set
+     `class` to `existing + " " + join(classes, " ")`; else set `class` to
+     `join(classes, " ")`.
+   - If `styles` is non-empty: let `s = join(styles, " ")`. If existing `style`
+     is a non-empty `string`, set `style` to `s + " " + existing`; else set
+     `style` to `s`.
+3. If `data-flag` is present:
+   - If `tag == "z-widget"`:
+     - If `data-flag` is a `map`: collect `k: v` for each entry in insertion
+       order where `v` is a non-empty `string`, and join with `"; "`. If
+       non-empty, set `data-flag` to that string; else omit it.
+     - Else if `data-flag === true`: keep `data-flag: true`.
+     - Else if `data-flag === ""`: omit `data-flag`.
+     - Else if `data-flag` is a non-empty `string`: keep `data-flag` unchanged.
+     - Else: omit `data-flag`.
+   - Else:
+     - If `data-flag === ""`: omit `data-flag`.
+     - Else: keep `data-flag` unchanged (a `list` or `map` therefore reaches
+       §9.4's `type-error` unless a later plugin consumes it).
+4. Output key order: existing kept keys first (in input order), then newly added
+   `class` (if new), then newly added `style` (if new).
+
+#### `mark`
+
+- `on`: `["data-mark"]`
+- `with`: `["data-box", "data-seen"]`
+- `version`: `"1"`
+
+Behavior:
+
+1. Start with an output map containing existing `data-box` and `data-seen` from
+   `attrs` (if present), in input order. `data-mark` is always omitted.
+2. If `data-mark` is a non-empty `string`: set `data-box` to that string and
+   `data-seen` to `tag`.
+3. If `data-mark === true`: set `data-seen` to `true`.

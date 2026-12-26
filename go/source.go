@@ -82,3 +82,24 @@ func reference(match []string) (rune, bool) {
 	}
 	return ch, true
 }
+
+// firstUnsupportedRef returns the byte offset of the first character reference
+// in src[from:to] that SPEC §6.4 calls unsupported, or -1 if there is none.
+func firstUnsupportedRef(src string, from, to int) int {
+	for i := from; i < to; {
+		if src[i] != '&' {
+			i++
+			continue
+		}
+		match := refPattern.FindStringSubmatch(src[i:to])
+		if match == nil {
+			i++
+			continue
+		}
+		if _, ok := reference(match); !ok {
+			return i
+		}
+		i += len(match[0])
+	}
+	return -1
+}

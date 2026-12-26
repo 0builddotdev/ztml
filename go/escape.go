@@ -49,12 +49,25 @@ func kindOf(element, name string) attributeKind {
 	return plainAttribute
 }
 
-// attributeValue compiles the value of a static attribute of t.
-func (c *compiler) attributeValue(t *tag, a attribute) (node, error) {
+// attributeValue compiles the value of a static attribute of t. When checkRefs
+// is true, unsupported character references (§6.4) in its literal text are a
+// syntax-error (§9.3).
+func (c *compiler) attributeValue(t *tag, a attribute, checkRefs bool) (node, error) {
 	first := c.nextInterpolation(a.valueStart, a.valueEnd)
 	checkText := func(from, to int) error {
-		if less := strings.IndexByte(c.src[from:to], '<'); less >= 0 && t.inNoscript {
+		less := -1
+		if t.inNoscript {
+			less = strings.IndexByte(c.src[from:to], '<')
+		}
+		ref := -1
+		if checkRefs {
+			ref = firstUnsupportedRef(c.src, from, to)
+		}
+		if less >= 0 && (ref < 0 || from+less < ref) {
 			return c.lessInNoscript(from + less)
+		}
+		if ref >= 0 {
+			return c.fail(ref, SyntaxError, "this character reference isn't supported here")
 		}
 		return nil
 	}
