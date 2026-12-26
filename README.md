@@ -3,7 +3,7 @@
 **HTML templates that give the same output in every language.**
 
 ztml is a server-side template language. Templates are plain `.html` files, data is
-your own variables, and a [spec](SPEC.md) with [1,210 tests](tests) defines every result. Switch
+your own variables, and a [spec](SPEC.md) with [1,211 tests](tests) defines every result. Switch
 backends and keep your views.
 
 ```html
@@ -324,8 +324,8 @@ The exact rules are in [SPEC.md §9](SPEC.md#9-plugins).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.4.0-draft | 1,210 of 1,210 |
-| [PHP](php) | 0.4.0-draft | 1,210 of 1,210 |
+| [Go](go) | 0.4.0-draft | 1,211 of 1,211 |
+| [PHP](php) | 0.4.0-draft | 1,211 of 1,211 |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 

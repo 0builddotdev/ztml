@@ -253,15 +253,18 @@ func runBoxPlugin(tag string, attrs *Map) *Map {
 }
 
 func runMarkPlugin(tag string, attrs *Map) *Map {
+	markVal, hasMark := attrs.Get("data-mark")
 	out := NewMap()
 	for _, k := range attrs.Keys() {
+		if k == "data-box" && hasMark && markVal == "-" {
+			continue
+		}
 		if k == "data-box" || k == "data-seen" {
 			v, _ := attrs.Get(k)
 			out.Set(k, v)
 		}
 	}
-	markVal, hasMark := attrs.Get("data-mark")
-	if !hasMark {
+	if !hasMark || markVal == "-" {
 		return out
 	}
 	if s, ok := markVal.(string); ok && s != "" {

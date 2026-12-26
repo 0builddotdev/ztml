@@ -148,7 +148,9 @@ function testPlugin(string $name): Plugin
                 }
                 if (array_key_exists('data-mark', $attrs)) {
                     $m = $attrs['data-mark'];
-                    if (is_string($m) && $m !== '') {
+                    if ($m === '-') {
+                        unset($out['data-box']);
+                    } elseif (is_string($m) && $m !== '') {
                         $out['data-box'] = $m;
                         $out['data-seen'] = $tag;
                     } elseif ($m === true) {

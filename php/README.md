@@ -2,7 +2,7 @@
 
 A PHP engine for the [ztml](https://github.com/0builddotdev/ztml) template language, written from
 [SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.4.0-draft**
-(`Ztml\Ztml::SPEC_VERSION`) and passes all 1210
+(`Ztml\Ztml::SPEC_VERSION`) and passes all 1211
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -163,7 +163,7 @@ Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 $plugin = new Ztml\Plugin(
     on: ['data-u', 'cls', 'stl'],
     run: U\U::tag(...),
-    version: U\U::VERSION,
+    version: U\U::VERSION . '+0build.' . U\U::OBUILD_VERSION,
     with: ['class', 'style'],
 );
 $views = new Ztml\Views('/app/views', '/app/writable/ztml', ['user' => $user], plugins: [$plugin]);

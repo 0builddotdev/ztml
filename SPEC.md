@@ -1938,6 +1938,7 @@ Behavior:
 
 1. Start with an output map containing existing `data-box` and `data-seen` from
    `attrs` (if present), in input order. `data-mark` is always omitted.
-2. If `data-mark` is a non-empty `string`: set `data-box` to that string and
+2. If `data-mark === "-"`: remove `data-box` from the output map (if present).
+3. Else if `data-mark` is a non-empty `string`: set `data-box` to that string and
    `data-seen` to `tag`.
-3. If `data-mark === true`: set `data-seen` to `true`.
+4. Else if `data-mark === true`: set `data-seen` to `true`.

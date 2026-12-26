@@ -1,8 +1,8 @@
 # PHP engine status
 
-**Complete for spec 0.3.0.** Every
-conformance case passes: **1135 passed, 0 failed (1135 cases)** — no case is
-skipped. Beyond the suite: engine tests **258 passed, 0 failed**, review
+**Complete for spec 0.4.0-draft.** Every
+conformance case passes: **1211 passed, 0 failed (1211 cases)** — no case is
+skipped. Beyond the suite: engine tests **294 passed, 0 failed**, review
 regression tests **154 passed, 0 failed**. No known bugs are open. The older
 record below is kept as history.
 
@@ -10,7 +10,7 @@ record below is kept as history.
 
 At the user's request. No rule or result changed.
 
-- `composer.json` makes `php/` the package `0builddotdev/ztml`. The class `Ztml` moved to `src/`;
+- `composer.json` (now in the repository root) packages `0builddotdev/ztml` with PSR-4 autoloading from `php/src/`. The class `Ztml` moved to `src/`;
   `ztml.php` is only the autoloader for use without Composer.
 - `Views` renders a folder of templates. `Cache` stores each compiled file as PHP code,
   named by a hash of its text, the `$app` keys and the engine's files. The checks between
