@@ -1,6 +1,6 @@
 # PHP engine status
 
-**Complete for spec 0.5.0-draft.** Every
+**Complete for spec 0.5.0.** Every
 conformance case passes: **1244 passed, 0 failed (1244 cases)** — no case is
 skipped. Beyond the suite: engine tests **325 passed, 0 failed**, review
 regression tests **154 passed, 0 failed**. No known bugs are open. The older

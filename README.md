@@ -362,8 +362,8 @@ The exact rules are in [SPEC.md §9](SPEC.md#9-plugins).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.5.0-draft | 1,244 of 1,244 |
-| [PHP](php) | 0.5.0-draft | 1,244 of 1,244 |
+| [Go](go) | 0.5.0 | 1,244 of 1,244 |
+| [PHP](php) | 0.5.0 | 1,244 of 1,244 |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 
