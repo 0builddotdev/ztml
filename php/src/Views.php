@@ -22,6 +22,7 @@ final class Views
      * @param array<string, mixed> $app the values of $app (§4.7), for every template
      * @param string $mode "strict" or "lax"
      * @param list<Plugin> $plugins start-tag attribute plugins (§9)
+     * @param array<string, callable> $filters host filter callables keyed by "url", "asset" or "t" (§10)
      */
     public function __construct(
         private readonly string $folder,
@@ -29,28 +30,30 @@ final class Views
         private readonly array $app = [],
         private readonly string $mode = 'strict',
         private readonly array $plugins = [],
+        private readonly array $filters = [],
     ) {
         if (!is_dir($folder)) {
             throw new \InvalidArgumentException('the ztml views folder does not exist: ' . $folder);
         }
+        Filters::validateViewsFilters($filters);
         $this->cache = $cacheFolder === null ? null : new Cache($cacheFolder);
     }
 
     /** Render a template, or only one fragment or snippet of it (§5.6). */
     public function render(string $path, mixed $data = [], ?string $block = null): string
     {
-        return Ztml::render($this->compile($path), $data, $this->mode, $this->app, $block);
+        return Ztml::render($this->compile($path), $data, $this->mode, $this->app, $block, $this->filters);
     }
 
     /** Like render(), and also returns the stacks that weren't output (§5.7). */
     public function renderResult(string $path, mixed $data = [], ?string $block = null): RenderResult
     {
-        return Ztml::renderResult($this->compile($path), $data, $this->mode, $this->app, $block);
+        return Ztml::renderResult($this->compile($path), $data, $this->mode, $this->app, $block, $this->filters);
     }
 
     private function compile(string $path): CompiledTemplate
     {
-        return Ztml::compileFile($path, $this->load(...), array_keys($this->app), $this->cache, $this->plugins);
+        return Ztml::compileFile($path, $this->load(...), array_keys($this->app), $this->cache, $this->plugins, array_keys($this->filters));
     }
 
     /** The engine only asks for valid paths (§5.6), which can't leave the folder. */

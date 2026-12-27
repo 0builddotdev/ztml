@@ -255,11 +255,12 @@ func compare[T float64 | string](op string, a, b T) bool {
 }
 
 type filterExpr struct {
-	name   string
-	offset int // where the filter name is
-	input  expr
-	filter filter
-	args   []expr
+	name       string
+	offset     int // where the filter name is
+	input      expr
+	filter     filter
+	hostFilter bool
+	args       []expr
 }
 
 func (e *filterExpr) eval(r *renderer) (any, error) {
@@ -270,6 +271,12 @@ func (e *filterExpr) eval(r *renderer) (any, error) {
 	args, err := evalAll(r, e.args)
 	if err != nil {
 		return nil, err
+	}
+	if e.hostFilter {
+		if input == nil {
+			return nil, nil
+		}
+		return r.evalHostFilter(e.name, e.offset, input, args)
 	}
 	if input == nil && !e.filter.takesNil {
 		return nil, nil

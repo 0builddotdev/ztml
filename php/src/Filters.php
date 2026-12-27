@@ -25,15 +25,138 @@ final class Filters
         'url_encode' => [0, 0], 'where' => [1, 2],
     ];
 
-    public static function exists(string $name): bool
+    /** Host filters (§10): name => [minArgs, maxArgs] */
+    public const HOST_ARITY = [
+        'url' => [0, 0],
+        'asset' => [0, 0],
+        't' => [0, 1],
+    ];
+
+    /**
+     * Validate, deduplicate and sort enabled host filter names (§10.1).
+     *
+     * @return list<string>
+     */
+    public static function normalizeHostFilterNames(array $filters): array
     {
-        return isset(self::ARITY[$name]);
+        $set = [];
+        foreach ($filters as $i => $name) {
+            if (!is_string($name) || !isset(self::HOST_ARITY[$name])) {
+                throw new \InvalidArgumentException('unknown host filter at index ' . $i . ' (allowed: url, asset, t)');
+            }
+            $set[$name] = true;
+        }
+        $names = array_keys($set);
+        sort($names, SORT_STRING);
+        return $names;
     }
 
-    public static function accepts(string $name, int $argc): bool
+    /**
+     * Validate the name => callable map passed to Views::__construct (§10).
+     *
+     * @return array<string, callable>
+     */
+    public static function validateViewsFilters(array $filters): array
     {
-        [$min, $max] = self::ARITY[$name];
-        return $argc >= $min && $argc <= $max;
+        foreach ($filters as $name => $fn) {
+            if (!is_string($name) || !isset(self::HOST_ARITY[$name])) {
+                throw new \InvalidArgumentException('unknown host filter: ' . (is_string($name) ? $name : get_debug_type($name)));
+            }
+            if (!is_callable($fn)) {
+                throw new \InvalidArgumentException('host filter "' . $name . '" must be callable, got ' . get_debug_type($fn));
+            }
+        }
+        return $filters;
+    }
+
+    /**
+     * Resolve per-render host filter callables against the compiled filter names
+     * (§10.2). Missing callables for enabled filters fail upfront; valid extra
+     * callables for non-enabled filters are ignored.
+     *
+     * @param list<string> $enabledFilters
+     * @return array<string, callable>
+     */
+    public static function resolveHostCallables(array $enabledFilters, array $provided): array
+    {
+        foreach ($provided as $name => $fn) {
+            if (!is_string($name) || !isset(self::HOST_ARITY[$name])) {
+                throw new \InvalidArgumentException('unknown host filter: ' . (is_string($name) ? $name : get_debug_type($name)));
+            }
+            if ($fn !== null && !is_callable($fn)) {
+                throw new \InvalidArgumentException('host filter "' . $name . '" must be callable, got ' . get_debug_type($fn));
+            }
+        }
+        $active = [];
+        foreach ($enabledFilters as $name) {
+            if (!array_key_exists($name, $provided) || !is_callable($provided[$name])) {
+                throw new \InvalidArgumentException('host filter "' . $name . '" is enabled but no callable was supplied for this render');
+            }
+            $active[$name] = $provided[$name];
+        }
+        return $active;
+    }
+
+    /**
+     * Apply a host filter (§10.3, §10.4). Arguments are already evaluated left
+     * to right by the pipe.
+     *
+     * @param list<mixed> $args
+     */
+    public static function applyHost(string $name, mixed $input, array $args, callable $fn, int $off, Source $src): mixed
+    {
+        if ($input === null) {
+            return null;
+        }
+        if (!is_string($input)) {
+            throw $src->error('type-error', $off, $name . ' needs a string');
+        }
+        $params = null;
+        if ($name === 't') {
+            $params = [];
+            if (array_key_exists(0, $args)) {
+                $map = $args[0];
+                if (!$map instanceof ZtmlMap) {
+                    throw $src->error('type-error', $off, 't expects a map of scalar values');
+                }
+                foreach ($map->entries() as [$k, $v]) {
+                    if ($v instanceof ZtmlList || $v instanceof ZtmlMap) {
+                        throw $src->error('type-error', $off, 't parameter values must be scalar');
+                    }
+                    $params[$k] = $v;
+                }
+            }
+        }
+        try {
+            $result = $name === 't' ? $fn($input, $params) : $fn($input);
+        } catch (\Exception $e) {
+            throw $src->error('value-error', $off, $e->getMessage(), $e);
+        }
+        if (!is_string($result)) {
+            throw new \LogicException('host filter "' . $name . '" must return a string, got ' . get_debug_type($result));
+        }
+        if (!Utf8::isValid($result)) {
+            throw new \LogicException('host filter "' . $name . '" returned invalid UTF-8');
+        }
+        return $result;
+    }
+
+    public static function exists(string $name, array $hostFilters = []): bool
+    {
+        return isset(self::ARITY[$name]) || (isset(self::HOST_ARITY[$name]) && in_array($name, $hostFilters, true));
+    }
+
+    public static function accepts(string $name, int $argc, array $hostFilters = []): bool
+    {
+        if (isset(self::ARITY[$name])) {
+            [$min, $max] = self::ARITY[$name];
+            return $argc >= $min && $argc <= $max;
+        }
+        if (isset(self::HOST_ARITY[$name]) && in_array($name, $hostFilters, true)) {
+            [$min, $max] = self::HOST_ARITY[$name];
+            return $argc >= $min && $argc <= $max;
+        }
+        return false;
     }
 
     /** The six ASCII whitespace characters (§5.5), no others. */

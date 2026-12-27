@@ -33,6 +33,7 @@ func runCase(t *testing.T, dir string) {
 	var meta struct {
 		Mode, Block string
 		Plugins     []string
+		Filters     []string
 	}
 	if err := json.Unmarshal(read(t, dir, "meta.json"), &meta); err != nil {
 		t.Fatal(err)
@@ -49,7 +50,7 @@ func runCase(t *testing.T, dir string) {
 
 	// An error is compared in the same form as expected-error.txt.
 	expectedFile := "expected.html"
-	result, err := renderCase(t, dir, meta.Block, meta.Plugins, data, mode)
+	result, err := renderCase(t, dir, meta.Block, meta.Plugins, meta.Filters, data, mode)
 	got := result.HTML
 	if e := (*Error)(nil); errors.As(err, &e) {
 		expectedFile = "expected-error.txt"
@@ -85,8 +86,8 @@ func runCase(t *testing.T, dir string) {
 	}
 }
 
-func renderCase(t *testing.T, dir, block string, pluginNames []string, data *Map, mode Mode) (Result, error) {
-	options := Options{Files: os.DirFS(dir)}
+func renderCase(t *testing.T, dir, block string, pluginNames, filterNames []string, data *Map, mode Mode) (Result, error) {
+	options := Options{Files: os.DirFS(dir), Filters: filterNames}
 	for _, name := range pluginNames {
 		p, ok := testPlugin(name)
 		if !ok {
@@ -105,10 +106,75 @@ func renderCase(t *testing.T, dir, block string, pluginNames []string, data *Map
 	if err != nil {
 		return Result{}, err
 	}
+	if len(filterNames) > 0 {
+		return tmpl.RenderWith(data, RenderOptions{
+			App:   app,
+			Mode:  mode,
+			Block: block,
+			Funcs: testHostFuncs(),
+		})
+	}
 	if block != "" {
 		return tmpl.RenderBlock(block, data, app, mode)
 	}
 	return tmpl.Render(data, app, mode)
+}
+
+// testHostFuncs returns the conformance test host filters defined in SPEC §10.5.
+func testHostFuncs() Funcs {
+	return Funcs{
+		URL: func(path string) (string, error) {
+			if path == "!error" {
+				return "", errors.New("url failed")
+			}
+			if strings.HasPrefix(path, "/") {
+				return "https://example.test" + path, nil
+			}
+			if strings.Contains(path, ":") {
+				return path, nil
+			}
+			return "https://example.test/" + path, nil
+		},
+		Asset: func(path string) (string, error) {
+			if path == "!error" {
+				return "", errors.New("asset failed")
+			}
+			if strings.HasPrefix(path, "/") {
+				return "/static" + path + "?v=1", nil
+			}
+			return "/static/" + path + "?v=1", nil
+		},
+		T: func(text string, params *Map) (string, error) {
+			if text == "!error" {
+				return "", errors.New("t failed")
+			}
+			var out strings.Builder
+			for i := 0; i < len(text); {
+				if text[i] == ':' && i+1 < len(text) && isLetter(text[i+1]) {
+					j := i + 2
+					for j < len(text) && (isLetter(text[j]) || isDigit(text[j])) {
+						j++
+					}
+					name := text[i+1 : j]
+					if params != nil {
+						if v, ok := params.Get(name); ok {
+							if s, ok := toText(v); ok {
+								out.WriteString(s)
+								i = j
+								continue
+							}
+						}
+					}
+					out.WriteString(text[i:j])
+					i = j
+					continue
+				}
+				out.WriteByte(text[i])
+				i++
+			}
+			return out.String(), nil
+		},
+	}
 }
 
 // testPlugin returns the conformance test plugins defined in SPEC §9.6.

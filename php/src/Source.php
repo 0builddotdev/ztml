@@ -66,9 +66,9 @@ final class Source
         return [$lo, $this->lineStarts[$lo]];
     }
 
-    public function error(string $code, int $offset, string $message = ''): ZtmlError
+    public function error(string $code, int $offset, string $message = '', ?\Throwable $previous = null): ZtmlError
     {
         [$line, $col] = $this->position($offset);
-        return new ZtmlError($code, $line, $col, $message, $this->path);
+        return new ZtmlError($code, $line, $col, $message, $this->path, $previous);
     }
 }

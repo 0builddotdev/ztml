@@ -24,7 +24,7 @@ final class Directives
      *
      * @return array{dirs: list<array>, errors: list<array>}
      */
-    public static function parse(array $attrs, string $lname, bool $selfCloseEffective, array $decls, Source $src, array $appKeys = []): array
+    public static function parse(array $attrs, string $lname, bool $selfCloseEffective, array $decls, Source $src, array $appKeys = [], array $hostFilters = []): array
     {
         $errors = [];
         $raw = [];
@@ -223,7 +223,7 @@ final class Directives
             $attr = $d['attr'];
             if ($attr['hasEquals'] && $attr['quote'] !== '') {
                 [$chars, $offs, $decErrs, $brace] = self::decodeValue($src->text, $attr['valueStart'], $attr['valueEnd']);
-                $forClause = ForClause::parse($chars, $offs, $attr['valueEnd'], $decls, $decErrs[0]['offset'] ?? -1, $appKeys);
+                $forClause = ForClause::parse($chars, $offs, $attr['valueEnd'], $decls, $decErrs[0]['offset'] ?? -1, $appKeys, $hostFilters);
                 // Declared once "<identifier> in" has been parsed, even when
                 // the collection expression then fails (§5.2 Scope).
                 if ($forClause['var'] !== null && $forClause['inSeen']) {
@@ -260,8 +260,8 @@ final class Directives
                 // Fragment input values see the outer scope; snippet defaults see
                 // only the earlier snippet inputs (Blocks/Expr handle the override).
                 $parsed = $d['kind'] === 'fragment'
-                    ? Blocks::parseFragment($chars, $offs, $attr['valueEnd'], $outerDecls, $decodeErr, $appKeys)
-                    : Blocks::parseSnippet($chars, $offs, $attr['valueEnd'], $outerDecls, $decodeErr, $appKeys);
+                    ? Blocks::parseFragment($chars, $offs, $attr['valueEnd'], $outerDecls, $decodeErr, $appKeys, $hostFilters)
+                    : Blocks::parseSnippet($chars, $offs, $attr['valueEnd'], $outerDecls, $decodeErr, $appKeys, $hostFilters);
                 foreach ($parsed['errors'] as $e) {
                     $blockErrors[] = $e;
                 }
@@ -298,7 +298,7 @@ final class Directives
                 if ($braceOff !== null) {
                     $fillErrors[] = self::err('invalid-interpolation', $braceOff, '{{ }} in a directive value');
                 }
-                $parsed = Blocks::parseFill($chars, $offs, $attr['valueEnd'], $outerDecls, $decErrs[0]['offset'] ?? -1, $appKeys);
+                $parsed = Blocks::parseFill($chars, $offs, $attr['valueEnd'], $outerDecls, $decErrs[0]['offset'] ?? -1, $appKeys, $hostFilters);
                 foreach ($parsed['errors'] as $e) {
                     $fillErrors[] = $e;
                 }
@@ -390,7 +390,7 @@ final class Directives
             // The expression is always parsed so an earlier error inside it
             // (e.g. an unclosed string) is still reported (§3 earliest wins).
             if ($kind === 'for') {
-                $clause = $forClause ?? ForClause::parse($chars, $offs, $ve, $decls, $decodeErrors[0]['offset'] ?? -1, $appKeys);
+                $clause = $forClause ?? ForClause::parse($chars, $offs, $ve, $decls, $decodeErrors[0]['offset'] ?? -1, $appKeys, $hostFilters);
                 foreach ($clause['errors'] as $e) {
                     $errors[] = $e;
                 }
@@ -402,7 +402,7 @@ final class Directives
             // element's attribute scope (block isolation / fill inputs / outer).
             $scope = in_array($kind, ['if', 'unless', 'elsif'], true) ? $outerDecls : $attrDecls;
             if ($kind === 'render') {
-                $r = Blocks::parseRender($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
+                $r = Blocks::parseRender($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys, $hostFilters);
                 foreach ($r['errors'] as $e) {
                     $errors[] = $e;
                 }
@@ -412,7 +412,7 @@ final class Directives
                 continue;
             }
             if ($kind === 'slot') {
-                $r = Blocks::parseSlot($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
+                $r = Blocks::parseSlot($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys, $hostFilters);
                 foreach ($r['errors'] as $e) {
                     $errors[] = $e;
                 }
@@ -457,7 +457,7 @@ final class Directives
                     'keyNameOff' => $r['nameOff']];
                 continue;
             }
-            $expr = new Expr($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys);
+            $expr = new Expr($chars, $offs, $ve, $scope, $decodeErrors[0]['offset'] ?? -1, $appKeys, $hostFilters);
             $r = $expr->parse();
             foreach ($r['errors'] as $e) {
                 $errors[] = $e;

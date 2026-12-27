@@ -17,6 +17,9 @@ type Options struct {
 	AppKeys []string
 	// Plugins are the start-tag attribute plugins (SPEC §9), run in order.
 	Plugins []Plugin
+	// Filters lists the host filters enabled at compile time (SPEC §10).
+	// Allowed names are "url", "asset" and "t".
+	Filters []string
 }
 
 // file is one compiled template file.
@@ -84,12 +87,16 @@ func (o Options) compile(path, src string) (*Template, error) {
 	if err != nil {
 		return nil, err
 	}
+	hostFilters, err := prepareHostFilters(o.Filters)
+	if err != nil {
+		return nil, err
+	}
 	appKeys := map[string]bool{}
 	for _, key := range o.AppKeys {
 		appKeys[key] = true
 	}
 
-	entry, err := compileFile(path, src, appKeys, plugins, pluginOn)
+	entry, err := compileFile(path, src, appKeys, plugins, pluginOn, hostFilters)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +113,7 @@ func (o Options) compile(path, src string) (*Template, error) {
 					files[c.path] = nil // link reports it
 					continue
 				}
-				f, err := compileFile(c.path, src, appKeys, plugins, pluginOn)
+				f, err := compileFile(c.path, src, appKeys, plugins, pluginOn, hostFilters)
 				if err != nil {
 					return nil, err
 				}
@@ -123,13 +130,13 @@ func (o Options) compile(path, src string) (*Template, error) {
 			return nil, err
 		}
 	}
-	return &Template{entry: entry, plugins: plugins}, nil
+	return &Template{entry: entry, plugins: plugins, hostFilters: hostFilters}, nil
 }
 
 // compileFile compiles one file without looking at any other. It first splits
 // the source into tokens, and then compiles them from left to right until the
 // first error.
-func compileFile(path, src string, appKeys map[string]bool, plugins []compiledPlugin, pluginOn map[string]bool) (*file, error) {
+func compileFile(path, src string, appKeys map[string]bool, plugins []compiledPlugin, pluginOn map[string]bool, hostFilters map[string]bool) (*file, error) {
 	src = strings.TrimPrefix(src, "\ufeff") // some editors write a byte order mark (SPEC §6)
 	if valid := validUTF8(src); valid < len(src) {
 		err := errorAt(src, valid, SyntaxError, "this file isn't valid UTF-8")
@@ -138,7 +145,7 @@ func compileFile(path, src string, appKeys map[string]bool, plugins []compiledPl
 	}
 	f := &file{path: path, src: src, blocks: map[string]*block{}, openEnd: -1}
 	f.body = &block{file: f}
-	c := &compiler{src: src, file: f, owner: f.body, appKeys: appKeys, plugins: plugins, pluginOn: pluginOn}
+	c := &compiler{src: src, file: f, owner: f.body, appKeys: appKeys, plugins: plugins, pluginOn: pluginOn, hostFilters: hostFilters}
 	scanErr := (&scanner{compiler: c, openNames: map[string]int{}}).scan()
 	err := c.block(0, len(c.tokens))
 	if err == nil {

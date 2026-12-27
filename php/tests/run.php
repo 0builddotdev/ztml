@@ -165,6 +165,75 @@ function testPlugin(string $name): Plugin
     throw new RuntimeException('unknown test plugin: ' . $name);
 }
 
+/** Conformance test host filters (SPEC §10.5). */
+function testHostFilters(): array
+{
+    return [
+        'url' => static function (string $path): string {
+            if ($path === '!error') {
+                throw new RuntimeException('url failed');
+            }
+            if (str_starts_with($path, '/')) {
+                return 'https://example.test' . $path;
+            }
+            if (str_contains($path, ':')) {
+                return $path;
+            }
+            return 'https://example.test/' . $path;
+        },
+        'asset' => static function (string $path): string {
+            if ($path === '!error') {
+                throw new RuntimeException('asset failed');
+            }
+            if (str_starts_with($path, '/')) {
+                return '/static' . $path . '?v=1';
+            }
+            return '/static/' . $path . '?v=1';
+        },
+        't' => static function (string $text, array $params): string {
+            if ($text === '!error') {
+                throw new RuntimeException('t failed');
+            }
+            $out = '';
+            $len = strlen($text);
+            for ($i = 0; $i < $len;) {
+                $next = $i + 1 < $len ? $text[$i + 1] : '';
+                if ($text[$i] === ':' && $next !== '' && (($next >= 'A' && $next <= 'Z') || ($next >= 'a' && $next <= 'z') || $next === '_')) {
+                    $j = $i + 2;
+                    while ($j < $len) {
+                        $ch = $text[$j];
+                        if (!(($ch >= 'A' && $ch <= 'Z') || ($ch >= 'a' && $ch <= 'z') || ($ch >= '0' && $ch <= '9') || $ch === '_')) {
+                            break;
+                        }
+                        $j++;
+                    }
+                    $name = substr($text, $i + 1, $j - $i - 1);
+                    if (array_key_exists($name, $params)) {
+                        $v = $params[$name];
+                        if ($v === null) {
+                            $out .= '';
+                        } elseif (is_bool($v)) {
+                            $out .= $v ? 'true' : 'false';
+                        } elseif (is_float($v) || is_int($v)) {
+                            $out .= Number::toString((float) $v);
+                        } else {
+                            $out .= (string) $v;
+                        }
+                        $i = $j;
+                        continue;
+                    }
+                    $out .= substr($text, $i, $j - $i);
+                    $i = $j;
+                    continue;
+                }
+                $out .= $text[$i];
+                $i++;
+            }
+            return $out;
+        },
+    ];
+}
+
 // PHP warnings and notices are engine bugs: turn them into exceptions so the
 // case fails loudly instead of hiding behind a warning (review E7).
 set_error_handler(function (int $severity, string $message, string $file, int $line): bool {
@@ -260,9 +329,11 @@ foreach ($groups as $group) {
             foreach ($meta['plugins'] ?? [] as $pname) {
                 $plugins[] = testPlugin($pname);
             }
-            $compiled = Ztml::compileFile('template', $loader, $appKeys, null, $plugins);
+            $filterNames = $meta['filters'] ?? [];
+            $compiled = Ztml::compileFile('template', $loader, $appKeys, null, $plugins, $filterNames);
             $block = $meta['block'] ?? null;
-            $result = Ztml::renderResult($compiled, $data, $mode, $app, $block);
+            $renderFilters = $filterNames !== [] ? testHostFilters() : [];
+            $result = Ztml::renderResult($compiled, $data, $mode, $app, $block, $renderFilters);
             $got = $result->output;
             $gotStacks = $result->stacks;
         } catch (ZtmlError $e) {

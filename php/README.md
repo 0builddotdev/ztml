@@ -1,8 +1,8 @@
 # ztml for PHP
 
 A PHP engine for the [ztml](https://github.com/0builddotdev/ztml) template language, written from
-[SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.4.0**
-(`Ztml\Ztml::SPEC_VERSION`) and passes all 1211
+[SPEC.md](https://github.com/0builddotdev/ztml/blob/main/SPEC.md) alone. It implements **ztml spec 0.5.0-draft**
+(`Ztml\Ztml::SPEC_VERSION`) and passes all 1244
 conformance cases.
 
 - PHP 8.5, `declare(strict_types=1)`.
@@ -86,7 +86,8 @@ templates again. With a cache folder, each compiled file is stored as PHP code, 
 OPcache keeps in memory. For a template of 17 KB, that is 0.3 ms instead of 11 ms.
 
 - **You never have to clear it.** The name of a stored file is a hash of the template's
-  text, the `$app` keys, each plugin's `on`/`with`/`version` (§9.1) and the engine. Whatever
+  text, the `$app` keys, each plugin's `on`/`with`/`version` (§9.1), the enabled
+  host filter names (deduplicated and sorted, §10.1) and the engine. Whatever
   changes, the old file isn't used again.
 - Old files stay in the folder. Delete the folder whenever you like, for example when you
   deploy.
@@ -152,7 +153,7 @@ echo $result->output;                          // the output bytes
 $result->stacks;                               // ZtmlMap name => content, in order
 // (CompiledTemplate::renderResult is the already-bound-data equivalent.)
 
-Ztml::SPEC_VERSION;                   // "0.4.0"
+Ztml::SPEC_VERSION;                   // "0.5.0-draft"
 Ztml::SPEC_COMMIT;                    // "bb973ab" (the last commit that changed the spec or suite)
 Ztml::decodeJson($jsonString);        // the ztml JSON decoder (§4.1)
 
@@ -298,11 +299,51 @@ The conformance suite does not cover host binding; `php/tests/engine` tests it.
 - **End tags (§5.2, §5.7).** A mistake in the end tag after `data-zt-html` or
   `data-zt-stack` is reported at the mistake.
 
-## Custom filters
+## Links, assets and translations (§10)
 
-Core ztml does not define `asset`, `route` or `t` (§5.5); calling them without
-host registration raises `unknown-filter`. Templates using custom filters are
-not portable. (Host filter registration is not implemented yet.)
+Core ztml provides three host-supplied filters: `url`, `asset` and `t`. Build
+dynamic paths with `join: '/'` and `url_encode` before `| url`:
+
+```html
+<link rel="stylesheet" href="{{ '/app.css' | asset }}">
+<a href="{{ ['/posts', (post.slug | url_encode)] | join: '/' | url }}">{{ 'Blog.read' | t }}</a>
+<p>{{ 'Blog.welcome' | t: { name: user.name } }}</p>
+```
+
+Keys and placeholder style (`:name` or `{name}`) come from the app's `t` function,
+not from ztml.
+
+With `Ztml\Views`, pass `filters` last (after `plugins`):
+
+```php
+$views = new Ztml\Views('/app/views', '/app/writable/ztml', ['user' => $user], filters: [
+    // site_url($path) would decode %2F and %26 in the path.
+    'url' => static fn(string $path): string => rtrim(site_url(), '/') . $path,
+    'asset' => static fn(string $path): string => base_url($path),
+    't' => static fn(string $text, array $params): string => lang($text, $params),
+]);
+```
+
+```php
+// app/Language/en/Blog.php
+return [
+    'read' => 'Read',
+    'welcome' => 'Welcome back, {name}!',
+];
+```
+
+With the lower-level API, enable filter names when compiling and pass callables
+on each render (functions are never retained or constant-folded; missing ones
+fail before rendering starts, and extra ones for unenabled filters are ignored):
+
+```php
+$t = Ztml::compile($templateString, filters: ['url', 'asset', 't']);
+echo Ztml::render($t, $hostData, filters: ['url' => $urlFn, 'asset' => $assetFn, 't' => $tFn]);
+```
+
+A thrown `\Exception` becomes a `ZtmlError` with code `value-error` preserving
+the original via `$e->getPrevious()`; PHP `\Error`s are never caught. Other
+custom filters (such as `route`) are not supported and raise `unknown-filter`.
 
 ## Running the conformance suite
 

@@ -1,0 +1,7 @@
+<!-- @props user -->
+<!-- @layout 'base', title: ('Home' | t) -->
+<span data-zt-snippet="greet, who">{{ 'Hi :who' | t: { who: who } }}</span>
+<p data-zt-fragment="badge, name: 'Badge'">{{ name | t }}</p>
+<template data-zt-render="greet, who: user"></template>
+<template data-zt-render="'card', href: '/about', label: 'About'"></template>
+<template data-zt-fill="foot">{{ '/foot' | url }}</template>

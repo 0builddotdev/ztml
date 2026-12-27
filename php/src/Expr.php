@@ -35,6 +35,7 @@ final class Expr
      *     whose arguments contain that error does not report its name/arity note,
      *     so the earlier argument error is reported (§5.4; review H4).
      * @param list<string> $appKeys the registered keys of $app (§4.7).
+     * @param list<string> $hostFilters enabled host filter names (§10).
      */
     public function __construct(
         private readonly array $chars,
@@ -43,6 +44,7 @@ final class Expr
         private readonly array $decls,
         private readonly int $decodeErrorOff = -1,
         private readonly array $appKeys = [],
+        private readonly array $hostFilters = [],
     ) {
         $this->tokens = $this->lex();
     }
@@ -644,9 +646,9 @@ final class Expr
             $argDecodeError = $argStartOff >= 0
                 && $this->decodeErrorOff >= $argStartOff && $this->decodeErrorOff < $argEndOff;
             if (!$argDecodeError) {
-                if (!Filters::exists($name)) {
+                if (!Filters::exists($name, $this->hostFilters)) {
                     $this->note('unknown-filter', $nameOff, 'unknown filter: ' . $name);
-                } elseif (!Filters::accepts($name, count($args))) {
+                } elseif (!Filters::accepts($name, count($args), $this->hostFilters)) {
                     $this->note('wrong-arity', $nameOff, 'wrong number of arguments for ' . $name);
                 }
             }

@@ -20,7 +20,7 @@ final class ZtmlError extends \RuntimeException
     /** The path of the file the error is in (§3, §5.6); "template" for the entry. */
     public readonly string $errorPath;
 
-    public function __construct(string $errorCode, int $line, int $column, string $message = '', string $path = 'template')
+    public function __construct(string $errorCode, int $line, int $column, string $message = '', string $path = 'template', ?\Throwable $previous = null)
     {
         $this->errorCode = $errorCode;
         $this->errorLine = $line;
@@ -28,7 +28,7 @@ final class ZtmlError extends \RuntimeException
         $this->errorPath = $path;
         $detail = $message !== '' ? $message : $errorCode;
         $file = $path !== 'template' ? " in $path" : '';
-        parent::__construct(sprintf('%s%s at %d:%d: %s', $errorCode, $file, $line, $column, $detail));
+        parent::__construct(sprintf('%s%s at %d:%d: %s', $errorCode, $file, $line, $column, $detail), 0, $previous);
     }
 
     /** The conformance form: "code line:column". */

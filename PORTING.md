@@ -84,7 +84,7 @@ Each case is a folder, `tests/<group>/<case>/`:
 | `data.json` | The data. Always a JSON object. |
 | `app.json` | Optional. The values of `$app`. Its keys are the registered ones. |
 | Other `.html` files | Files that the template renders. `ui/table.html` has the path `ui/table`. |
-| `meta.json` | `mode` is `"strict"` or `"lax"`. If there is a `block`, render that fragment or snippet instead of the whole template. Optional `plugins` lists conformance test plugin names (§9.6) in registration order. |
+| `meta.json` | `mode` is `"strict"` or `"lax"`. If there is a `block`, render that fragment or snippet instead of the whole template. Optional `plugins` lists conformance test plugin names (§9.6) in registration order. Optional `filters` lists enabled host filter names (§10.5) from `"url"`, `"asset"` and `"t"`. |
 | `expected.html` | The exact output, if the case succeeds |
 | `expected-stacks.json` | Optional, next to `expected.html`. What was pushed to stacks that aren't in the output (§5.7). |
 | `expected-error.txt` | The error as `code line:column`, if it fails. A path follows if the error is in another file: `code line:column ui/table`. |
@@ -135,6 +135,7 @@ These are places where a language's normal behavior differs from the spec.
 | Trimming | The built-in trim removes a different set of characters |
 | Dates | The library accepts more formats than the spec, converts time zones or uses the locale |
 | Regular expressions | `$` also matches before a final newline, or `\d` matches non-ASCII digits |
+| Placeholder replacement | Looping over keys with repeated replace-all re-scans substituted values and depends on key order; scan the template text once left to right (§10.5) |
 
 ### HTML and escaping
 
@@ -283,8 +284,8 @@ version it implements (§2):
 If any case fails, list it. Don't describe an engine as conformant while it skips
 cases.
 
-Custom filters are allowed, but templates that use them aren't portable. Say so
-in your documentation.
+The three host filters `url`, `asset` and `t` (§10) are the only host filters
+in ztml and are portable across engines.
 
 ## Checklist
 

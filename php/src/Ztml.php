@@ -21,7 +21,7 @@ namespace Ztml;
 final class Ztml
 {
     /** The one spec version this engine implements (§2). */
-    public const SPEC_VERSION = '0.4.0';
+    public const SPEC_VERSION = '0.5.0-draft';
 
     /** For a draft, the suite commit it implements (PORTING.md "Saying what you
      *  support"): drafts change without a new number, so name the commit. */
@@ -35,9 +35,9 @@ final class Ztml
      *  means it, so "template" goes to the loader like any other path (review
      *  M3). Use compileFile to give the entry a path. Without a loader, no
      *  other file can be read, so any file target is an unknown-block. */
-    public static function compile(string $template, array $appKeys = [], ?callable $loader = null, array $plugins = []): CompiledTemplate
+    public static function compile(string $template, array $appKeys = [], ?callable $loader = null, array $plugins = [], array $filters = []): CompiledTemplate
     {
-        return Compiler::compile(new Source($template), $appKeys, $loader, null, null, $plugins);
+        return Compiler::compile(new Source($template), $appKeys, $loader, null, null, $plugins, $filters);
     }
 
     /** Compile the file at $path, taken from the loader, as the entry (§5.6,
@@ -49,7 +49,7 @@ final class Ztml
      *  $app (§4.7). With $cache, a file that didn't change isn't compiled again.
      *  $plugins are start-tag attribute plugins (§9).
      *  Throws ZtmlError on any compile error (§3). */
-    public static function compileFile(string $path, callable $loader, array $appKeys = [], ?Cache $cache = null, array $plugins = []): CompiledTemplate
+    public static function compileFile(string $path, callable $loader, array $appKeys = [], ?Cache $cache = null, array $plugins = [], array $filters = []): CompiledTemplate
     {
         if (!Blocks::validFilePath($path)) {
             throw new \InvalidArgumentException('the entry path must be a valid file path (§5.6), got: ' . $path);
@@ -58,7 +58,7 @@ final class Ztml
         if ($text === null) {
             throw new \RuntimeException('the entry file does not exist: ' . $path);
         }
-        return Compiler::compile(new Source($text, $path), $appKeys, $loader, $path, $cache, $plugins);
+        return Compiler::compile(new Source($text, $path), $appKeys, $loader, $path, $cache, $plugins, $filters);
     }
 
     /**
@@ -70,10 +70,10 @@ final class Ztml
      * When $block is given, render only that fragment/snippet of the entry with
      * the data as its inputs (§5.6).
      */
-    public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = [], ?string $block = null): string
+    public static function render(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = [], ?string $block = null, array $filters = []): string
     {
         [$bound, $appBound] = self::bindInputs($data, $app);
-        return $template->render($bound, $mode, $appBound, $block);
+        return $template->render($bound, $mode, $appBound, $block, $filters);
     }
 
     /**
@@ -82,10 +82,10 @@ final class Ztml
      * stack that is not in the output (a host block render, or a misspelled
      * name); render() throws rather than drop those stacks silently.
      */
-    public static function renderResult(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = [], ?string $block = null): RenderResult
+    public static function renderResult(CompiledTemplate $template, mixed $data = [], string $mode = 'strict', mixed $app = [], ?string $block = null, array $filters = []): RenderResult
     {
         [$bound, $appBound] = self::bindInputs($data, $app);
-        return $template->renderResult($bound, $mode, $appBound, $block);
+        return $template->renderResult($bound, $mode, $appBound, $block, $filters);
     }
 
     /** Bind the render data and $app values to ztml maps (§4.2, §4.7). */

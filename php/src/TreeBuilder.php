@@ -62,6 +62,8 @@ final class TreeBuilder
         private readonly array $plugins = [],
         /** @var array<string, true> */
         private readonly array $pluginOnSet = [],
+        /** @var list<string> */
+        private readonly array $hostFilters = [],
     ) {
         $this->n = count($tokens);
         $this->s = $src->text;
@@ -88,7 +90,7 @@ final class TreeBuilder
             return;
         }
         [$chars, $offs] = $this->rawChars($props['contentStart'], $props['contentEnd']);
-        $expr = new Expr($chars, $offs, $props['contentEnd'], [], -1, $this->appKeys);
+        $expr = new Expr($chars, $offs, $props['contentEnd'], [], -1, $this->appKeys, $this->hostFilters);
         $r = $expr->parseProps();
         foreach ($r['errors'] as $e) {
             $this->errors[] = $e;
@@ -168,7 +170,7 @@ final class TreeBuilder
                 'attrName' => $interp['attrName']];
         }
         $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
-            $interp['decodeErrorOff'] ?? -1, $this->appKeys);
+            $interp['decodeErrorOff'] ?? -1, $this->appKeys, $this->hostFilters);
         $r = $expr->parse();
         foreach ($r['errors'] as $e) {
             $this->errors[] = $e;
@@ -182,7 +184,7 @@ final class TreeBuilder
     {
         foreach ($t['interps'] as &$interp) {
             $expr = new Expr($interp['chars'], $interp['offsets'], $interp['exprEnd'], $decls,
-                $interp['decodeErrorOff'] ?? -1, $this->appKeys);
+                $interp['decodeErrorOff'] ?? -1, $this->appKeys, $this->hostFilters);
             $r = $expr->parse();
             $syntaxError = false;
             foreach ($r['errors'] as $e) {
@@ -255,7 +257,7 @@ final class TreeBuilder
             }
         }
 
-        $dirsRes = Directives::parse($t['attrs'], $lname, $selfCloseEff, $baseDecls, $this->src, $this->appKeys);
+        $dirsRes = Directives::parse($t['attrs'], $lname, $selfCloseEff, $baseDecls, $this->src, $this->appKeys, $this->hostFilters);
         foreach ($dirsRes['errors'] as $e) {
             $this->errors[] = $e;
         }
@@ -1452,7 +1454,7 @@ final class TreeBuilder
             // @layout (§5.3): a string target and arguments seeing the names
             // declared before it. Everything after it is the layout's slot content.
             [$chars, $offs] = $this->rawChars($t['stmtContentStart'], $t['stmtContentEnd']);
-            $r = Blocks::parseLayout($chars, $offs, $t['stmtContentEnd'], $decls, -1, $this->appKeys);
+            $r = Blocks::parseLayout($chars, $offs, $t['stmtContentEnd'], $decls, -1, $this->appKeys, $this->hostFilters);
             foreach ($r['errors'] as $e) {
                 $this->errors[] = $e;
             }
@@ -1468,7 +1470,7 @@ final class TreeBuilder
         if ($t['stmt'] === 'assign') {
             [$chars, $offs] = $this->rawChars($t['stmtContentStart'], $t['stmtContentEnd']);
             // The expression does not see the name being assigned (§5.3).
-            $expr = new Expr($chars, $offs, $t['stmtContentEnd'], $decls, -1, $this->appKeys);
+            $expr = new Expr($chars, $offs, $t['stmtContentEnd'], $decls, -1, $this->appKeys, $this->hostFilters);
             $r = $expr->parseAssign();
             foreach ($r['errors'] as $e) {
                 $this->errors[] = $e;

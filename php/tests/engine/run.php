@@ -1272,6 +1272,209 @@ check(Ztml::render($et) === '<p class="a x" class="b"></p>', 'plugin keeps dupli
 
 $removeFolder($dir);
 
+// ---- Host filters (§10) ---------------------------------------------------
+
+$hfFns = [
+    'url' => static fn(string $p): string => 'https://example.test' . ($p === '' || $p[0] === '/' ? $p : '/' . $p),
+    'asset' => static fn(string $p): string => '/static' . ($p === '' || $p[0] === '/' ? $p : '/' . $p) . '?v=1',
+    't' => static fn(string $s, array $params): string => $s,
+];
+
+// Invalid filter names at compile time are host errors.
+foreach (['route', 'custom', '', 'URL', 123] as $bad) {
+    $threw = false;
+    try {
+        Ztml::compile('ok', filters: [$bad]);
+    } catch (\InvalidArgumentException) {
+        $threw = true;
+    }
+    check($threw, 'host filter invalid compile name rejected: ' . var_export($bad, true));
+}
+
+// Duplicate filter names at compile time are allowed and deduplicated.
+$hfDup = Ztml::compile("{{ '/a' | url }} {{ 'hi' | t }}", filters: ['t', 'url', 'url']);
+check(
+    Ztml::render($hfDup, filters: $hfFns) === 'https://example.test/a hi',
+    'host filter duplicate compile names allowed',
+);
+
+// Missing, null or non-callable render-time filter fails upfront even if unreachable.
+$hfUnreach = Ztml::compile("<p data-zt-if=\"false\">{{ '/a' | url }}</p>", filters: ['url', 't']);
+foreach ([
+    'none' => [],
+    'missing t' => ['url' => $hfFns['url']],
+    'null url' => ['url' => null, 't' => $hfFns['t']],
+    'non-callable url' => ['url' => 'not-a-callable-xyz', 't' => $hfFns['t']],
+    'unknown extra' => ['url' => $hfFns['url'], 't' => $hfFns['t'], 'route' => $hfFns['url']],
+] as $label => $rf) {
+    $threw = false;
+    try {
+        Ztml::render($hfUnreach, filters: $rf);
+    } catch (\InvalidArgumentException) {
+        $threw = true;
+    }
+    check($threw, 'host filter bad render filters rejected upfront: ' . $label);
+}
+
+// Extra valid callable for non-enabled filter is ignored.
+$hfOnlyT = Ztml::compile("{{ 'ok' | t }}", filters: ['t']);
+check(
+    Ztml::render($hfOnlyT, filters: [
+        'url' => static fn(): string => throw new \RuntimeException('must not run'),
+        'asset' => static fn(): string => throw new \RuntimeException('must not run'),
+        't' => static fn(string $s, array $p): string => 'T:' . $s,
+    ]) === 'T:ok',
+    'host filter extra non-enabled callable ignored',
+);
+
+// Re-rendering one compiled template with different callables gives independent results.
+$hfReuse = Ztml::compile("{{ '/x' | url }} {{ 'hi' | t }}", filters: ['url', 't']);
+check(
+    Ztml::render($hfReuse, filters: [
+        'url' => static fn(string $p): string => 'https://a.test' . $p,
+        't' => static fn(string $s, array $p): string => 'EN:' . $s,
+    ]) === 'https://a.test/x EN:hi',
+    'host filter reuse render 1',
+);
+check(
+    Ztml::render($hfReuse, filters: [
+        'url' => static fn(string $p): string => 'https://b.test' . $p,
+        't' => static fn(string $s, array $p): string => 'FR:' . $s,
+    ]) === 'https://b.test/x FR:hi',
+    'host filter reuse render 2',
+);
+
+// t receives float numbers and [] when omitted.
+$hfSeenEmpty = false;
+$hfSeenFloat = null;
+$hfT = Ztml::compile("{{ 'a' | t }}|{{ 'b' | t: { n: 2 } }}", filters: ['t']);
+Ztml::render($hfT, filters: [
+    't' => static function (string $s, array $params) use (&$hfSeenEmpty, &$hfSeenFloat): string {
+        if ($s === 'a') {
+            $hfSeenEmpty = ($params === []);
+        } else {
+            $hfSeenFloat = $params['n'] ?? null;
+        }
+        return $s;
+    },
+]);
+check($hfSeenEmpty, 'host filter t receives empty array when omitted');
+check($hfSeenFloat === 2.0, 'host filter t receives float number not string');
+
+// Non-string return and invalid UTF-8 return are host errors (LogicException, not ZtmlError).
+foreach ([
+    'int' => static fn(): int => 42,
+    'null' => static fn(): null => null,
+    'invalid utf8' => static fn(): string => "\xFF\xFE",
+] as $label => $badFn) {
+    $threwHost = false;
+    try {
+        Ztml::render(Ztml::compile("{{ '/a' | url }}", filters: ['url']), filters: ['url' => $badFn]);
+    } catch (\LogicException) {
+        $threwHost = true;
+    } catch (ZtmlError) {
+        $threwHost = false;
+    }
+    check($threwHost, 'host filter bad return throws LogicException: ' . $label);
+}
+
+// Thrown Exception becomes ZtmlError value-error preserving previous.
+$origEx = new \RuntimeException('boom');
+$caughtPrev = null;
+$caughtConf = '';
+try {
+    Ztml::render(Ztml::compile("{{ '/a' | url }}", filters: ['url']), filters: [
+        'url' => static function () use ($origEx): string {
+            throw $origEx;
+        },
+    ]);
+} catch (ZtmlError $e) {
+    $caughtConf = $e->toConformance();
+    $caughtPrev = $e->getPrevious();
+}
+check($caughtConf === 'value-error 1:11' && $caughtPrev === $origEx, 'host filter Exception -> value-error preserving previous');
+
+// Thrown PHP Error (e.g. TypeError / Error) is NEVER caught.
+$caughtRawErr = false;
+try {
+    Ztml::render(Ztml::compile("{{ '/a' | url }}", filters: ['url']), filters: [
+        'url' => static function (): string {
+            throw new \TypeError('fatal host error');
+        },
+    ]);
+} catch (\TypeError) {
+    $caughtRawErr = true;
+}
+check($caughtRawErr, 'host filter PHP Error propagates uncaught');
+
+// Cache key: distinct per filter set, identical across order/duplicates.
+$hfDir = sys_get_temp_dir() . '/ztml-hf-test-' . bin2hex(random_bytes(6));
+mkdir($hfDir . '/views', 0777, true);
+mkdir($hfDir . '/cache', 0777, true);
+file_put_contents($hfDir . '/views/page.html', "{{ '/a' | url }}");
+$hfLoader = static function (string $p) use ($hfDir): ?string {
+    $f = $hfDir . '/views/' . $p . '.html';
+    return is_file($f) ? (string) file_get_contents($f) : null;
+};
+$hfCache = new Cache($hfDir . '/cache');
+$countCacheFiles = static fn(): int => count(glob($hfDir . '/cache/*.php') ?: []);
+
+Ztml::compileFile('page', $hfLoader, cache: $hfCache, filters: ['url', 't']);
+$after1 = $countCacheFiles();
+Ztml::compileFile('page', $hfLoader, cache: $hfCache, filters: ['t', 'url', 'url']);
+$after2 = $countCacheFiles();
+Ztml::compileFile('page', $hfLoader, cache: $hfCache, filters: ['url']);
+$after3 = $countCacheFiles();
+$hfEmptyErr = false;
+try {
+    Ztml::compileFile('page', $hfLoader, cache: $hfCache, filters: []);
+} catch (ZtmlError $e) {
+    $hfEmptyErr = $e->errorCode === 'unknown-filter';
+}
+file_put_contents($hfDir . '/views/plain.html', 'ok');
+Ztml::compileFile('plain', $hfLoader, cache: $hfCache, filters: ['url']);
+$afterPlain1 = $countCacheFiles();
+Ztml::compileFile('plain', $hfLoader, cache: $hfCache, filters: []);
+$afterPlain2 = $countCacheFiles();
+check($after1 === 1, 'host filter cache writes 1 file');
+check($after2 === 1, 'host filter cache reuses file for reordered/duplicate filter names');
+check($after3 === 2, 'host filter cache separates different filter set');
+check($hfEmptyErr, 'host filter cache does not reuse compiled file when filter disabled');
+check($afterPlain2 === $afterPlain1 + 1, 'host filter cache separates empty filter set');
+
+// Cached template still requires render-time callables.
+$hfCached = Ztml::compileFile('page', $hfLoader, cache: $hfCache, filters: ['url', 't']);
+$threwMissing = false;
+try {
+    Ztml::render($hfCached);
+} catch (\InvalidArgumentException) {
+    $threwMissing = true;
+}
+check($threwMissing, 'host filter cached template still requires render-time callables');
+
+// Views with filters (with cache and plugins).
+$hfViewsBad = false;
+try {
+    new Views($hfDir . '/views', filters: ['route' => $hfFns['url']]);
+} catch (\InvalidArgumentException) {
+    $hfViewsBad = true;
+}
+check($hfViewsBad, 'Views rejects invalid host filter name');
+
+$hfViewsBadCb = false;
+try {
+    new Views($hfDir . '/views', filters: ['url' => 'nope']);
+} catch (\InvalidArgumentException) {
+    $hfViewsBadCb = true;
+}
+check($hfViewsBadCb, 'Views rejects non-callable host filter');
+
+$hfViews = new Views($hfDir . '/views', $hfDir . '/cache', filters: $hfFns);
+check($hfViews->render('page') === 'https://example.test/a', 'Views renders with host filters and cache');
+check($hfViews->renderResult('page')->output === 'https://example.test/a', 'Views renderResult with host filters and cache');
+
+$removeFolder($hfDir);
+
 // ---- Report ---------------------------------------------------------------
 
 echo "Engine tests: $passed passed, $failed failed\n";

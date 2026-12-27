@@ -3,7 +3,7 @@
 **HTML templates that give the same output in every language.**
 
 ztml is a server-side template language. Templates are plain `.html` files, data is
-your own variables, and a [spec](SPEC.md) with [1,211 tests](tests) defines every result. Switch
+your own variables, and a [spec](SPEC.md) with [1,244 tests](tests) defines every result. Switch
 backends and keep your views.
 
 ```html
@@ -297,6 +297,46 @@ A component can add its script to the `<head>`, however deep in the page it is:
 `default` replaces only `nil`. Most others pass `nil` through. Arguments and edge cases
 are in [SPEC.md §5.5](SPEC.md#55-core-filters).
 
+### Links, assets and translations
+
+Enable any of the three host filters (`url`, `asset`, `t`) at compile time and
+supply their functions per render ([SPEC.md §10](SPEC.md#10-host-filters)).
+Build dynamic paths with `join: '/'` and `url_encode` before `| url`:
+
+```html
+<link rel="stylesheet" href="{{ '/app.css' | asset }}">
+<a href="{{ ['/posts', (post.slug | url_encode)] | join: '/' | url }}">{{ 'Read' | t }}</a>
+<p>{{ 'Welcome back, :name!' | t: { name: user.name } }}</p>
+```
+
+Keys and placeholder style (`:name` or `{name}`) come from the app's `t` function,
+not from ztml.
+
+In Go, set `Options.Filters` and render with `RenderWith` (once `Options.Filters`
+is set, calling `Render` or `RenderBlock` returns an error):
+
+```go
+options := ztml.Options{Files: os.DirFS("views"), Filters: []string{"url", "asset", "t"}}
+page, err := options.CompileFile("posts/index")
+
+out, err := page.RenderWith(data, ztml.RenderOptions{
+	App:  app,
+	Mode: ztml.Strict,
+	Funcs: ztml.Funcs{
+		URL:   urlFn,
+		Asset: assetFn,
+		T:     tFn,
+	},
+})
+```
+
+`Funcs.T` receives numbers as `float64` (`fmt.Sprint` prints `1000000` as
+`1e+06`, so use `strconv.FormatFloat(n, 'f', -1, 64)` in a custom `T` function).
+
+In PHP, pass `filters: ['url' => $urlFn, 'asset' => $assetFn, 't' => $tFn]` to
+`new Ztml\Views(...)` (or filter names at compile time and callables at render
+time via `Ztml::compile` / `compileFile` / `render` / `renderResult`).
+
 ### Escaping
 
 Printed values are escaped for the place they are in: text, attributes, URLs, `style`
@@ -322,8 +362,8 @@ The exact rules are in [SPEC.md §9](SPEC.md#9-plugins).
 
 | Engine | Spec version | Tests |
 |---|---|---|
-| [Go](go) | 0.4.0 | 1,211 of 1,211 |
-| [PHP](php) | 0.4.0 | 1,211 of 1,211 |
+| [Go](go) | 0.5.0-draft | 1,244 of 1,244 |
+| [PHP](php) | 0.5.0-draft | 1,244 of 1,244 |
 
 To write one for your language, start with [PORTING.md](PORTING.md).
 

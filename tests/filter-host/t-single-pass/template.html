@@ -1,0 +1,4 @@
+{{ ':a and :b' | t: { a: ':b', b: 'X' } }}
+{{ ':name_1 :name' | t: { name: 'Ada', name_1: 'Bob' } }}
+{{ ':name_1' | t: { name: 'Ada' } }}
+{{ ':123 : :é :a' | t: { a: 'x' } }}

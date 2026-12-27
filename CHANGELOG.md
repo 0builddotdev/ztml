@@ -6,6 +6,26 @@ numbers are in [SPEC.md §2](SPEC.md#2-versions). Engines keep their own changel
 Each entry says what a template author or engine author has to do. Changes that
 can alter a result name the conformance cases that show it.
 
+## 0.5.0-draft
+
+New. All of it was an error before:
+
+- Host filters `url`, `asset` and `t` (§10): hosts enable the subset of these
+  three filters at compile time and supply their functions per render (never
+  retained or constant-folded). Unenabled filters remain `unknown-filter`;
+  missing render-time functions are host errors before rendering starts; extra
+  render-time functions are ignored. Cases opt in via `"filters"` in
+  `meta.json`: `filter-host/*`
+- Host-returned errors (Go `error`, PHP `\Exception`) become `value-error` at
+  the filter name while preserving the original cause (`Unwrap() error` in Go,
+  `$previous` in PHP). Unrecoverable host faults (Go panics, PHP `\Error`) are
+  never caught.
+- Removed `route` from §5.5 ("Conventional host filters"); named routes belong
+  to frameworks, and core ztml specifies only `url`, `asset` and `t` (§10).
+- For engine authors: engines with a compile cache must include the
+  deduplicated, sorted set of enabled host filter names in the cache key
+  (§10.1).
+
 ## 0.4.0 (2026-12-26)
 
 New. All of it was unchanged or an error before:

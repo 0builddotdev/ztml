@@ -1,0 +1,5 @@
+<!-- @props name, negzero -->
+{{ 'Hello' | t }}
+{{ 'Hi :name' | t }}
+{{ 'Hi :name' | t: {} }}
+{{ ':s :i :f :z :e :y :n :m :unknown' | t: { s: name, i: 3.0, f: 1.5, z: negzero, e: 0.0000001, y: true, n: false, m: nil, extra: 'ignored' } }}

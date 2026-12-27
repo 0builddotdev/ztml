@@ -41,6 +41,7 @@ final class Renderer
         private readonly string $mode,
         private readonly ZtmlMap $app,
         private readonly array $plugins = [],
+        private readonly array $hostFilters = [],
     ) {
         $this->src = $this->files[$this->entryKey]['src'];
         $this->currentFile = $this->files[$this->entryKey];
@@ -1134,7 +1135,9 @@ final class Renderer
                     foreach ($filter['args'] as $arg) {
                         $args[] = $this->eval($arg, $scope);
                     }
-                    $value = Filters::apply($filter['name'], $value, $args, $filter['off'], $this->src, $this->mode);
+                    $value = isset($this->hostFilters[$filter['name']])
+                        ? Filters::applyHost($filter['name'], $value, $args, $this->hostFilters[$filter['name']], $filter['off'], $this->src)
+                        : Filters::apply($filter['name'], $value, $args, $filter['off'], $this->src, $this->mode);
                 }
                 return $value;
             default:

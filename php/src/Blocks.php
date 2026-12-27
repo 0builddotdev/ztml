@@ -26,13 +26,13 @@ final class Blocks
      *
      * @return array{name: ?string, nameOff: int, inputs: list<array>, errors: list<array>}
      */
-    public static function parseFragment(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    public static function parseFragment(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys, array $hostFilters = []): array
     {
         [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
         $errors = $err !== null ? [$err] : [];
         $inputs = [];
         if ($err === null) {
-            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys, $hostFilters);
             $r = $expr->parseBlockArgs(false);
             $inputs = $r['inputs'];
             foreach ($r['errors'] as $e) {
@@ -48,13 +48,13 @@ final class Blocks
      *
      * @return array{name: ?string, nameOff: int, inputs: list<array>, errors: list<array>}
      */
-    public static function parseSnippet(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    public static function parseSnippet(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys, array $hostFilters = []): array
     {
         [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
         $errors = $err !== null ? [$err] : [];
         $inputs = [];
         if ($err === null) {
-            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys, $hostFilters);
             $r = $expr->parseBlockArgs(true);
             $inputs = $r['inputs'];
             foreach ($r['errors'] as $e) {
@@ -72,7 +72,7 @@ final class Blocks
      *
      * @return array{target: ?array, targetOff: int, inputs: list<array>, errors: list<array>}
      */
-    public static function parseRender(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    public static function parseRender(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys, array $hostFilters = []): array
     {
         $n = count($chars);
         $i = self::skipWs($chars, 0);
@@ -104,7 +104,7 @@ final class Blocks
         }
         $inputs = [];
         if ($errors === []) {
-            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys, $hostFilters);
             $r = $expr->parseBlockArgs(false);
             $inputs = $r['inputs'];
             foreach ($r['errors'] as $e) {
@@ -121,13 +121,13 @@ final class Blocks
      *
      * @return array{name: ?string, nameOff: int, inputs: list<array>, errors: list<array>}
      */
-    public static function parseSlot(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    public static function parseSlot(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys, array $hostFilters = []): array
     {
         [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
         $errors = $err !== null ? [$err] : [];
         $inputs = [];
         if ($err === null) {
-            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys, $hostFilters);
             $r = $expr->parseBlockArgs(false);
             $inputs = $r['inputs'];
             foreach ($r['errors'] as $e) {
@@ -143,13 +143,13 @@ final class Blocks
      *
      * @return array{name: ?string, nameOff: int, inputs: list<array>, errors: list<array>}
      */
-    public static function parseFill(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    public static function parseFill(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys, array $hostFilters = []): array
     {
         [$name, $nameOff, $i, $err] = self::readBlockName($chars, $offs, $valueEnd);
         $errors = $err !== null ? [$err] : [];
         $inputs = [];
         if ($err === null) {
-            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys, $hostFilters);
             $r = $expr->parseFillIdents();
             $inputs = $r['inputs'];
             foreach ($r['errors'] as $e) {
@@ -187,7 +187,7 @@ final class Blocks
      *
      * @return array{target: ?array, targetOff: int, inputs: list<array>, errors: list<array>}
      */
-    public static function parseLayout(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys): array
+    public static function parseLayout(array $chars, array $offs, int $valueEnd, array $decls, int $decodeErr, array $appKeys, array $hostFilters = []): array
     {
         $n = count($chars);
         $i = self::skipWs($chars, 0);
@@ -212,7 +212,7 @@ final class Blocks
         }
         $inputs = [];
         if ($errors === []) {
-            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys);
+            $expr = new Expr(array_slice($chars, $i), array_slice($offs, $i), $valueEnd, $decls, $decodeErr, $appKeys, $hostFilters);
             $r = $expr->parseBlockArgs(false);
             $inputs = $r['inputs'];
             foreach ($r['errors'] as $e) {

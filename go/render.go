@@ -9,7 +9,7 @@ import (
 
 // SpecVersion is the version of the ztml spec that this engine implements
 // (SPEC §2). It isn't the version of the engine itself.
-const SpecVersion = "0.4.0"
+const SpecVersion = "0.5.0-draft"
 
 // Mode decides what happens to missing values and printed lists and maps
 // (SPEC §4.6). The zero value is Strict.
@@ -23,19 +23,40 @@ const (
 // Render runs the template with data, which is a map, a struct or a *Map. app holds
 // the values of $app for this render. Both can be nil. SPEC §4.2 says how Go values
 // are converted; a value that can't be is a *DataError. A mistake in the template is
-// an *Error.
+// an *Error. If Options.Filters was non-empty when compiling, Render returns an
+// error; use RenderWith instead.
 func (t *Template) Render(data, app any, mode Mode) (Result, error) {
-	return render(t.entry.body, data, app, mode, t.plugins)
+	return t.RenderWith(data, RenderOptions{App: app, Mode: mode})
 }
 
 // RenderBlock renders only the fragment or snippet with this name. inputs has
-// the values of its inputs.
+// the values of its inputs. If Options.Filters was non-empty when compiling,
+// RenderBlock returns an error; use RenderWith with RenderOptions.Block instead.
 func (t *Template) RenderBlock(name string, inputs, app any, mode Mode) (Result, error) {
+	if err := checkHostFuncs(t.hostFilters, Funcs{}); err != nil {
+		return Result{}, err
+	}
 	b := t.entry.blocks[name]
 	if b == nil {
 		return Result{}, errors.New("the template has no block " + name)
 	}
-	return render(b, inputs, app, mode, t.plugins)
+	return render(b, inputs, app, mode, t.plugins, Funcs{})
+}
+
+// RenderWith renders the template (or a single block when opts.Block is set)
+// with per-render host filter functions (SPEC §10).
+func (t *Template) RenderWith(data any, opts RenderOptions) (Result, error) {
+	if err := checkHostFuncs(t.hostFilters, opts.Funcs); err != nil {
+		return Result{}, err
+	}
+	b := t.entry.body
+	if opts.Block != "" {
+		b = t.entry.blocks[opts.Block]
+		if b == nil {
+			return Result{}, errors.New("the template has no block " + opts.Block)
+		}
+	}
+	return render(b, data, opts.App, opts.Mode, t.plugins, opts.Funcs)
 }
 
 // Result is the output of a render.
@@ -50,7 +71,7 @@ type Result struct {
 // Stack is the content of one data-zt-stack.
 type Stack struct{ Name, HTML string }
 
-func render(b *block, data, app any, mode Mode, plugins []compiledPlugin) (Result, error) {
+func render(b *block, data, app any, mode Mode, plugins []compiledPlugin, funcs Funcs) (Result, error) {
 	values, err := bindMap("data", data)
 	if err != nil {
 		return Result{}, err
@@ -59,7 +80,7 @@ func render(b *block, data, app any, mode Mode, plugins []compiledPlugin) (Resul
 	if err != nil {
 		return Result{}, err
 	}
-	r := &renderer{app: appValues, mode: mode, plugins: plugins, out: &strings.Builder{}, once: map[string]bool{}}
+	r := &renderer{app: appValues, mode: mode, plugins: plugins, funcs: funcs, out: &strings.Builder{}, once: map[string]bool{}}
 	if err := r.block(b, values, nil); err != nil {
 		return Result{}, err
 	}
@@ -70,6 +91,7 @@ type renderer struct {
 	app     *Map
 	mode    Mode
 	plugins []compiledPlugin
+	funcs   Funcs
 	depth   int // how many data-zt-render and @layout are running
 	out     *strings.Builder
 	once    map[string]bool // the keys of data-zt-once that were rendered

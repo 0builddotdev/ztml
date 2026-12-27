@@ -5,8 +5,9 @@ import "strings"
 // Template is a compiled template. It is never modified after Compile, so it
 // can be rendered from several goroutines at once.
 type Template struct {
-	entry   *file
-	plugins []compiledPlugin
+	entry       *file
+	plugins     []compiledPlugin
+	hostFilters map[string]bool
 }
 
 // node is either literal text or, when expr is set, an {{ expression }}.
@@ -36,17 +37,18 @@ type node struct {
 }
 
 type compiler struct {
-	src       string
-	tokens    []token
-	pos       int // everything before this is compiled; the rest is copied later
-	nodes     []node
-	file      *file
-	appKeys   map[string]bool
-	plugins   []compiledPlugin
-	pluginOn  map[string]bool
-	scope     *names // what is declared at the current position
-	hasProps  bool
-	hasAssign bool
+	src         string
+	tokens      []token
+	pos         int // everything before this is compiled; the rest is copied later
+	nodes       []node
+	file        *file
+	appKeys     map[string]bool
+	plugins     []compiledPlugin
+	pluginOn    map[string]bool
+	hostFilters map[string]bool
+	scope       *names // what is declared at the current position
+	hasProps    bool
+	hasAssign   bool
 
 	owner     *block  // the block that a slot here belongs to
 	caller    *caller // what a data-zt-fill here belongs to, or nil

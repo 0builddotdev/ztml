@@ -1,0 +1,7 @@
+<!-- @props slug -->
+{{ 'posts' | url }}
+{{ '/posts' | url }}
+{{ '' | url }}
+{{ 'https://other.test/x' | url }}
+{{ ['/posts', (slug | url_encode)] | join: '/' | url }}
+{{ '/posts' | url | upcase }}

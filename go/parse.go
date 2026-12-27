@@ -314,11 +314,20 @@ func (p *parser) filter(input expr) (expr, error) {
 		}
 	}
 	f, ok := filters[name]
-	if !ok {
-		p.report(offset, UnknownFilter, "there is no filter named "+name)
-	} else if len(args) < f.minArgs || len(args) > f.maxArgs {
-		p.report(offset, WrongArity, name+" got the wrong number of arguments")
+	if ok {
+		if len(args) < f.minArgs || len(args) > f.maxArgs {
+			p.report(offset, WrongArity, name+" got the wrong number of arguments")
+		}
+		return &filterExpr{name: name, offset: p.at(offset), input: input, filter: f, args: args}, nil
 	}
+	if p.c.hostFilters[name] {
+		arity := hostFilterArity[name]
+		if len(args) < arity[0] || len(args) > arity[1] {
+			p.report(offset, WrongArity, name+" got the wrong number of arguments")
+		}
+		return &filterExpr{name: name, offset: p.at(offset), input: input, hostFilter: true, args: args}, nil
+	}
+	p.report(offset, UnknownFilter, "there is no filter named "+name)
 	return &filterExpr{name: name, offset: p.at(offset), input: input, filter: f, args: args}, nil
 }
 

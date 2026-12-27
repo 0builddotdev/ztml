@@ -38,8 +38,11 @@ type Error struct {
 	Column  int
 	Message string
 
-	offset int // the same position as a byte offset
+	offset int   // the same position as a byte offset
+	cause  error // underlying error for host filter failures (SPEC §10.4)
 }
+
+func (e *Error) Unwrap() error { return e.cause }
 
 func (e *Error) Error() string {
 	file := ""

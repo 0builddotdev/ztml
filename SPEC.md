@@ -54,7 +54,8 @@ pass the suite and agree on randomly generated templates.
 ## 3. Errors
 
 A **compile error** depends only on the template, the files it renders, the
-registered keys of `$app` (§4.7) and the registered plugins (§9). A **render error** depends on
+registered keys of `$app` (§4.7), the registered plugins (§9) and the enabled
+host filters (§10). A **render error** depends on
 the data. Compile errors are reported before any rendering starts.
 
 | Code | Kind | Position | Raised when |
@@ -67,15 +68,15 @@ the data. Compile errors are reported before any rendering starts.
 | `invalid-layout` | compile | The `@` of the offending `@layout` | `@layout` appears after output, or a file has more than one `@layout` (§5.3) |
 | `duplicate-declaration` | compile | First character of the repeated name | A list of inputs has the same name more than once (§5.3, §5.6), a file has two blocks with the same name, or a slot is filled twice (§5.6) |
 | `undeclared-variable` | compile | First character of the variable name, or the `$` | An expression references a variable name that isn't declared (§5.2, §5.3, §5.6), or a key of `$app` that isn't registered (§4.7) |
-| `unknown-filter` | compile | First character of the filter name | A filter call names a filter that isn't defined (§5.4, §5.5) |
-| `wrong-arity` | compile | First character of the filter name | A filter call passes fewer or more arguments than the filter accepts (§5.4, §5.5) |
+| `unknown-filter` | compile | First character of the filter name | A filter call names a filter that isn't defined (§5.4, §5.5, §10) |
+| `wrong-arity` | compile | First character of the filter name | A filter call passes fewer or more arguments than the filter accepts (§5.4, §5.5, §10) |
 | `unknown-block` | compile | First character of the target, or its opening quote | `data-zt-render` or `@layout` names a file or block that doesn't exist (§5.6) |
 | `missing-input` | compile | First character of the target, or its opening quote | `data-zt-render` or `@layout` doesn't pass an input that has no default (§5.6) |
 | `unknown-input` | compile | First character of the input's name | `data-zt-render` or `@layout` passes an input that the block doesn't declare, or `data-zt-fill` names an input that the slot doesn't pass (§5.6) |
 | `unknown-slot` | compile | First character of the slot's name in `data-zt-fill`. For content outside of any `data-zt-fill`, the target as for `unknown-block`. | Markup is supplied for a slot that the block doesn't have (§5.6) |
 | `missing-value` | render | First character of the postfix expression whose lookup was missing | An unmarked value is missing in strict mode (§4.3) |
-| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in a directive | An operator, range, filter or directive receives a value of an unsupported type (§5.2, §5.4, §5.5, §7.2) |
-| `value-error` | render | First character of the filter name, or first character of the offending `limit` or `offset` expression in `data-zt-for` | A filter argument or result, or a `data-zt-for` `limit` or `offset`, is outside its valid domain, such as division by zero, numeric overflow, a negative loop bound, an invalid date or an unknown date format directive (§5.2, §5.5) |
+| `type-error` | render | The operator (`<`, `<=`, `>`, `>=`, `contains`), `..` for a range, first character of the filter name, or first character of the offending expression in a directive | An operator, range, filter or directive receives a value of an unsupported type (§5.2, §5.4, §5.5, §7.2, §10) |
+| `value-error` | render | First character of the filter name, or first character of the offending `limit` or `offset` expression in `data-zt-for` | A filter argument or result, a host filter failure, or a `data-zt-for` `limit` or `offset`, is outside its valid domain, such as division by zero, numeric overflow, a negative loop bound, an invalid date or an unknown date format directive (§5.2, §5.5, §10) |
 | `limit-exceeded` | render | The `..` of the range, or the target of a `data-zt-render` or `@layout`, as for `unknown-block` | A range exceeds the maximum length (§5.4), or too many blocks are rendered inside each other (§5.6) |
 | `not-printable` | render | First character of the top-level expression inside `{{ }}` | A list or map is printed in strict mode (§4.5) |
 
@@ -865,7 +866,7 @@ time.
 
 Filters chain from left to right: `x | f | g` is `(x | f) | g`.
 
-- Naming a filter that isn't defined in §5.5 is an `unknown-filter` error.
+- Naming a filter that isn't defined in §5.5 or enabled in §10 is an `unknown-filter` error.
 - Passing fewer or more arguments than the filter accepts is a `wrong-arity`
   error.
 - Both are checked only once all arguments have been parsed, so a `syntax-error` in
@@ -1001,21 +1002,10 @@ names only:
 Any other `%` sequence (including a trailing `%` at the end of `format`) raises
 `value-error` at `date`.
 
-#### Conventional host filters
+#### Host filters
 
-An implementation may allow the host application to register custom filters
-outside this specification. Templates using custom filters aren't portable
-unless hosts agree on their names and arguments.
-
-Core ztml doesn't define `asset`, `route` or `t` (calling them without host
-registration must raise `unknown-filter`), and reserves these names and calling
-forms for hosts that provide asset URLs, named routes or translations:
-
-| Filter | Arguments | Conventional meaning |
-|---|---|---|
-| `asset` | none (0) | `path \| asset`: resolves an asset path `string` to its public URL `string` |
-| `route` | `[params]` (0 or 1) | `name \| route` or `name \| route: params_map`: builds the URL `string` for route `name` with optional parameter `map` |
-| `t` | `[params]` (0 or 1) | `key \| t` or `key \| t: params_map`: translates message `key` with optional interpolation/pluralization `map` |
+The three host-supplied filters `url`, `asset` and `t` are specified in §10.
+Without being enabled at compile time, calling them raises `unknown-filter`.
 
 ### 5.6 Blocks
 
@@ -1942,3 +1932,102 @@ Behavior:
 3. Else if `data-mark` is a non-empty `string`: set `data-box` to that string and
    `data-seen` to `tag`.
 4. Else if `data-mark === true`: set `data-seen` to `true`.
+
+## 10. Host filters
+
+A host may enable up to three filters—`url`, `asset` and `t`—whose behavior is
+supplied per render by the host application. When none are enabled, templates
+behave exactly as in §1–§9.
+
+### 10.1 Enabled filters
+
+Only three host filters exist:
+
+| Filter | Input | Arguments | Result |
+|---|---|---|---|
+| `url` | `string` (path) | none (0) | `string` (full URL) |
+| `asset` | `string` (file path) | none (0) | `string` (public asset URL) |
+| `t` | `string` (text or key) | optional `map` of scalars (0 or 1) | `string` (translated text) |
+
+- Enabling any name outside `url`, `asset` and `t` at compile time is a **host
+  error** (not a template error). Duplicate names are allowed and deduplicated.
+- Calling a host filter that isn't enabled is an `unknown-filter` compile error
+  (§5.4); passing the wrong number of arguments to an enabled host filter is a
+  `wrong-arity` compile error (§5.4).
+- Enabled host filters work everywhere a core filter works (text and attribute
+  `{{ }}`, directives, `@props` defaults, `@assign`, fragments, snippets, slots,
+  fills, `@layout` and rendered files) without declaring anything.
+- Engines with a compile cache must include the deduplicated, sorted set of
+  enabled host filter names in the cache key.
+
+### 10.2 Per-render functions
+
+- Which host filters exist is fixed when compiling. Their functions are
+  supplied for each render and must never be kept afterwards or constant-folded
+  at compile time.
+- If a host filter is enabled at compile time and its function is missing at
+  render time, that is a **host error before rendering starts**, even if the
+  filter is never reached (or not used in the template).
+- A function supplied at render time for a host filter that wasn't enabled at
+  compile time is **ignored**, so a host can pass one set of functions to every
+  template.
+
+### 10.3 Evaluation and types
+
+Host filters follow §5.5's common evaluation rules:
+
+- Evaluate the input, then arguments from left to right.
+- If the input is `nil`, return `nil` immediately without checking argument
+  types or calling the host function.
+- Otherwise:
+  - A non-`string` input to `url`, `asset` or `t` is a `type-error` at the
+    filter name before calling the host.
+  - A non-`map` argument to `t` (including `nil`) is a `type-error` at `t`
+    before calling the host.
+  - Any `list` or `map` value inside `t`'s parameter map is a `type-error` at
+    `t` before calling the host. Only scalar values (`string`, `number`, `bool`
+    and `nil`) are allowed.
+  - Numbers stay numbers (not pre-formatted to strings) so plural or ICU hosts
+    can inspect them directly.
+  - When `t`'s argument is omitted, the host receives an empty map/array.
+
+### 10.4 Return value, escaping and errors
+
+- The host function must return a valid UTF-8 `string`. A non-string return or
+  invalid UTF-8 is a **host error** (not a template error).
+- The returned `string` is an ordinary ztml string and is escaped or checked for
+  its HTML context under §8 (HTML §8.1, URL §8.3, CSS §8.4 and JS §8.5). `url`
+  and `asset` don't make untrusted URLs safe when the host function passes full
+  URLs (`https://`, `//`) through unchanged.
+- A returned error (a Go `error` or a thrown PHP `\Exception`) becomes a
+  `value-error` at the filter name, preserving the original cause
+  (`Unwrap() error` in Go, `$previous` in PHP). Unrecoverable host faults (Go
+  panics, PHP `\Error`s) are never caught.
+
+### 10.5 Conformance test host filters
+
+Conformance cases opt in via `"filters": [...]` in `meta.json` (an array of
+names from `"url"`, `"asset"` and `"t"`; omitted means none). Three
+deterministic test functions are defined:
+
+- **`url(path)`**:
+  - If `path == "!error"`, fail with an error.
+  - If `path` starts with `"/"`, return `"https://example.test" + path`.
+  - Else if `path` contains `":"`, return `path` unchanged (so tests can check
+    §8.3 URL handling for `javascript:` and passthrough for `https://...`).
+  - Else return `"https://example.test/" + path`.
+- **`asset(path)`**:
+  - If `path == "!error"`, fail with an error.
+  - If `path` starts with `"/"`, return `"/static" + path + "?v=1"`.
+  - Else return `"/static/" + path + "?v=1"`.
+- **`t(text, params)`**:
+  - If `text == "!error"`, fail with an error.
+  - Scan `text` left to right in a **single pass** (never re-scanning
+    replacement text): whenever `:` is immediately followed by a maximal ASCII
+    identifier `[A-Za-z_][A-Za-z0-9_]*` (`name`), if `name` is present in
+    `params` (even when its value is `nil`), emit `params[name]` formatted per
+    §4.5 (`string` as-is, `number` via ECMAScript `Number::toString`, `bool` as
+    `"true"` or `"false"`, `nil` as `""`) and advance past `:` + `name`;
+    otherwise emit `:` + `name` unchanged and advance past it. All other
+    characters (including `:` not followed by `[A-Za-z_]`) are emitted
+    unchanged.

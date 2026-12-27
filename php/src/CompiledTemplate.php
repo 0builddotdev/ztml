@@ -25,6 +25,7 @@ final class CompiledTemplate
         private readonly array $appKeys = [],
         private readonly string $entryKey = '',
         private readonly array $plugins = [],
+        private readonly array $hostFilters = [],
     ) {
     }
 
@@ -35,9 +36,9 @@ final class CompiledTemplate
      * When $block is given, render only that fragment/snippet of the entry with
      * the data as its inputs (§5.6 "Rendering a block from the host").
      */
-    public function render(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app = null, ?string $block = null): string
+    public function render(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app = null, ?string $block = null, array $filters = []): string
     {
-        $result = $this->renderResult($data, $mode, $app, $block);
+        $result = $this->renderResult($data, $mode, $app, $block, $filters);
         if ($result->stacks->count() > 0) {
             // Never drop left-over stacks silently (§5.7): the simple string API
             // cannot carry them, so point the host at renderResult().
@@ -51,11 +52,12 @@ final class CompiledTemplate
      * never rendered (§5.7 "Stacks that aren't in the output"). When nothing is
      * left over the result's stacks are empty. A render error throws (no result).
      */
-    public function renderResult(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app = null, ?string $block = null): RenderResult
+    public function renderResult(ZtmlMap $data, string $mode = 'strict', ?ZtmlMap $app = null, ?string $block = null, array $filters = []): RenderResult
     {
         if ($mode !== 'strict' && $mode !== 'lax') {
             throw new \InvalidArgumentException('mode must be "strict" or "lax"');
         }
+        $hostFilterFns = Filters::resolveHostCallables($this->hostFilters, $filters);
         $appMap = new ZtmlMap();
         if ($app !== null) {
             foreach ($this->appKeys as $key) {
@@ -64,7 +66,7 @@ final class CompiledTemplate
                 }
             }
         }
-        $renderer = new Renderer($this->files, $this->entryKey, $mode, $appMap, $this->plugins);
+        $renderer = new Renderer($this->files, $this->entryKey, $mode, $appMap, $this->plugins, $hostFilterFns);
         if ($block !== null) {
             $output = $renderer->renderHostBlock($this->entryKey, $block, $data);
         } else {

@@ -1,0 +1,4 @@
+<!-- @props label: ('Search' | t) -->
+<!-- @assign dest = '/posts' | url -->
+<input data-zt-bind:placeholder="label">
+<a data-zt-bind:href="dest" data-zt-if="('/ok' | asset) == '/static/ok?v=1'">{{ 'Go' | t }}</a>
